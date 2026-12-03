@@ -2,7 +2,7 @@
 # Copyright The Phorepoc Authors
 # SPDX-License-Identifier: AGPL-3.0-only
 #
-# sis.sh -- the pdk's package.yml runs it after the components (package.conf): the Etesian shell as $PHOREPOC_BUILD/sis/etesian-ui-<arch>.sis (arm or x32).
+# sis.sh -- the pdk's package.yml runs it after the components (package.conf): the Etesian shell as $PHOREPOC_BUILD/sis/etesian-ui-<arch>.sis (arm, x32, arm64 or x64).
 # Contents: Home (etesianhome.exe + its resources and registration), the launcher (etesianlaunch.exe), the dialler and the shell chooser,
 # the shell description file that core's shell selector reads (resource/phe/shells/etesian.txt), the licences. NOT in it: the Etesian theme and its
 # typeface (Fira Sans): they are in the Phorepoc images (the etesian-theme repository, built into the ROM), or come from the "Etesian theme"
@@ -11,7 +11,7 @@
 # there falls back to S^3.
 set -eu
 ARCH=${PHOREPOC_ARCH:-x32}
-case "$ARCH" in arm) AFL=--arm;; x32) AFL=;; *) echo "ARCH must be arm or x32 (got $ARCH)"; exit 1;; esac
+case "$ARCH" in arm) AFL=--arm;; x32|arm64|x64) AFL=;; *) echo "ARCH must be arm, x32, arm64 or x64 (got $ARCH)"; exit 1;; esac
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 FILES=()
 FILES+=(--file "$REPO/shell/etesian.txt=!:/resource/phe/shells/etesian.txt")
