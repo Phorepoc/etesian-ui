@@ -51,6 +51,7 @@
 #include <etel3rdparty.h>
 #include <aknsoftnotifier.h>
 #include <aknkeylock.h>
+#include <imageconversion.h>
 #include "../phedevmenu/pheshellapps.h"
 #include "etesianhome.hrh"
 
@@ -2826,6 +2827,88 @@ public:
 	virtual void LockCard(TInt aI, TDes& aTitle, TDes& aSub) = 0;
 	};
 
+// the lock screen's wallpaper: the user's own picture (C:\data\etesian\wallpaper.jpg or .png) if there is one, else the package's default
+// (resource\etesian\wallpapers\etesian-blue.png on the drive it was installed to; tools/gen_wallpapers.py makes them). Decoded once with the image
+// converter into a bitmap the lock screen draws under its text; while it decodes (or when there is none) the screen stays black.
+class CEtWallpaper : public CActive
+	{
+public:
+	CEtWallpaper(TCallBack aReady) : CActive(EPriorityLow), iReady(aReady) { CActiveScheduler::Add(this); }
+	~CEtWallpaper()
+		{
+		Cancel();
+		delete iDec;
+		delete iBmp;
+		iFs.Close();
+		}
+	void Start()
+		{
+		if (iFs.Connect() != KErrNone)
+			return;
+		TFileName path;
+		if (!Find(path))
+			{
+			RDebug::Printf("PH: [etesianlock] no wallpaper: black");
+			return;
+			}
+		TRAPD(err, StartL(path));
+		if (err != KErrNone)
+			{
+			RDebug::Print(_L("PH: [etesianlock] wallpaper %S: %d"), &path, err);
+			Release();
+			}
+		}
+	const CFbsBitmap* Bitmap() const { return iDone ? iBmp : NULL; }
+private:
+	TBool Find(TFileName& aPath)
+		{
+		_LIT(KUserJpg, "C:\\data\\etesian\\wallpaper.jpg");
+		_LIT(KUserPng, "C:\\data\\etesian\\wallpaper.png");
+		TEntry e;
+		if (iFs.Entry(KUserJpg, e) == KErrNone) { aPath = KUserJpg; return ETrue; }
+		if (iFs.Entry(KUserPng, e) == KErrNone) { aPath = KUserPng; return ETrue; }
+		for (TInt d = EDriveA; d <= EDriveZ; d++)
+			{
+			aPath.Format(_L("%c:\\resource\\etesian\\wallpapers\\etesian-blue.png"), 'A' + d);
+			if (iFs.Entry(aPath, e) == KErrNone)
+				return ETrue;
+			}
+		return EFalse;
+		}
+	void StartL(const TDesC& aPath)
+		{
+		iDec = CImageDecoder::FileNewL(iFs, aPath, CImageDecoder::EOptionAlwaysThread);
+		iBmp = new (ELeave) CFbsBitmap;
+		User::LeaveIfError(iBmp->Create(iDec->FrameInfo(0).iOverallSizeInPixels, EColor16MU));
+		iDec->Convert(&iStatus, *iBmp, 0);
+		SetActive();
+		RDebug::Print(_L("PH: [etesianlock] wallpaper %S"), &aPath);
+		}
+	void Release()
+		{
+		delete iDec; iDec = NULL;
+		delete iBmp; iBmp = NULL;
+		}
+	void RunL()
+		{
+		delete iDec; iDec = NULL;
+		if (iStatus.Int() != KErrNone)
+			{
+			RDebug::Printf("PH: [etesianlock] wallpaper decode failed %d: black", iStatus.Int());
+			Release();
+			return;
+			}
+		iDone = ETrue;
+		iReady.CallBack();
+		}
+	void DoCancel() { if (iDec) iDec->Cancel(); }
+	TCallBack iReady;
+	RFs iFs;
+	CImageDecoder* iDec = NULL;
+	CFbsBitmap* iBmp = NULL;
+	TBool iDone = EFalse;
+	};
+
 class CEtLock : public CActive
 	{
 public:
@@ -2840,6 +2923,7 @@ public:
 	~CEtLock()
 		{
 		Cancel();
+		delete iWall;
 		delete iPoll;
 		iKl.Close();
 		iWin.Close();
@@ -2886,7 +2970,17 @@ private:
 		User::LeaveIfError(iKl.Connect());
 		iPoll = CPeriodic::NewL(CActive::EPriorityLow);
 		iPoll->Start(700000, 700000, TCallBack(PollTick, this));
+		iWall = new (ELeave) CEtWallpaper(TCallBack(WallpaperReady, this));
+		iWall->Start();
 		Listen();
+		}
+	static TInt WallpaperReady(TAny* aSelf)
+		{
+		CEtLock* self = static_cast<CEtLock*>(aSelf);
+		self->iDrawn = EFalse;
+		if (self->iShown)
+			self->Redraw();
+		return 0;
 		}
 	void Listen()
 		{
@@ -2998,6 +3092,23 @@ private:
 		gc->SetBrushColor(TRgb(0, 0, 0));
 		gc->DrawRect(TRect(TPoint(0, 0), iScreen));
 		gc->SetBrushStyle(CGraphicsContext::ENullBrush);		// text is drawn without a background (a stale brush colour filled the text areas)
+		if (const CFbsBitmap* wp = iWall ? iWall->Bitmap() : NULL)
+			{
+			// cover the screen: the largest centred part of the picture with the screen's shape, scaled to it
+			const TSize bs = wp->SizeInPixels();
+			TRect src(TPoint(0, 0), bs);
+			if ((TInt64)bs.iWidth * iScreen.iHeight > (TInt64)bs.iHeight * iScreen.iWidth)
+				{
+				const TInt cw = (TInt)((TInt64)bs.iHeight * iScreen.iWidth / iScreen.iHeight);
+				src = TRect(TPoint((bs.iWidth - cw) / 2, 0), TSize(cw, bs.iHeight));
+				}
+			else
+				{
+				const TInt ch = (TInt)((TInt64)bs.iWidth * iScreen.iHeight / iScreen.iWidth);
+				src = TRect(TPoint(0, (bs.iHeight - ch) / 2), TSize(bs.iWidth, ch));
+				}
+			gc->DrawBitmap(TRect(TPoint(0, 0), iScreen), wp, src);
+			}
 		const TInt w = iScreen.iWidth, h = iScreen.iHeight;
 		const TInt mar = Sc(16);
 		TInt y = Sc(28);
@@ -3152,6 +3263,7 @@ private:
 	RWindow iWin;
 	RAknKeylock2 iKl;
 	CPeriodic* iPoll = NULL;
+	CEtWallpaper* iWall = NULL;
 	CFont* iF[4] = { NULL, NULL, NULL, NULL };
 	TSize iScreen;
 	TPoint iDown;

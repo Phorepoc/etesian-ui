@@ -19,6 +19,10 @@ FILES+=(--file "$REPO/shell/etesian.txt=!:/resource/phe/shells/etesian.txt")
 mkdir -p "$PHOREPOC_BUILD/appicons"
 python3 "$PHOREPOC_PDK/tools/app_icon_mif.py" "$REPO/os/src/etesianshell/data/etesianshell_icon_tiny.svg" "$PHOREPOC_BUILD/appicons/etesianshell_icon.mif"
 FILES+=(--file "$PHOREPOC_BUILD/appicons/etesianshell_icon.mif=!:/resource/apps/etesianshell_icon.mif")
+# the lock screen wallpapers (original works of this repository, drawn by tools/gen_wallpapers.py)
+for f in "$REPO"/os/src/etesianhome/data/wallpapers/*.png; do
+  FILES+=(--file "$f=!:/resource/etesian/wallpapers/$(basename "$f")")
+done
 for t in apps hides assoc; do
   FILES+=(--file "$REPO/shell/etesian.$t=!:/resource/phe/shells/etesian.$t")
 done

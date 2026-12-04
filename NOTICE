@@ -10,6 +10,9 @@ from which this work's design, tokens, colours and icon glyphs are derived.
 The theme, icons and typeface are in the etesian-theme repository.
 No Nokia fonts, icons or artwork are included.
 
+The lock screen wallpapers (os/src/etesianhome/data/wallpapers/*.png) are original works of this repository, drawn
+by tools/gen_wallpapers.py from the Etesian palette, under the same licence and terms. No third-party images.
+
 ----------------------------------------------------------------------------------------------------
 
 # Additional terms (GNU AGPL-3.0, section 7)
