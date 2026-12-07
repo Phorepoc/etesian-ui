@@ -21,6 +21,8 @@
 #include <eikappui.h>
 #include <avkon.hrh>
 #include <etel3rdparty.h>
+#include <apgcli.h>
+#include <apacmdln.h>
 #include <logcli.h>
 #include <logview.h>
 #include <fbs.h>
@@ -287,10 +289,45 @@ public:
 		iStatus = 0;
 		DrawNow();
 		}
+	static TInt StartDevMenu()
+		{
+		const TUid KDevMenuUid = { 0xE7015A00 };	// the hidden developer settings application (phedevmenu)
+		RApaLsSession ls;
+		TInt r = ls.Connect();
+		if (r != KErrNone)
+			return r;
+		TApaAppInfo info;
+		r = ls.GetAppInfo(info, KDevMenuUid);
+		if (r == KErrNone)
+			{
+			CApaCommandLine* cmd = NULL;
+			TRAP(r, cmd = CApaCommandLine::NewL());
+			if (r == KErrNone)
+				{
+				TRAP(r, cmd->SetExecutableNameL(info.iFullName));
+				cmd->SetCommandL(EApaCommandRun);
+				TThreadId tid;
+				if (r == KErrNone)
+					r = ls.StartApp(*cmd, tid);
+				delete cmd;
+				}
+			}
+		ls.Close();
+		return r;
+		}
 	void Call()
 		{
 		if (!iNumber.Length())
 			return;
+		if (iNumber == _L("*#3386633#"))
+			{	// the developer menu's secret code ("DEVMODE" on T9), as the stock Phone app takes it
+			const TInt r = StartDevMenu();
+			RDebug::Printf("PH: [etesianphone] developer menu: %d", r);
+			iNumber.Zero();
+			iStatus = 0;
+			DrawNow();
+			return;
+			}
 		RDebug::Print(_L("PH: [etesianphone] dial %S"), &iNumber);
 		TRAPD(e, iDial->DialL(iNumber));
 		if (e != KErrNone)
