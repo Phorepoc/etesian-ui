@@ -2992,8 +2992,22 @@ private:
 		iWs.EventReadyCancel();
 		}
 	TInt Sc(TInt aDp) const { const TInt u = iScreen.iWidth < iScreen.iHeight ? iScreen.iWidth : iScreen.iHeight; return (aDp * u + 160) / 320; }
+	// the layer's window group lays out in its own screen mode: it follows the mode in effect, as the home's strips do (a landscape application in
+	// front keeps the screen in landscape under the key guard; laid out in the portrait mode it was made in, the layer showed turned and cut)
+	void SyncMode()
+		{
+		const TInt mode = iDev->CurrentScreenMode();
+		if (mode != iMode)
+			{
+			iMode = mode;
+			iDev->SetAppScreenMode(mode);
+			iDev->SetScreenModeEnforcement(ESizeEnforcementNone);
+			RDebug::Printf("PH: [etesianlock] screen mode %d", mode);
+			}
+		}
 	void Geometry()
 		{
+		SyncMode();
 		iScreen = iDev->SizeInPixels();
 		iWin.SetExtent(TPoint(0, 0), iScreen);
 		for (TInt i = 0; i < 4; i++)
@@ -3048,6 +3062,12 @@ private:
 			// would blank the display again. The picture is renewed every fifth tick (a window the server redrew would stay the background colour).
 			if (++self->iTick % 5 == 0)
 				self->iDrawn = EFalse;
+			if (self->iDev->CurrentScreenMode() != self->iMode)
+				{
+				self->Geometry();				// the mode changed under the layer (an application turned the screen): lay out again
+				self->iLastMin = -1;
+				self->iDrawn = EFalse;
+				}
 			self->Redraw();
 			}
 		return 0;
@@ -3259,6 +3279,7 @@ private:
 	MEtLockSource& iSrc;
 	RWsSession iWs;
 	CWsScreenDevice* iDev = NULL;
+	TInt iMode = 0;				// the screen mode the layer is laid out in (the group's mode when made)
 	RWindowGroup iGroup;
 	RWindow iWin;
 	RAknKeylock2 iKl;
