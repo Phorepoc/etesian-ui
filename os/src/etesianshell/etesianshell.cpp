@@ -177,6 +177,38 @@ static void MakeLitL(CFbsBitmap& aBmp, CFbsBitmap& aMask, TInt aW, TInt aH, TInt
 	}
 
 
+// the focus ring of a button: the band between the shape's edge and the same shape inset by aWidth px, in one colour; the
+// same squircle-half ends as the button (never a rounded rectangle)
+static void MakeRingL(CFbsBitmap& aBmp, CFbsBitmap& aMask, TInt aW, TInt aH, TReal aWidth, TUint32 aCol)
+	{
+	aBmp.Reset();
+	aMask.Reset();
+	User::LeaveIfError(aBmp.Create(TSize(aW, aH), EColor16MU));
+	User::LeaveIfError(aMask.Create(TSize(aW, aH), EGray256));
+	const TInt strideT = CFbsBitmap::ScanLineLength(aW, EColor16MU);
+	const TInt strideM = CFbsBitmap::ScanLineLength(aW, EGray256);
+	aBmp.LockHeap();
+	aMask.LockHeap();
+	TUint8* t = (TUint8*)aBmp.DataAddress();
+	TUint8* m = (TUint8*)aMask.DataAddress();
+	for (TInt y = 0; y < aH; y++)
+		for (TInt x = 0; x < aW; x++)
+			{
+			TInt cov = 0;
+			for (TInt sy = 0; sy < 3; sy++)
+				for (TInt sx = 0; sx < 3; sx++)
+					{
+					const TReal px = x + (sx + 0.5) / 3.0, py = y + (sy + 0.5) / 3.0;
+					if (Inside(px, py, aW, aH, 0, 2, 0) && !Inside(px, py, aW, aH, 0, 2, aWidth))
+						cov++;
+					}
+			m[y * strideM + x] = (TUint8)(cov * 255 / 9);
+			*(TUint32*)(t + y * strideT + x * 4) = aCol;
+			}
+	aMask.UnlockHeap();
+	aBmp.UnlockHeap();
+	}
+
 class CEtShellContainer : public CCoeControl
 	{
 public:
@@ -378,7 +410,7 @@ public:
 			f = NULL;
 		return f;
 		}
-	// the buttons: lit, text buttons with a radius of about 21 % of the height (guide 20 section 6)
+	// the buttons: lit text buttons with squircle-half ends (guide 05 shape, guide 20 section 6), and their focus ring
 	void MakeButtons()
 		{
 		const TRect r = RowRect(0);
@@ -386,6 +418,7 @@ public:
 			return;
 		TRAP_IGNORE(MakeLitL(iBtn, iBtnMask, r.Width(), r.Height(), r.Height() * 21 / 100, 2, 0x1C1C1C, 0x101010, 0x080808, 0x393839, 0x393839));
 		TRAP_IGNORE(MakeLitL(iBtnAct, iBtnActMask, r.Width(), r.Height(), r.Height() * 21 / 100, 2, 0x2A5BA8, 0x1F4684, 0x143262, 0x6C9CE0, 0x143262));
+		TRAP_IGNORE(MakeRingL(iRing, iRingMask, r.Width(), r.Height(), 2.0, 0x4591FF));
 		}
 	void Draw(const TRect&) const
 		{
@@ -423,10 +456,7 @@ public:
 			gc.BitBltMasked(r.iTl, primary ? &iBtnAct : &iBtn, TRect(TPoint(0, 0), r.Size()), primary ? &iBtnActMask : &iBtnMask, ETrue);
 			if (i == iSel)
 				{
-				gc.SetPenStyle(CGraphicsContext::ESolidPen);
-				gc.SetPenColor(Rgb(0x4591FF));
-				gc.SetPenSize(TSize(2, 2));
-				gc.DrawRoundRect(r, TSize(r.Height() * 21 / 100, r.Height() * 21 / 100));
+				gc.BitBltMasked(r.iTl, &iRing, TRect(TPoint(0, 0), r.Size()), &iRingMask, ETrue);
 				}
 			gc.SetPenStyle(CGraphicsContext::ESolidPen);
 			gc.SetPenColor(Rgb(0xFFFFFF));
@@ -473,7 +503,7 @@ public:
 		}
 	void SetDone() { iDone = ETrue; }
 private:
-	CFbsBitmap iBtn, iBtnMask, iBtnAct, iBtnActMask;
+	CFbsBitmap iBtn, iBtnMask, iBtnAct, iBtnActMask, iRing, iRingMask;
 	TBuf<32> iCurrent;
 	TInt iSel = 0;
 	TInt iResult = 0;
