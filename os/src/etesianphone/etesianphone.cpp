@@ -6,6 +6,8 @@
 // squircle on the left):
 //   * Keypad: the number (light 32), a 3 x 4 pad of lit squircles, Call (green lit) and Backspace;
 //   * Calls: the recent calls from the Logs engine (CLogViewRecent), tap = put the number in the pad;
+//   * Codes run as their last '#' is typed, as in the stock Phone app, and are never dialled: *#0000# the software version
+//     (SysUtil, Z:\resource\versions), *#06# the IMEI (CTelephony::GetPhoneId), *#3386633# the developer menu;
 //   * Call = CTelephony::DialNewCall (the stock call path: the Phone application takes the call over); without a SIM / modem the
 //     result is the telephony error, shown under the number.
 // It is tagged for the Etesian shell (\resource\phe\shells\etesian.apps / .hides / .assoc): Home shows it, the stock Phone app is hidden
@@ -23,6 +25,8 @@
 #include <etel3rdparty.h>
 #include <apgcli.h>
 #include <apacmdln.h>
+#include <sysutil.h>
+#include <aknnotewrappers.h>
 #include <logcli.h>
 #include <logview.h>
 #include <fbs.h>
@@ -125,6 +129,39 @@ static void MakeLitL(CFbsBitmap& aBmp, CFbsBitmap& aMask, TInt aW, TInt aH, TInt
 
 class CEtPhoneContainer;
 
+// *#06#: the IMEI from the telephony server (CTelephony::GetPhoneId, asynchronous)
+class CEtPhoneId : public CActive
+	{
+public:
+	CEtPhoneId() : CActive(EPriorityStandard), iIdPckg(iId) { CActiveScheduler::Add(this); }
+	~CEtPhoneId() { Cancel(); delete iTel; }
+	void GetL()
+		{
+		if (IsActive())
+			return;
+		if (!iTel)
+			iTel = CTelephony::NewL();
+		iTel->GetPhoneId(iStatus, iIdPckg);
+		SetActive();
+		}
+	void RunL()
+		{
+		RDebug::Printf("PH: [etesianphone] *#06# phone id %d", iStatus.Int());
+		TBuf<64> t;
+		if (iStatus.Int() == KErrNone)
+			t.Copy(iId.iSerialNumber);
+		else
+			t.Format(_L("Not available (%d)"), iStatus.Int());
+		CEikonEnv::Static()->InfoWinL(_L("Serial No."), t);
+		}
+	TInt RunError(TInt) { return KErrNone; }
+	void DoCancel() { if (iTel) iTel->CancelAsync(CTelephony::EGetPhoneIdCancel); }
+private:
+	CTelephony* iTel = NULL;
+	CTelephony::TPhoneIdV1 iId;
+	CTelephony::TPhoneIdV1Pckg iIdPckg;
+	};
+
 // dialling through the stock call path
 class CEtDial : public CActive
 	{
@@ -190,6 +227,7 @@ public:
 	~CEtPhoneContainer()
 		{
 		delete iDial;
+		delete iPhoneId;
 		delete iLog;
 		for (TInt i = 0; i < 9; i++)
 			if (iF[i])
@@ -204,6 +242,7 @@ public:
 			iF[i] = NULL;
 		Layout(aRect);
 		iDial = new (ELeave) CEtDial(*this);
+		iPhoneId = new (ELeave) CEtPhoneId;
 		iLog = new (ELeave) CEtCallLog(*this);
 		TRAP_IGNORE(iLog->StartL());
 		ActivateL();
@@ -281,6 +320,8 @@ public:
 			iNumber.Append(aCh);
 		iStatus = 0;
 		DrawNow();
+		if (aCh == '#')
+			RunCode();
 		}
 	void Backspace()
 		{
@@ -315,19 +356,40 @@ public:
 		ls.Close();
 		return r;
 		}
+	// the stock Phone app's local codes (phoneparser + the Phone engine): run here, never dialled. ETrue = a code ran.
+	TBool RunCode()
+		{
+		TInt r = KErrNone;
+		if (iNumber == _L("*#3386633#"))
+			{	// the developer menu's secret code ("DEVMODE" on T9), as the stock Phone app takes it
+			r = StartDevMenu();
+			RDebug::Printf("PH: [etesianphone] developer menu: %d", r);
+			}
+		else if (iNumber == _L("*#0000#"))
+			{	// the software version (Z:\resource\versions\sw.txt: version, date, model) + the image's model
+			TBuf<KSysUtilVersionTextLength> v;
+			r = SysUtil::GetSWVersion(v);
+			RDebug::Printf("PH: [etesianphone] *#0000# version %d", r);
+			for (TInt i = 0; i < v.Length(); ++i)	// one line each: version, date, model (the note's line is wide enough)
+				if (v[i] == '\n') v[i] = ' ';
+			if (r == KErrNone || r == KErrTooBig)
+				{ TRAP(r, CEikonEnv::Static()->InfoWinL(_L("Software version"), v)); }
+			}
+		else if (iNumber == _L("*#06#"))
+			{ TRAP(r, iPhoneId->GetL()); }
+		else
+			return EFalse;
+		iNumber.Zero();
+		iStatus = r == KErrNone ? 0 : r;
+		DrawNow();
+		return ETrue;
+		}
 	void Call()
 		{
 		if (!iNumber.Length())
 			return;
-		if (iNumber == _L("*#3386633#"))
-			{	// the developer menu's secret code ("DEVMODE" on T9), as the stock Phone app takes it
-			const TInt r = StartDevMenu();
-			RDebug::Printf("PH: [etesianphone] developer menu: %d", r);
-			iNumber.Zero();
-			iStatus = 0;
-			DrawNow();
+		if (RunCode())
 			return;
-			}
 		RDebug::Print(_L("PH: [etesianphone] dial %S"), &iNumber);
 		TRAPD(e, iDial->DialL(iNumber));
 		if (e != KErrNone)
@@ -531,6 +593,7 @@ public:
 private:
 	static const TText KKeys[12];
 	CEtDial* iDial = NULL;
+	CEtPhoneId* iPhoneId = NULL;
 	CEtCallLog* iLog = NULL;
 	CFont* iF[9];
 	CFbsBitmap iKeyBmp, iKeyMask, iBackBmp, iBackMask, iCallBmp, iCallMask;
