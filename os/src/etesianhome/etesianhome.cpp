@@ -213,11 +213,14 @@ static const TBool KShowPageDots = EFalse;		// a setting in the guide; off by de
 // the fonts of the Etesian type scale (guide 03)
 enum TEtFont { EFLabel, EFBody, EFTitle, EFSum, EFXs, EFXsB, EFBtn, EFDay, EFDate, EFCount };
 
-// the signal strength for the status bar: CTelephony, polled every 15 s; -1 = no data (the PC image has no modem: no bars are drawn)
+// the signal strength and the network's name for the status bar: CTelephony, polled every 15 s; -1 / empty = no data (the
+// PC image has no modem: no bars are drawn and the bar keeps the product name). The S^3 home screen shows the operator
+// name the same way (idlefw devicestatus: the registered network's name).
 class MEtSignalObserver
 	{
 public:
 	virtual void SignalChanged(TInt aBars) = 0;
+	virtual void NetworkNameChanged(const TDesC& aName) = 0;
 	};
 class CEtSignal : public CActive
 	{
@@ -240,29 +243,41 @@ public:
 		delete iTel;
 		}
 private:
-	CEtSignal(MEtSignalObserver& aObs) : CActive(EPriorityLow), iObs(aObs), iPkg(iSig) {}
+	CEtSignal(MEtSignalObserver& aObs) : CActive(EPriorityLow), iObs(aObs), iPkg(iSig), iNamePkg(iName) {}
+	enum TStep { ESignal, EName, EWait };
 	void Ask()
 		{
-		iWaiting = EFalse;
+		iStep = ESignal;
 		iTel->GetSignalStrength(iStatus, iPkg);
 		SetActive();
 		}
 	void RunL()
 		{
-		if (iWaiting)
+		switch (iStep)
 			{
+		case ESignal:
+			iObs.SignalChanged(iStatus.Int() == KErrNone ? (TInt)iSig.iBar : -1);
+			iStep = EName;
+			iTel->GetCurrentNetworkName(iStatus, iNamePkg);
+			SetActive();
+			return;
+		case EName:
+			iObs.NetworkNameChanged(iStatus.Int() == KErrNone ? TPtrC(iName.iNetworkName) : TPtrC());
+			iStep = EWait;
+			iTimer.After(iStatus, 15000000);
+			SetActive();
+			return;
+		default:
 			Ask();
 			return;
 			}
-		iObs.SignalChanged(iStatus.Int() == KErrNone ? (TInt)iSig.iBar : -1);
-		iWaiting = ETrue;
-		iTimer.After(iStatus, 15000000);
-		SetActive();
 		}
 	void DoCancel()
 		{
-		if (iWaiting)
+		if (iStep == EWait)
 			iTimer.Cancel();
+		else if (iStep == EName)
+			iTel->CancelAsync(CTelephony::EGetCurrentNetworkNameCancel);
 		else
 			iTel->CancelAsync(CTelephony::EGetSignalStrengthCancel);
 		}
@@ -270,8 +285,10 @@ private:
 	CTelephony* iTel = NULL;
 	CTelephony::TSignalStrengthV1 iSig;
 	CTelephony::TSignalStrengthV1Pckg iPkg;
+	CTelephony::TNetworkNameV1 iName;
+	CTelephony::TNetworkNameV1Pckg iNamePkg;
 	RTimer iTimer;
-	TBool iWaiting = EFalse;
+	TStep iStep = ESignal;
 	};
 
 class MEtStatusActions
@@ -1843,7 +1860,7 @@ public:
 		gc.SetPenStyle(CGraphicsContext::ESolidPen);
 		gc.SetPenColor(Rgb(KColFg2));
 		const TInt sb = (iStatusH + f->AscentInPixels() - f->DescentInPixels()) / 2;
-		gc.DrawText(_L("Etesian"), TRect(iMargin, 0, iW / 2, iStatusH), sb, CGraphicsContext::ELeft);
+		gc.DrawText(iNetName.Length() ? TPtrC(iNetName) : TPtrC(_L("Etesian")), TRect(iMargin, 0, iW / 2, iStatusH), sb, CGraphicsContext::ELeft);
 		TTime now;
 		now.HomeTime();
 		TBuf<16> ts;
@@ -2179,6 +2196,10 @@ public:
 		return 0;
 		}
 	void SignalChanged(TInt aBars) { if (aBars != iBars) { iBars = aBars; DrawNow(); } }
+	void NetworkNameChanged(const TDesC& aName)
+		{
+		if (aName.Left(iNetName.MaxLength()) != iNetName) { iNetName = aName.Left(iNetName.MaxLength()); DrawNow(); }
+		}
 	void ReadBattery()
 		{
 		const TUid KPowerState = { 0x10205041 };		// KPSUidHWRMPowerState: key 1 battery level 0..7, key 3 charging status
@@ -2249,6 +2270,7 @@ private:
 	TBool iDragging = EFalse, iSwiping = EFalse, iMenuLong = EFalse, iEdit = EFalse, iHeld = EFalse;
 	TInt iCardLeft = 0;
 	TInt iCardLevel = 0;		// the Open apps zoom level set by a pinch or the keys 1..4 (0 = the default for the orientation)
+	TBuf<CTelephony::KNetworkLongNameSize> iNetName;	// the registered network's name (CTelephony), empty = none
 	TInt iBatt = -1, iBars = -1;		// battery level 0..7 (HWRM power state), signal bars (CTelephony); -1 = unknown
 	MEtStatusActions* iStatusAct = NULL;
 	mutable TBool iShapeRead, iShapeAll;
