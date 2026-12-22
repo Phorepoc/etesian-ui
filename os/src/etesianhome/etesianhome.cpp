@@ -526,9 +526,30 @@ public:
 			}
 		else
 			{
+			// the application's own icon, from AppArc. GetAppIcon gives the largest icon that FITS the size asked for, so an application
+			// whose only icon is larger than the tile has none: a web-runtime widget keeps one 88 px icon in AppArc's own folder, which
+			// CreateAppIconLC above cannot open (KErrPermissionDenied), and its cell stayed empty. Then the nearest size AppArc lists is
+			// taken, as the menu service does (mcsiconutility.cpp); DrawIcon scales it into the tile.
 			aApp.iIcon = CApaMaskedBitmap::NewLC();
 			CleanupStack::Pop(aApp.iIcon);
-			if (iLs.GetAppIcon(aApp.iUid, TSize(iTile, iTile), *aApp.iIcon) != KErrNone)
+			TInt ir = iLs.GetAppIcon(aApp.iUid, TSize(iTile, iTile), *aApp.iIcon);
+			if (ir != KErrNone)
+				{
+				CArrayFixFlat<TSize>* sizes = new CArrayFixFlat<TSize>(4);
+				if (sizes && iLs.GetAppIconSizes(aApp.iUid, *sizes) == KErrNone && sizes->Count() > 0)
+					{
+					TInt best = 0;		// the smallest one that covers the tile, else the largest
+					for (TInt i = 1; i < sizes->Count(); i++)
+						{
+						const TInt w = sizes->At(i).iWidth, bw = sizes->At(best).iWidth;
+						if ((bw < iTile && w > bw) || (bw >= iTile && w >= iTile && w < bw))
+							best = i;
+						}
+					ir = iLs.GetAppIcon(aApp.iUid, sizes->At(best), *aApp.iIcon);
+					}
+				delete sizes;
+				}
+			if (ir != KErrNone)
 				{
 				delete aApp.iIcon;
 				aApp.iIcon = NULL;
