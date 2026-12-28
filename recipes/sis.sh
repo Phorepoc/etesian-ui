@@ -23,6 +23,10 @@ FILES+=(--file "$PHOREPOC_BUILD/appicons/etesianshell_icon.mif=!:/resource/apps/
 for f in "$REPO"/os/src/etesianhome/data/wallpapers/*.png; do
   FILES+=(--file "$f=!:/resource/etesian/wallpapers/$(basename "$f")")
 done
+# the start-up animation with the word ETESIAN (made by core's os/src/phebootanim/data/make.py) and its sound (made here)
+FILES+=(--file "$REPO/os/data/etesianboot/bootanim.dat=!:/resource/etesian/ui/bootanim/bootanim.dat")
+python3 "$REPO/tools/startup.py" "$PHOREPOC_BUILD/appicons/startup.wav"
+FILES+=(--file "$PHOREPOC_BUILD/appicons/startup.wav=!:/resource/etesian/ui/startup.wav")
 for t in apps hides assoc; do
   FILES+=(--file "$REPO/shell/etesian.$t=!:/resource/phe/shells/etesian.$t")
 done
@@ -31,5 +35,5 @@ for f in "$REPO/LICENSES/AGPL-3.0-only.txt" "$REPO/NOTICE"; do
 done
 mkdir -p "$PHOREPOC_BUILD/sis"
 # shellcheck disable=SC2086
-python3 "$PHOREPOC_PDK/tools/make_sis.py" etesianhome etesianlaunch etesianshell etesianphone $AFL --unsigned --name "Etesian" --vendor Phorepoc \
+python3 "$PHOREPOC_PDK/tools/make_sis.py" etesianhome etesianlaunch etesianshell etesianphone etesianbootend $AFL --unsigned --name "Etesian" --vendor Phorepoc \
   --version "${PHOREPOC_PACKAGE_VERSION:-0.1.0}" "${FILES[@]}" --out "$PHOREPOC_BUILD/sis/etesian-ui-$ARCH.sis"

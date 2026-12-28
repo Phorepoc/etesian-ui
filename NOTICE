@@ -13,6 +13,12 @@ No Nokia fonts, icons or artwork are included.
 The lock screen wallpapers (os/src/etesianhome/data/wallpapers/*.png) are original works of this repository, drawn
 by tools/gen_wallpapers.py from the Etesian palette, under the same licence and terms. No third-party images.
 
+The start-up animation with the word ETESIAN (os/data/etesianboot/bootanim.dat) and its sound (tools/startup.py, which
+computes it; no recording) are those of Etesian for LineageOS,
+https://github.com/Etesian-design/android_vendor_etesian, under the same licence and terms. The motion has the
+start-up animation of the Nokia N9 as its model; nothing of it is included. The word is set in Fira Sans
+(SIL Open Font License 1.1).
+
 ----------------------------------------------------------------------------------------------------
 
 # Additional terms (GNU AGPL-3.0, section 7)

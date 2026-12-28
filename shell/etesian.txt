@@ -4,4 +4,7 @@ id=etesian
 name=Etesian
 # the launcher starts the Home application and rendezvouses when it is up; idleuid = Home's UID3, published as the active idle application
 launcher=!:\sys\bin\etesianlaunch.exe
+# the start-up animation while this shell is in use, and the program that plays its sound
+bootanim=!:\resource\etesian\ui\bootanim\
+bootend=!:\sys\bin\etesianbootend.exe
 idleuid=E7016B50
