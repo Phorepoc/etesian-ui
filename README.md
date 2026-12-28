@@ -9,6 +9,10 @@ re-envisioned): a home screen with an app grid, Open apps and an events page, an
 - Choosing the shell activates the **Etesian theme** and switching back restores the theme you had. The theme and its typeface (Fira Sans)
   are not part of this package: the Phorepoc OS images carry them
   ([etesian-theme](https://github.com/Phorepoc/etesian-theme), built into the ROM); on other phones install the "Etesian theme" package first.
+- Open apps shows the applications as they are at that moment: what moves in them moves in their cards too. That needs the ALFRED renderer; with the
+  other one the cards are still pictures.
+- While Etesian is chosen, the phone starts with the Etesian start-up animation and its sound, at the volume of the active profile's ringing tone
+  (a silent profile has none). Phorepoc's own animation comes back with Symbian^3.
 - Removing the package removes the shell, also while Etesian is running (the phone then shows Symbian^3); switching back first is still the tidy way.
 
 Build (the pdk's package.yml does this from `package.conf`; `release.yml` publishes `etesian-ui-arm.sis` and `etesian-ui-x32.sis`):

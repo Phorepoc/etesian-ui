@@ -18,9 +18,11 @@ _SRC = os.path.join(OS_ROOT, "src", "etesianhome")
 
 COMPONENTS = {
     "etesianlaunch": dict(mmp=os.path.join(_SRC, "etesianlaunch.mmp"), sis=True),
-    "etesianhome": dict(mmp=os.path.join(_SRC, "etesianhome.mmp"), sis=True),
+    "etesianhome": dict(mmp=os.path.join(_SRC, "etesianhome.mmp"), sis=True, flags=["-I", os.path.join(OS_ROOT, "inc")]),
     # "Etesian shell": the visible app that chooses the shell for the next start (CenRep key 10), no Control Panel plug-in needed
     "etesianshell": dict(mmp=os.path.join(os.path.dirname(_SRC), "etesianshell", "etesianshell.mmp"), sis=True),
+    # the sound of the start-up animation (shell/etesian.txt, bootend=)
+    "etesianbootend": dict(mmp=os.path.join(os.path.dirname(_SRC), "etesianbootend", "etesianbootend.mmp"), sis=True),
     # the dialler: pilot of the shell-tagged apps
     "etesianphone": dict(mmp=os.path.join(os.path.dirname(_SRC), "etesianphone", "etesianphone.mmp"), sis=True),
     # a test utility (set the active theme by name from the Terminal); not in the package

@@ -6,7 +6,7 @@
 //   Events        | Applications | Open apps
 //   * a black 24 dp status bar (name left, clock right) and three page dots (tap, or swipe, or Left/Right at the edges);
 //   * Applications: the apps of the application list in a 4-column grid (more when wider), each a top-lit dark squircle (n = 2.8) with the app's icon;
-//   * Open apps: the running applications as cards with a preview of the app's last frame, tap = bring to the front; edit mode (long press
+//   * Open apps: the running applications as cards with their live picture (ALFRED; with the Classic renderer the app's last frame), tap = bring to the front; edit mode (long press
 //     on a card, or Backspace) dims the previews, shows the red close squircle at each card's top-right and the lit Done / Close all buttons;
 //     the list is the stock task switcher's (tsfswdatalist.cpp): no embedded groups, no hidden window groups, not the hidden-apps
 //     property (KPSUidUikon/KUikAppHiddenList), not screensaver / idle, only apps apparc knows on the main screen;
@@ -52,6 +52,7 @@
 #include <aknsoftnotifier.h>
 #include <aknkeylock.h>
 #include <imageconversion.h>
+#include <phorepoc/pheliveviews.h>
 #include "../phedevmenu/pheshellapps.h"
 #include "etesianhome.hrh"
 
@@ -184,6 +185,7 @@ public:
 	TInt iWgId = 0;
 	CFbsBitmap* iBmp = NULL;
 	CFbsBitmap* iDim = NULL;		// the same at 50 % (edit mode)
+	TBool iLive = EFalse;			// iBmp follows ALFRED's pictures
 	};
 
 // one running application: its window group, its list entry (icon, caption) and last frame
@@ -297,7 +299,7 @@ public:
 	virtual void StatusLock() = 0;
 	};
 
-class CEtHomeContainer : public CCoeControl, public MEtSignalObserver
+class CEtHomeContainer : public CCoeControl, public MEtSignalObserver, private MPheLiveViewObserver
 	{
 public:
 	CEtHomeContainer() { for (TInt i = 0; i < EFCount; i++) iF[i] = NULL; }
@@ -307,6 +309,7 @@ public:
 		delete iClock;
 		delete iWatch;
 		delete iPreviewTimer;
+		delete iLive;
 		delete iAnimTimer;
 		delete iIdle;
 		FreeStrip();
@@ -333,6 +336,7 @@ public:
 		LoadAppsL();
 		iWatch = CPeriodic::NewL(CActive::EPriorityLow);
 		iPreviewTimer = CPeriodic::NewL(CActive::EPriorityLow);
+		iLive = CPheLiveViews::NewL(*this);
 		iAnimTimer = CPeriodic::NewL(CActive::EPriorityHigh);
 		iIdle = CIdle::NewL(CActive::EPriorityIdle);
 		TRAP_IGNORE(Window().EnableAdvancedPointers());
@@ -856,6 +860,7 @@ public:
 		else if (iPage == EPageEvents)
 			RefreshEvents();
 		DrawNow();
+		SyncLive();
 		}
 	// ---- the strip
 	void FreeStrip()
@@ -879,6 +884,11 @@ public:
 	void NotePageDrawn() const
 		{
 		CEtHomeContainer* self = const_cast<CEtHomeContainer*>(this);
+		if (iLiveDraw)		// a card moved: the strip's picture of this page is built when a drag starts, not after each frame
+			{
+			self->iPgOk[EPageOpen] = EFalse;
+			return;
+			}
 		for (TInt i = 0; i < 3; i++)
 			self->iPgOk[i] = EFalse;
 		if (self->iIdle && !self->iIdle->IsActive())
@@ -1230,6 +1240,88 @@ public:
 		CleanupStack::Pop(t);
 		CleanupStack::PopAndDestroy(full);
 		}
+	// ---- live pictures: only while Open apps is on the display
+	void SetShown(TBool aOn)
+		{
+		iShown = aOn;
+		SyncLive();
+		}
+	void SyncLive()
+		{
+		if (!iShown || iPage != EPageOpen)
+			{
+			iLive->Stop();
+			return;
+			}
+		RArray<TInt> ids;
+		for (TInt i = 0; i < iCards.Count(); i++)
+			ids.Append(iCards[i]->iWgId);
+		iLive->Show(ids);
+		ids.Close();
+		}
+	void LiveViewChanged(TInt aWgId, const TRect& aChanged)
+		{
+		TRAP_IGNORE(LiveCardL(aWgId, aChanged));
+		}
+	void LiveCardL(TInt aWgId, const TRect& aChanged)
+		{
+		const CFbsBitmap* pic = iLive->Picture(aWgId);
+		if (!pic)
+			return;
+		const TSize full = pic->SizeInPixels();
+		CEtThumb* t = const_cast<CEtThumb*>(ThumbFor(aWgId));
+		if (!t)
+			{
+			t = new (ELeave) CEtThumb;
+			CleanupStack::PushL(t);
+			t->iWgId = aWgId;
+			iThumbs.AppendL(t);
+			CleanupStack::Pop(t);
+			}
+		TRect part(aChanged);
+		if (!t->iLive || !t->iBmp || t->iBmp->SizeInPixels() != TSize(iPrevW, iPrevH))		// the last frame until now, or the zoom level changed
+			{
+			CFbsBitmap* b = new (ELeave) CFbsBitmap;
+			CleanupStack::PushL(b);
+			User::LeaveIfError(b->Create(TSize(iPrevW, iPrevH), EColor16MU));
+			CleanupStack::Pop(b);
+			delete t->iBmp;
+			t->iBmp = b;
+			t->iLive = ETrue;
+			part = TRect(full);
+			}
+		CPheLiveViews::Scale(*t->iBmp, *pic, part);
+		if (iEdit)
+			DimL(*t);
+		if (iStripOn || iAnimTimer->IsActive())
+			return;		// the pages move: their own pictures are on the display
+		for (TInt i = 0; i < iCards.Count(); i++)
+			if (iCards[i]->iWgId == aWgId)
+				{
+				TRect r(CellRect(i));
+				r.Intersection(TRect(0, iStatusH, iW, iH - iBottomH));
+				if (!r.IsEmpty())
+					{
+					iLiveDraw = ETrue;
+					DrawNow(r);
+					iLiveDraw = EFalse;
+					}
+				}
+		}
+	void DimL(CEtThumb& aT)
+		{
+		if (!aT.iBmp)
+			return;
+		CFbsBitmap* dim = ScaledL(*aT.iBmp, aT.iBmp->SizeInPixels().iWidth, aT.iBmp->SizeInPixels().iHeight, ETrue);
+		delete aT.iDim;
+		aT.iDim = dim;
+		}
+	void StartEdit()
+		{
+		iEdit = ETrue;
+		for (TInt i = 0; i < iThumbs.Count(); i++)
+			TRAP_IGNORE(DimL(*iThumbs[i]));
+		}
 	const CEtThumb* ThumbFor(TInt aWgId) const
 		{
 		for (TInt i = 0; i < iThumbs.Count(); i++)
@@ -1370,6 +1462,7 @@ public:
 			{
 			self->RefreshOpen();
 			self->DrawNow();
+			self->SyncLive();
 			}
 		if (--self->iWatchLeft <= 0)
 			self->iWatch->Cancel();
@@ -1425,6 +1518,7 @@ public:
 		RefreshOpen();
 		(void)before;
 		DrawNow();
+		SyncLive();
 		}
 	void ActivateCard(TInt aIndex)
 		{
@@ -1737,7 +1831,7 @@ public:
 			const TRect pv(TPoint(c.iTl.iX + Sc(6), c.iTl.iY + Sc(6)), TSize(iPrevW, iPrevH));
 			const CEtThumb* th = ThumbFor(card->iWgId);
 			if (th)
-				gc.DrawBitmap(pv, iEdit ? th->iDim : th->iBmp);		// scaled: the zoom level can change after the preview was taken
+				gc.DrawBitmap(pv, iEdit && th->iDim ? th->iDim : th->iBmp);		// scaled: the zoom level can change after the preview was taken
 			else if (card->iApp)
 				DrawIcon(gc, *card->iApp, pv, 45);
 			if (i == iSel)
@@ -1969,7 +2063,7 @@ public:
 				case EKeyDelete:
 					// Open apps: the first press enters edit mode, a press in edit mode closes the selected card
 					if (iPage != EPageOpen) return EKeyWasNotConsumed;
-					if (!iEdit) iEdit = ETrue; else CloseCard(iSel);
+					if (!iEdit) StartEdit(); else CloseCard(iSel);
 					break;
 				case EKeyEscape:
 					if (iEdit) { iEdit = EFalse; break; }
@@ -2001,7 +2095,7 @@ public:
 		self->iHoldTimer->Cancel();
 		if (self->iPage == EPageOpen && !self->iDragging && !self->iSwiping && self->iDownHit >= 0)
 			{
-			self->iEdit = ETrue;
+			self->StartEdit();
 			self->iHeld = ETrue;		// the finger lifting is not a tap
 			self->DrawNow();
 			}
@@ -2257,6 +2351,8 @@ private:
 	RPointerArray<CEtApp> iApps;
 	RPointerArray<CEtCard> iCards;
 	RPointerArray<CEtThumb> iThumbs;
+	CPheLiveViews* iLive = NULL;
+	TBool iShown = EFalse, iLiveDraw = EFalse;
 	CFbsBitmap iTileBmp, iMaskBmp;		// the lit app squircle
 	CFbsBitmap iEvTile, iEvMask;		// the 44 dp one of the Events rows
 	CFbsBitmap iBtnBmp, iBtnMask;		// the lit Done / Close all button
@@ -3462,7 +3558,10 @@ public:
 		{
 		CAknAppUi::HandleForegroundEventL(aForeground);
 		if (iView)
+			{
 			iView->WatchPreviews(!aForeground);
+			iView->SetShown(aForeground);
+			}
 		if (aForeground)
 			NoSoftNotes();
 		if (iEdges)
