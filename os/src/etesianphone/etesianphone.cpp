@@ -1,7 +1,7 @@
 // Copyright The Phorepoc Authors
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// etesianphone.cpp -- the Etesian dialler, the pilot of the shell-tagged apps (docs/phorepoc/etesian-port.md 17). Plain CONE/Avkon, one
+// etesianphone.cpp -- the Etesian dialler, the pilot of the shell-tagged apps. Plain CONE/Avkon, one
 // custom-drawn window in the Etesian look (black, Fira Sans, lit squircle keys, page header 48 dp, bottom toolbar with the lit Back
 // squircle on the left):
 //   * Keypad: the number (light 32), a 3 x 4 pad of lit squircles, Call (green lit) and Backspace;

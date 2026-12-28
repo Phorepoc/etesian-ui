@@ -1,6 +1,6 @@
 // Copyright The Phorepoc Authors
 // SPDX-License-Identifier: AGPL-3.0-only
-// etesianphone.mmp -- the Etesian dialler (pilot of the shell-tagged apps, docs/phorepoc/etesian-port.md 17): number pad, call log, N9 styling.
+// etesianphone.mmp -- the Etesian dialler: number pad, call log, N9 styling.
 #include <platform_paths.hrh>
 
 TARGET			etesianphone.exe

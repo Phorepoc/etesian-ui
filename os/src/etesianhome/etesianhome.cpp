@@ -1,7 +1,7 @@
 // Copyright The Phorepoc Authors
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// etesianhome.cpp -- the Etesian Home application, rungs E1-E2 of docs/phorepoc/etesian-port.md: the three horizontal views of the Etesian
+// etesianhome.cpp -- the Etesian Home application: the three horizontal views of the Etesian
 // phone Home (guide chapter 20), drawn with CWindowGc in one CONE window (plain CONE/Avkon C++, no Qt, no Phorepoc-only API):
 //   Events        | Applications | Open apps
 //   * a black 24 dp status bar (name left, clock right) and three page dots (tap, or swipe, or Left/Right at the edges);
