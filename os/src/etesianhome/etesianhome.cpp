@@ -60,6 +60,7 @@
 #include <utf.h>
 #include "etesianhome.hrh"
 #include "etshapes.h"
+#include "etroll.h"
 #include "etscale.h"
 #include "etmusic.h"
 #include "etstatus.h"
@@ -358,7 +359,7 @@ public:
 	virtual void MusicChanged() = 0;
 	};
 
-class CEtHomeContainer : public CCoeControl, public MEtSignalObserver, private MPheLiveViewObserver, private MEtStatusMenu, private MEtEventsOwner, private MEtSheet, private MEikEdwinObserver, private MEtNews, private MEtWeather, private MEtCallBar
+class CEtHomeContainer : public CCoeControl, public MEtSignalObserver, private MPheLiveViewObserver, private MEtStatusMenu, private MEtEventsOwner, private MEtSheet, private MEikEdwinObserver, private MEtNews, private MEtWeather, private MEtCallBar, private MEtRolled
 	{
 public:
 	CEtHomeContainer() { for (TInt i = 0; i < EFCount; i++) iF[i] = NULL; }
@@ -385,6 +386,8 @@ public:
 		delete iMenuTimer;
 		delete iCloseTimer;
 		delete iHoldTimer;
+		delete iGlideTimer;
+		delete iRoll;
 		iCards.ResetAndDestroy();
 		iThumbs.ResetAndDestroy();
 		iGrid.Close();
@@ -428,6 +431,8 @@ public:
 		iMenuTimer = CPeriodic::NewL(CActive::EPriorityHigh);
 		iCloseTimer = CPeriodic::NewL(CActive::EPriorityLow);
 		iHoldTimer = CPeriodic::NewL(CActive::EPriorityStandard);
+		iGlideTimer = CPeriodic::NewL(CActive::EPriorityStandard);
+		iRoll = new (ELeave) CEtRoll;
 		TRAPD(n, iNews = CEtNews::NewL(*this));
 		if (n != KErrNone)
 			RDebug::Printf("PH: [etesianhome] no notice of new messages: %d", n);
@@ -1734,6 +1739,7 @@ public:
 	void NotePageDrawn() const
 		{
 		CEtHomeContainer* self = const_cast<CEtHomeContainer*>(this);
+		self->iRoll->Stale();
 		if (iLiveDraw)		// a card moved: the strip's picture of this page is built when a drag starts, not after each frame
 			{
 			self->iPgOk[EPageOpen] = EFalse;
@@ -1823,10 +1829,13 @@ public:
 		{
 		const TRect band(0, iStatusH, iW, iH - iBottomH);
 		gc.SetClippingRect(band);
-		gc.SetPenStyle(CGraphicsContext::ENullPen);
-		gc.SetBrushStyle(CGraphicsContext::ESolidBrush);
-		gc.SetBrushColor(Rgb(KColBg));
-		gc.DrawRect(band);
+		if (!iPg[0] || !iPg[1] || !iPg[2])		// else the pages cover it
+			{
+			gc.SetPenStyle(CGraphicsContext::ENullPen);
+			gc.SetBrushStyle(CGraphicsContext::ESolidBrush);
+			gc.SetBrushColor(Rgb(KColBg));
+			gc.DrawRect(band);
+			}
 		const TInt pages[3] = { (iPage + 2) % 3, iPage, (iPage + 1) % 3 };		// the left neighbour, this page, the right neighbour (wrapping)
 		for (TInt k = 0; k < 3; k++)
 			{
@@ -1842,10 +1851,11 @@ public:
 		{
 		const TUint c0 = User::FastCounter();
 		// through the window's redraw (as DrawNow does): a compositing window server shows only what is drawn between BeginRedraw and EndRedraw
+		const TRect r(iStripOn ? Band() : Rect());
 		ActivateGc();
-		Window().Invalidate(Rect());
-		Window().BeginRedraw(Rect());
-		Draw(Rect());
+		Window().Invalidate(r);
+		Window().BeginRedraw(r);
+		Draw(r);
 		Window().EndRedraw();
 		DeactivateGc();
 		iEikonEnv->WsSession().Flush();
@@ -1861,6 +1871,69 @@ public:
 			const TInt usPerFrame = (TInt)((TInt64)iFrameTicks * 1000000 / hz / iFrames);
 			RDebug::Printf("PH: [etesianhome] strip %s: %d frames, %d us per frame drawn (%d fps possible) at %dx%d", aWhat, iFrames, usPerFrame, usPerFrame > 0 ? 1000000 / usPerFrame : 0, iW, iH);
 			}
+		}
+	// ---- a page longer than the display follows the finger, and glides on after a flick
+	TRect Band() const { return TRect(0, iStatusH, iW, iH - iBottomH); }
+	TInt PaintTop() const { return iRollStrip ? iRollStrip->iTl.iY : iStatusH; }
+	TInt PaintBottom() const { return iRollStrip ? iRollStrip->iBr.iY : iH - iBottomH; }
+	TBool RollFits() const { return !Bar() && !iPull && !iEdit && !iEditApps && !iEditEv && !iStripOn && !iMenu->Visible() && !iSheet->Visible(); }
+	void DrawRolled(CFbsBitGc& aGc, const TRect& aStrip)
+		{
+		aGc.SetPenStyle(CGraphicsContext::ENullPen);
+		aGc.SetBrushStyle(CGraphicsContext::ESolidBrush);
+		aGc.SetBrushColor(Rgb(KColBg));
+		aGc.DrawRect(aStrip);
+		iRollStrip = &aStrip;
+		if (iPage == EPageApps)
+			DrawApps(aGc);
+		else if (iPage == EPageOpen)
+			DrawOpen(aGc);
+		else
+			DrawEvents(aGc);
+		iRollStrip = NULL;
+		}
+	void ScrollTo(TInt aTo)
+		{
+		const TInt to = Max(0, Min(aTo, MaxScroll()));
+		if (to == iScroll)
+			return;
+		iScroll = to;
+		if (RollFits() && iRoll->To(*this, Band(), iScroll))
+			{
+			iRolling = ETrue;
+			DrawNow(Band());
+			iRolling = EFalse;
+			}
+		else
+			DrawNow();
+		}
+	void EndRoll()
+		{
+		iGlide.Stop();
+		iGlideTimer->Cancel();
+		if (iRoll->Picture())
+			{
+			iRoll->Free();
+			NotePageDrawn();		// the strip's picture of this page shows the old place
+			}
+		}
+	static TInt GlideTick(TAny* aThis)
+		{
+		static_cast<CEtHomeContainer*>(aThis)->Glide();
+		return 1;
+		}
+	void Glide()
+		{
+		if (!iGlide.On() || !RollFits() || iScroll != iGlideAt)		// someone else moved the page
+			{
+			EndRoll();
+			return;
+			}
+		const TInt to = iGlide.At();
+		ScrollTo(to);
+		iGlideAt = iScroll;
+		if (to != iScroll)		// the end of the page
+			iGlide.Stop();
 		}
 	// the finger drags the whole strip 1:1
 	void StripDrag(TInt aDx)
@@ -2746,7 +2819,7 @@ public:
 		for (TInt i = 0; i < iGrid.Count() + iMembers.Count(); i++)
 			{
 			const TRect cell = CellRect(i);
-			if (cell.iBr.iY <= iStatusH || cell.iTl.iY >= iH - iBottomH)
+			if (cell.iBr.iY <= PaintTop() || cell.iTl.iY >= PaintBottom())
 				continue;
 			const TPoint tp(cell.iTl.iX + (iCellW - iTile) / 2, cell.iTl.iY + Sc(4));
 			gc.SetBrushStyle(CGraphicsContext::ENullBrush);
@@ -2822,7 +2895,7 @@ public:
 		for (TInt i = 0; i < iCards.Count(); i++)
 			{
 			const TRect c = CellRect(i);
-			if (c.iBr.iY + iXSize <= iStatusH || c.iTl.iY - iXSize >= iH - iBottomH)
+			if (c.iBr.iY + iXSize <= PaintTop() || c.iTl.iY - iXSize >= PaintBottom())
 				continue;
 			const CEtCard* card = iCards[i];
 			iShapes->Fill(gc, c, Sc(4), Rgb(KColCard));			// cards: radius 8 (chapter 05)
@@ -2889,9 +2962,19 @@ public:
 		// no empty section and no filler text (guide 16-os-rules 13): without events the day and the date only
 		iEv->Draw(gc, iScroll - iPull, TRect(0, iStatusH, iW, iH), iEditEv);
 		}
-	void Draw(const TRect&) const
+	void Draw(const TRect& aRect) const
 		{
 		CWindowGc& gc = SystemGc();
+		if (iRolling)
+			{
+			gc.BitBlt(Band().iTl, iRoll->Picture());
+			return;
+			}
+		if (iStripOn && aRect == Band())
+			{
+			DrawStripPages(gc);
+			return;
+			}
 		gc.SetPenStyle(CGraphicsContext::ENullPen);
 		gc.SetBrushStyle(CGraphicsContext::ESolidBrush);
 		gc.SetBrushColor(Rgb(KColBg));
@@ -3215,6 +3298,10 @@ public:
 			{
 			case TPointerEvent::EButton1Down:
 				FinishAnimNow();
+				iCaught = iGlide.On();
+				EndRoll();
+				iGlide.Down();
+				iGlide.Move(aE.iPosition.iY);
 				iDownPos = aE.iPosition;
 				iDownScroll = iScroll;
 				iDragging = EFalse;
@@ -3240,6 +3327,7 @@ public:
 					DrawNow();
 					break;
 					}
+				iGlide.Move(aE.iPosition.iY);
 				const TInt dy = aE.iPosition.iY - iDownPos.iY;
 				const TInt dx = aE.iPosition.iX - iDownPos.iX;
 				if (!iDragging && !iSwiping && (dx > Sc(12) || dx < -Sc(12)) && (dx > 0 ? dx : -dx) > (dy > 0 ? dy : -dy))
@@ -3267,14 +3355,7 @@ public:
 						if (pull)
 							break;
 						}
-					TInt s = iDownScroll - dy;
-					if (s > MaxScroll()) s = MaxScroll();
-					if (s < 0) s = 0;
-					if (s != iScroll)
-						{
-						iScroll = s;
-						DrawNow();
-						}
+					ScrollTo(iDownScroll - dy);
 					}
 				break;
 				}
@@ -3315,8 +3396,16 @@ public:
 					StripRelease();
 				else if (iSwiping && (dx > Sc(48) || dx < -Sc(48)))
 					SetPage(dx < 0 ? iPage + 1 : iPage - 1);
-				else if (!iDragging && !iSwiping && !iHeld)
+				else if (!iDragging && !iSwiping && !iHeld && !iCaught)
 					HandleTap(aE.iPosition);
+				if (iDragging && !iSwiping && RollFits() && iGlide.Up(iScroll, Sc(60)))
+					{
+					iGlideAt = iScroll;
+					iGlideTimer->Cancel();
+					iGlideTimer->Start(16000, 16000, TCallBack(GlideTick, this));
+					}
+				else if (iDragging)
+					EndRoll();
 				iDragging = iSwiping = iHeld = EFalse;
 				break;
 				}
@@ -3537,6 +3626,13 @@ private:
 	CPeriodic* iMenuTimer = NULL;
 	CPeriodic* iCloseTimer = NULL;
 	CPeriodic* iHoldTimer = NULL;
+	CPeriodic* iGlideTimer = NULL;
+	CEtRoll* iRoll = NULL;
+	TEtGlide iGlide;
+	TInt iGlideAt = 0;
+	TBool iRolling = EFalse;			// this redraw only shows the moved picture
+	const TRect* iRollStrip = NULL;		// the part of the page that is drawn into it
+	TBool iCaught = EFalse;				// the touch stopped a gliding page: it is no tap
 	CFont* iF[EFCount];
 	TBool iOwnFonts = EFalse;
 	TInt iLastState = -2, iCols = 4, iLabelH = 0, iUnit = 0, iW = 0, iH = 0, iStatusH = 0, iTile = 0, iCellW = 0, iCellH = 0, iBottomH = 0, iEditBandH = 0, iMargin = 0;
