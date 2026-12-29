@@ -200,6 +200,7 @@ public:
 			}
 		}
 	enum { ESmall = 4 };
+	TBool iOwn;		// one of this shell's own applications (its .apps file)
 	TUid iUid;
 	HBufC* iCaption = NULL;
 	CApaMaskedBitmap* iIcon = NULL;
@@ -567,12 +568,27 @@ public:
 			}
 		return d;
 		}
+	// whose picture an application shows: its own, or that of the stock application it stands for where the theme has none for it (a theme older than the application)
+	static TUid IconUid(TUid aApp)
+		{
+		static const TUint32 k[][2] = { { 0xE7016B57, 0x101F4CCE }, { 0xE7016B58, 0x100058C5 }, { 0xE7016B59, 0x10005903 }, { 0xE7016B5A, 0x10005902 }, { 0xE7016B5B, 0x10005901 } };
+		for (TInt i = 0; i < TInt(sizeof(k) / sizeof(k[0])); i++)
+			if ((TUint32)aApp.iUid == k[i][0])
+				{
+				TAknsItemID item;
+				item.Set(EAknsMajorAppIcon, aApp.iUid);
+				MAknsSkinInstance* const skin = AknsUtils::SkinInstance();
+				if (skin && !skin->GetCachedItemData(item))
+					return TUid::Uid(k[i][1]);
+				}
+		return aApp;
+		}
 	// the icon the way the application menu gets it: through the skin (MIF / SVG icons are scaled, themed icons found)
 	void LoadIconL(CEtApp& aApp)
 		{
 		CFbsBitmap* bmp = NULL;
 		CFbsBitmap* mask = NULL;
-		TRAPD(ie, AknsUtils::CreateAppIconLC(AknsUtils::SkinInstance(), aApp.iUid, EAknsAppIconTypeList, bmp, mask); CleanupStack::Pop(2));
+		TRAPD(ie, AknsUtils::CreateAppIconLC(AknsUtils::SkinInstance(), IconUid(aApp.iUid), EAknsAppIconTypeList, bmp, mask); CleanupStack::Pop(2));
 		if (ie == KErrNone && bmp)
 			{
 			// first at the full tile size (the icon bare), to look at its mask; with the squircle setting on and a mask that is not one, the icon shrinks into the lit tile
@@ -824,6 +840,7 @@ public:
 			CEtApp* a = new (ELeave) CEtApp;
 			CleanupStack::PushL(a);
 			a->iUid = info.iUid;
+			a->iOwn = own;
 			const TDesC& name = info.iShortCaption.Length() ? info.iShortCaption : (info.iCaption.Length() ? info.iCaption : info.iFullName);
 			a->iCaption = name.AllocL();
 			LoadIconL(*a);
@@ -842,7 +859,12 @@ public:
 		}
 	TInt Sc(TInt aDp) const { return (aDp * iUnit + 160) / 320; }
 
-	static TInt CompareApps(const CEtApp& aA, const CEtApp& aB) { return aA.iCaption->CompareC(*aB.iCaption); }
+	// by name; of two with the same name the shell's own comes first
+	static TInt CompareApps(const CEtApp& aA, const CEtApp& aB)
+		{
+		const TInt r = aA.iCaption->CompareC(*aB.iCaption);
+		return r ? r : (aB.iOwn ? 1 : 0) - (aA.iOwn ? 1 : 0);
+		}
 	const CEtApp* FindApp(TUid aUid) const
 		{
 		for (TInt i = 0; i < iApps.Count(); i++)
@@ -4475,6 +4497,22 @@ private:
 	static TInt PollTick(TAny* aThis)
 		{
 		CEtLock* self = static_cast<CEtLock*>(aThis);
+		// a call or an alarm that rings stands under this layer: it steps aside for it and is back afterwards
+		if (Urgent())
+			{
+			if (self->iShown)
+				{
+				self->Hide();
+				self->iAside = ETrue;
+				RDebug::Printf("PH: [etesianlock] aside for a call or an alarm");
+				}
+			return 0;
+			}
+		if (self->iAside)
+			{
+			self->iAside = EFalse;
+			self->Show();
+			}
 		const TBool locked = self->iKl.IsKeyLockEnabled();
 		TInt on = 1;
 		HAL::Get(HAL::EDisplayState, on);
@@ -4522,6 +4560,14 @@ private:
 			}
 		return 0;
 		}
+	static TBool Urgent()
+		{
+		static const TUid KCoreUis = { 0x101F8767 }, KCalls = { 0x102029AC };	// KCoreAppUIsDisableKeyguard: an alarm rings; KCTsyCallState: a call
+		TInt v = 0;
+		if (RProperty::Get(KCoreUis, 0x102, v) == KErrNone && v == 2)
+			return ETrue;
+		return RProperty::Get(KCalls, 1, v) == KErrNone && v > 1;
+		}
 	void Show()
 		{
 		iShown = ETrue;
@@ -4531,15 +4577,29 @@ private:
 		Geometry();			// the screen mode can differ from the one the layer was made in (the lock turns the phone to portrait)
 		iLastMin = -1;
 		iDrawn = EFalse;
+		iGroup.EnableReceiptOfFocus(ETrue);				// the keys are for nobody while the phone is locked
 		iGroup.SetOrdinalPosition(0, 20000);
 		iWin.SetVisible(ETrue);
 		Redraw();
 		RDebug::Printf("PH: [etesianlock] shown (%d cards)", iSrc.LockCardCount());
 		}
+	// this layer has the keys, not the key guard: it asks the system program for the lights
+	void LightsOn()
+		{
+		TInt wg = 0;
+		CApaWindowGroupName::FindByAppUid(TUid::Uid(0x100058F3), iWs, wg);
+		if (!wg)
+			return;
+		TWsEvent e;
+		e.SetType(EEikSecurityQueryLights);		// until the usual time-out; EEikKeyLockLightsOnRequest gives 1.5 s, too short for a swipe
+		e.SetTimeNow();
+		iWs.SendEventToWindowGroup(wg, e);
+		}
 	void Hide()
 		{
 		iShown = EFalse;
 		iWin.SetVisible(EFalse);
+		iGroup.EnableReceiptOfFocus(EFalse);
 		iWs.Flush();
 		RDebug::Printf("PH: [etesianlock] hidden");
 		}
@@ -4700,6 +4760,8 @@ private:
 		{
 		TWsEvent e;
 		iWs.GetEvent(e);
+		if (e.Type() == EEventKeyDown && iShown)
+			LightsOn();
 		if (e.Type() == EEventPointer && iShown)
 			{
 			const TPointerEvent& pe = *e.Pointer();
@@ -4756,7 +4818,7 @@ private:
 	TSize iScreen;
 	TPoint iDown;
 	TRect iMusicBox;				// the music's card, empty when nothing plays
-	TBool iShown = EFalse, iDrawn = EFalse, iDispOff = EFalse;
+	TBool iShown = EFalse, iDrawn = EFalse, iDispOff = EFalse, iAside = EFalse;
 	TInt iLastMin = -1, iTick = 0;
 	TTime iDownTime;
 	};
