@@ -8,7 +8,7 @@
 //   * Calls: the recent calls from the Logs engine (CLogViewRecent), tap = put the number in the pad;
 //   * Codes run as their last '#' is typed, as in the stock Phone app, and are never dialled: *#0000# the software version
 //     (SysUtil, Z:\resource\versions), *#06# the IMEI (CTelephony::GetPhoneId), *#3386633# the developer menu;
-//   * Call = CTelephony::DialNewCall (the stock call path: the Phone application takes the call over); without a SIM / modem the
+//   * Call = etesianhome/etcall.h (the stock call path: the Phone application takes the call over); without a SIM / modem the
 //     result is the telephony error, shown under the number.
 // It is tagged for the Etesian shell (\resource\phe\shells\etesian.apps / .hides / .assoc): Home shows it, the stock Phone app is hidden
 // from the launchers, and x-epoc-url/tel goes to it; under S^3 the files name it as not belonging to the shell.
@@ -34,6 +34,9 @@
 #include <gdi.h>
 #include <w32std.h>
 #include "etesianphone.hrh"
+#include "../etesianhome/etshapes.h"
+#include "../etesianhome/etnative.h"
+#include "../etesianhome/etcall.h"
 
 const TUid KEtesianPhoneUid = { 0xE7016B53 };
 _LIT(KFiraRegular, "Fira Sans");
@@ -162,33 +165,6 @@ private:
 	CTelephony::TPhoneIdV1Pckg iIdPckg;
 	};
 
-// dialling through the stock call path
-class CEtDial : public CActive
-	{
-public:
-	CEtDial(CEtPhoneContainer& aOwner) : CActive(EPriorityStandard), iOwner(aOwner), iParamsPckg(iParams) { CActiveScheduler::Add(this); }
-	~CEtDial() { Cancel(); delete iTel; }
-	void DialL(const TDesC& aNumber)
-		{
-		if (IsActive())
-			return;
-		if (!iTel)
-			iTel = CTelephony::NewL();
-		iParams.iIdRestrict = CTelephony::ESendMyId;
-		CTelephony::TTelNumber n(aNumber);
-		iTel->DialNewCall(iStatus, iParamsPckg, n, iCallId);
-		SetActive();
-		}
-	void RunL();
-	void DoCancel() { if (iTel) iTel->CancelAsync(CTelephony::EDialNewCallCancel); }
-private:
-	CEtPhoneContainer& iOwner;
-	CTelephony* iTel = NULL;
-	CTelephony::TCallId iCallId;
-	CTelephony::TCallParamsV1 iParams;
-	CTelephony::TCallParamsV1Pckg iParamsPckg;
-	};
-
 // the recent calls (all lists), read from the Logs engine
 class CEtCallLog : public CActive
 	{
@@ -221,11 +197,12 @@ private:
 
 enum TEtTab { ETabKeypad = 0, ETabCalls = 1 };
 
-class CEtPhoneContainer : public CCoeControl
+class CEtPhoneContainer : public CCoeControl, public MEtCaller
 	{
 public:
 	~CEtPhoneContainer()
 		{
+		delete iShapes;
 		delete iDial;
 		delete iPhoneId;
 		delete iLog;
@@ -235,13 +212,14 @@ public:
 		}
 	void ConstructL(const TRect& aRect)
 		{
+		iShapes = new (ELeave) CEtShapes;
 		CreateWindowL();
 		SetRect(aRect);
 		Window().SetPointerGrab(ETrue);
 		for (TInt i = 0; i < 9; i++)
 			iF[i] = NULL;
 		Layout(aRect);
-		iDial = new (ELeave) CEtDial(*this);
+		iDial = new (ELeave) CEtCall(*this);
 		iPhoneId = new (ELeave) CEtPhoneId;
 		iLog = new (ELeave) CEtCallLog(*this);
 		TRAP_IGNORE(iLog->StartL());
@@ -269,23 +247,25 @@ public:
 				iF[i] = NULL;
 				}
 		iF[0] = Font(KFiraLight, Sc(21), EFalse);		// page header: xlarge light
-		iF[1] = Font(KFiraLight, Sc(32), EFalse);		// the number and the keys
+		iF[1] = Font(KFiraLight, Sc(32), EFalse);		// the number
 		iF[2] = Font(KFiraRegular, Sc(13), EFalse);		// small
 		iF[3] = Font(KFiraRegular, Sc(16), ETrue);		// call list names: 16 bold
 		iF[4] = Font(KFiraRegular, Sc(14), EFalse);		// summaries: 14 regular
 		iF[5] = Font(KFiraRegular, Sc(15), ETrue);		// tabs, buttons
-		iHeaderH = Sc(48);
+		// lying: the title and the tabs share a row; the number and the buttons are on the left, the pad has the right half to itself
+		iLying = iW > iH;
+		iHeaderH = iLying ? Sc(42) : Sc(48);
 		iTabH = Sc(36);
-		iToolH = iW > iH ? Sc(37) + Sc(8) : Sc(48);
+		iToolH = Sc(iLying ? 56 : 48);
 		iNumH = Sc(60);
+		iTop = iLying ? iHeaderH : iHeaderH + iTabH;
+		iPadX = iLying ? iW / 2 : 0;
+		iPadY = iLying ? iTop + Sc(4) : iTop + iNumH;
+		iSide = iLying ? iW / 2 : iW;
 		// the pad: 3 x 4 squircles in what is left
-		const TInt avail = iH - iHeaderH - iTabH - iNumH - iToolH - Sc(30);
-		TInt key = avail / 4;
-		if (key > iW / 3 - Sc(16))
-			key = iW / 3 - Sc(16);
-		if (key > Sc(72))
-			key = Sc(72);
-		iKey = key;
+		const TInt avail = iH - iPadY - (iLying ? Sc(8) : iToolH + Sc(12)) - 3 * Sc(6);
+		iKey = Min(Min(avail / 4, (iW - iPadX) / 3 - Sc(16)), Sc(72));
+		iF[6] = Font(KFiraLight, Min(Sc(32), iKey * 6 / 10), EFalse);		// the keys
 		TRAP_IGNORE(MakeLitL(iKeyBmp, iKeyMask, iKey, iKey, 0, ETrue, 0x2A2A2A, KNoMid, 0x080808, 0x505050, 0x393839));
 		const TInt tb = iToolH - Sc(8);
 		iTbSize = tb;
@@ -295,19 +275,28 @@ public:
 	TRect KeyRect(TInt aIdx) const		// 0..11: 1 2 3 4 5 6 7 8 9 * 0 #
 		{
 		const TInt c = aIdx % 3, r = aIdx / 3;
-		const TInt gx = (iW - 3 * iKey) / 4, gy = Sc(6);
-		const TInt top = iHeaderH + iTabH + iNumH;
-		return TRect(TPoint(gx + c * (iKey + gx), top + r * (iKey + gy)), TSize(iKey, iKey));
+		const TInt gx = (iW - iPadX - 3 * iKey) / 4, gy = Sc(6);
+		return TRect(TPoint(iPadX + gx + c * (iKey + gx), iPadY + r * (iKey + gy)), TSize(iKey, iKey));
 		}
 	TRect BackRect() const { return TRect(TPoint(Sc(11), iH - iToolH + Sc(4)), TSize(iTbSize, iTbSize)); }
-	TRect CallRect() const { return TRect(TPoint(iW / 2 - iTbSize * 3 / 4, iH - iToolH + Sc(4)), TSize(iTbSize * 3 / 2, iTbSize)); }
-	TRect DelRect() const { return TRect(TPoint(iW - Sc(11) - iTbSize, iH - iToolH + Sc(4)), TSize(iTbSize, iTbSize)); }
-	TRect TabRect(TInt aTab) const { return TRect(TPoint(aTab * iW / 2, iHeaderH), TSize(iW / 2, iTabH)); }
+	TRect CallRect() const { return TRect(TPoint(iSide / 2 - iTbSize * 3 / 4, iH - iToolH + Sc(4)), TSize(iTbSize * 3 / 2, iTbSize)); }
+	TRect DelRect() const { return TRect(TPoint(iSide - Sc(11) - iTbSize, iH - iToolH + Sc(4)), TSize(iTbSize, iTbSize)); }
+	TRect TabRect(TInt aTab) const
+		{
+		if (iLying)
+			return TRect(TPoint(iW / 2 + aTab * iW / 4, 0), TSize(iW / 4, iHeaderH));
+		return TRect(TPoint(aTab * iW / 2, iHeaderH), TSize(iW / 2, iTabH));
+		}
+	TRect NumberRect() const
+		{
+		const TInt y = iLying ? iTop + (iH - iToolH - iTop - iNumH) / 2 : iTop;
+		return TRect(Sc(11), y, iSide - Sc(11), y + iNumH - Sc(14));
+		}
 	TInt RowH() const { return Sc(53); }
-	TRect RowRect(TInt aIdx) const { return TRect(TPoint(0, iHeaderH + iTabH + aIdx * RowH() - iScroll), TSize(iW, RowH())); }
+	TRect RowRect(TInt aIdx) const { return TRect(TPoint(0, iTop + aIdx * RowH() - iScroll), TSize(iW, RowH())); }
 	TInt Baseline(const CFont* f, const TRect& r) const { return (r.Height() + f->AscentInPixels() - f->DescentInPixels()) / 2; }
 
-	void DialResult(TInt aErr)
+	void CallResult(TInt aErr)
 		{
 		RDebug::Printf("PH: [etesianphone] dial result %d", aErr);
 		iStatus = aErr == KErrNone ? 1 : aErr;
@@ -393,7 +382,7 @@ public:
 		RDebug::Print(_L("PH: [etesianphone] dial %S"), &iNumber);
 		TRAPD(e, iDial->DialL(iNumber));
 		if (e != KErrNone)
-			DialResult(e);
+			CallResult(e);
 		else
 			{
 			iStatus = 2;
@@ -424,9 +413,12 @@ public:
 			gc.DrawText(t == 0 ? _L("Keypad") : _L("Calls"), tr, Baseline(iF[5], tr), CGraphicsContext::ECenter);
 			if (t == iTab)
 				{
-				gc.SetPenColor(TRgb(0x45, 0x91, 0xFF));
-				gc.SetPenSize(TSize(2, 2));
-				gc.DrawLine(TPoint(tr.iTl.iX + Sc(24), tr.iBr.iY - 1), TPoint(tr.iBr.iX - Sc(24), tr.iBr.iY - 1));
+				gc.SetPenStyle(CGraphicsContext::ENullPen);
+				gc.SetBrushStyle(CGraphicsContext::ESolidBrush);
+				gc.SetBrushColor(TRgb(0x45, 0x91, 0xFF));
+				gc.DrawRect(TRect(tr.iTl.iX + Sc(24), tr.iBr.iY - Max(2, Sc(2)), tr.iBr.iX - Sc(24), tr.iBr.iY));
+				gc.SetBrushStyle(CGraphicsContext::ENullBrush);
+				gc.SetPenStyle(CGraphicsContext::ESolidPen);
 				}
 			}
 		gc.SetBrushStyle(CGraphicsContext::ENullBrush);
@@ -437,28 +429,47 @@ public:
 		// the toolbar: Back (lit squircle) on the left, Call in the middle, Backspace right
 		const TRect b = BackRect();
 		gc.BitBltMasked(b.iTl, &iBackBmp, TRect(TPoint(0, 0), b.Size()), &iBackMask, ETrue);
+		const TPoint mid(b.iTl.iX + b.Width() * 4 / 10, b.iTl.iY + b.Height() / 2);
+		iShapes->Line(gc, TPoint(b.iTl.iX + b.Width() * 6 / 10, b.iTl.iY + b.Height() / 4), mid, Sc(2), TRgb(255, 255, 255));
+		iShapes->Line(gc, mid, TPoint(b.iTl.iX + b.Width() * 6 / 10, b.iTl.iY + b.Height() * 3 / 4), Sc(2), TRgb(255, 255, 255));
 		gc.SetPenStyle(CGraphicsContext::ESolidPen);
 		gc.SetPenColor(TRgb(255, 255, 255));
-		gc.SetPenSize(TSize(Sc(2), Sc(2)));
-		gc.DrawLine(TPoint(b.iTl.iX + b.Width() * 6 / 10, b.iTl.iY + b.Height() / 4), TPoint(b.iTl.iX + b.Width() * 4 / 10, b.iTl.iY + b.Height() / 2));
-		gc.DrawLine(TPoint(b.iTl.iX + b.Width() * 4 / 10, b.iTl.iY + b.Height() / 2), TPoint(b.iTl.iX + b.Width() * 6 / 10, b.iTl.iY + b.Height() * 3 / 4));
 		if (iTab == ETabKeypad)
 			{
 			gc.BitBltMasked(CallRect().iTl, &iCallBmp, TRect(TPoint(0, 0), CallRect().Size()), &iCallMask, ETrue);
 			gc.UseFont(iF[5]);
 			gc.DrawText(_L("Call"), CallRect(), Baseline(iF[5], CallRect()), CGraphicsContext::ECenter);
 			gc.BitBltMasked(DelRect().iTl, &iBackBmp, TRect(TPoint(0, 0), DelRect().Size()), &iBackMask, ETrue);
-			gc.DrawText(_L("<"), DelRect(), Baseline(iF[5], DelRect()), CGraphicsContext::ECenter);
+			DrawErase(gc, DelRect());
 			}
 		gc.DiscardFont();
+		}
+	// the sign of a key that takes the last digit away: a tag with a point to the left and a cross in it
+	void DrawErase(CWindowGc& gc, const TRect& aR) const
+		{
+		const TInt w = aR.Width() * 54 / 100, h = aR.Height() * 36 / 100, s = Max(1, Sc(3) / 2);
+		const TInt x0 = aR.iTl.iX + (aR.Width() - w) / 2, y0 = aR.iTl.iY + (aR.Height() - h) / 2, x1 = x0 + w, y1 = y0 + h, n = x0 + h / 2;
+		const TRgb white(255, 255, 255);
+		iShapes->Line(gc, TPoint(n, y0), TPoint(x1, y0), s, white);
+		iShapes->Line(gc, TPoint(x1, y0), TPoint(x1, y1), s, white);
+		iShapes->Line(gc, TPoint(x1, y1), TPoint(n, y1), s, white);
+		iShapes->Line(gc, TPoint(n, y1), TPoint(x0, (y0 + y1) / 2), s, white);
+		iShapes->Line(gc, TPoint(x0, (y0 + y1) / 2), TPoint(n, y0), s, white);
+		const TInt cx = (n + x1) / 2, cy = (y0 + y1) / 2, c = h / 5;
+		iShapes->Line(gc, TPoint(cx - c, cy - c), TPoint(cx + c, cy + c), s, white);
+		iShapes->Line(gc, TPoint(cx - c, cy + c), TPoint(cx + c, cy - c), s, white);
 		}
 	void DrawKeypad(CWindowGc& gc) const
 		{
 		// the number, centred, light 32 (guide: large light type); the call state under it
-		const TRect nr(Sc(11), iHeaderH + iTabH, iW - Sc(11), iHeaderH + iTabH + iNumH - Sc(14));
+		const TRect nr(NumberRect());
 		gc.UseFont(iF[1]);
 		gc.SetPenColor(TRgb(255, 255, 255));
-		gc.DrawText(iNumber, nr, Baseline(iF[1], nr), CGraphicsContext::ECenter);
+		// a long number: its end
+		TPtrC shown(iNumber);
+		while (shown.Length() > 1 && iF[1]->TextWidthInPixels(shown) > nr.Width())
+			shown.Set(shown.Mid(1));
+		gc.DrawText(shown, nr, Baseline(iF[1], nr), CGraphicsContext::ECenter);
 		gc.UseFont(iF[2]);
 		gc.SetPenColor(iStatus > 1 || iStatus < 0 ? TRgb(0xDA, 0x20, 0x1E) : TRgb(0xC8, 0xC8, 0xC8));
 		TBuf<64> msg;
@@ -468,9 +479,9 @@ public:
 			msg.Copy(_L("Connected"));
 		else if (iStatus < 0)
 			msg.Format(_L("Call failed (%d)"), iStatus);
-		const TRect mr(Sc(11), nr.iBr.iY, iW - Sc(11), iHeaderH + iTabH + iNumH);
+		const TRect mr(nr.iTl.iX, nr.iBr.iY, nr.iBr.iX, nr.iBr.iY + Sc(16));
 		gc.DrawText(msg, mr, Baseline(iF[2], mr), CGraphicsContext::ECenter);
-		gc.UseFont(iF[1]);
+		gc.UseFont(iF[6]);
 		for (TInt k = 0; k < 12; k++)
 			{
 			const TRect r = KeyRect(k);
@@ -478,13 +489,13 @@ public:
 			gc.SetPenColor(TRgb(255, 255, 255));
 			TBuf<1> d;
 			d.Append(KKeys[k]);
-			gc.DrawText(d, r, Baseline(iF[1], r), CGraphicsContext::ECenter);
+			gc.DrawText(d, r, Baseline(iF[6], r), CGraphicsContext::ECenter);
 			}
 		}
 	void DrawCalls(CWindowGc& gc) const
 		{
 		const TInt n = iLog ? iLog->iEntries.Count() : 0;
-		const TRect clip(0, iHeaderH + iTabH, iW, iH - iToolH);
+		const TRect clip(0, iTop, iW, iH - iToolH);
 		if (n == 0)
 			{
 			gc.UseFont(iF[4]);
@@ -592,17 +603,19 @@ public:
 	TBuf<32> iNumber;
 private:
 	static const TText KKeys[12];
-	CEtDial* iDial = NULL;
+	CEtCall* iDial = NULL;
 	CEtPhoneId* iPhoneId = NULL;
 	CEtCallLog* iLog = NULL;
 	CFont* iF[9];
+	CEtShapes* iShapes = NULL;
 	CFbsBitmap iKeyBmp, iKeyMask, iBackBmp, iBackMask, iCallBmp, iCallMask;
 	TInt iW = 0, iH = 0, iUnit = 0, iHeaderH = 0, iTabH = 0, iToolH = 0, iNumH = 0, iKey = 0, iTbSize = 0, iScroll = 0, iTab = 0, iStatus = 0;
+	TInt iTop = 0, iPadX = 0, iPadY = 0, iSide = 0;		// the content's top, the pad's corner, the width of the side with the number
+	TBool iLying = EFalse;
 	};
 
 const TText CEtPhoneContainer::KKeys[12] = { '1', '2', '3', '4', '5', '6', '7', '8', '9', '*', '0', '#' };
 
-void CEtDial::RunL() { iOwner.DialResult(iStatus.Int()); }
 
 void CEtCallLog::Finished() { iOwner.LogChanged(); }
 void CEtCallLog::RunL()
@@ -643,13 +656,15 @@ void CEtCallLog::RunL()
 class CEtPhoneAppUi : public CAknAppUi
 	{
 public:
+	TRect NativeRect() const { return TRect(TPoint(0, 0), iCoeEnv->ScreenDevice()->SizeInPixels()); }
 	void ConstructL()
 		{
 		BaseConstructL(EAknEnableSkin);
+		UseNativeMode(*iCoeEnv->ScreenDevice());
 		if (StatusPane())
 			StatusPane()->MakeVisible(EFalse);
 		iView = new (ELeave) CEtPhoneContainer;
-		iView->ConstructL(ApplicationRect());
+		iView->ConstructL(NativeRect());
 		AddToStackL(iView);
 		RDebug::Printf("PH: [etesianphone] up");
 		}
@@ -668,7 +683,10 @@ public:
 		{
 		CAknAppUi::HandleResourceChangeL(aType);
 		if (aType == KEikDynamicLayoutVariantSwitch && iView)
-			iView->Relayout(ApplicationRect());
+			{
+			UseNativeMode(*iCoeEnv->ScreenDevice());
+			iView->Relayout(NativeRect());
+			}
 		}
 private:
 	CEtPhoneContainer* iView = NULL;
