@@ -3210,10 +3210,12 @@ public:
 			switch (aKey.iCode)
 				{
 				case EKeyLeftArrow:
+					if (iPage == EPageApps && iOpen && iSel == iGrid.Count()) { iSel = FolderIndex(); break; }		// out of the open folder ...
 					if (Column(iSel) == 0) { AnimatePage(-1); return EKeyWasConsumed; }
 					iSel--;
 					break;
 				case EKeyRightArrow:
+					if (iPage == EPageApps && iOpen && iSel == FolderIndex() && Items() > iGrid.Count()) { iSel = iGrid.Count(); break; }		// ... and into it
 					if (Column(iSel) == cols - 1 || iSel == Items() - 1 || (iPage == EPageApps && iSel == iGrid.Count() - 1)) { AnimatePage(1); return EKeyWasConsumed; }
 					iSel++;
 					break;
