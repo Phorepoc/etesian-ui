@@ -1874,7 +1874,7 @@ public:
 		{
 		iGlide.Stop();
 		iGlideTimer->Cancel();
-		if (iRoll->Picture())
+		if (iRoll->There())
 			{
 			iRoll->Free();
 			NotePageDrawn();		// the strip's picture of this page shows the old place

@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // etroll.h -- what makes a long page follow the finger: a picture of the visible part, of which only the strip that comes in is drawn, and the glide after a flick.
-// The rows of the picture form a ring: the strip that comes in takes the place of the one that went out, and the picture is shown in two pieces.
+// The rows of the picture form a ring: the strip that comes in takes the place of rows that went out, nothing is moved. The ring is made of pictures of 128
+// rows, because the display server copies a picture anew when anything in it changed.
 #ifndef ETROLL_H
 #define ETROLL_H
 
@@ -24,86 +25,101 @@ public:
 	~CEtRoll() { Free(); }
 	void Free()
 		{
-		delete iGc;
-		iGc = NULL;
-		delete iDev;
-		iDev = NULL;
-		delete iBmp;
-		iBmp = NULL;
+		for (TInt i = 0; i < KTiles; i++)
+			{
+			delete iTile[i].iGc;
+			delete iTile[i].iDev;
+			delete iTile[i].iBmp;
+			iTile[i] = TTile();
+			}
+		iCount = 0;
 		iGood = EFalse;
 		}
 	void Stale() { iGood = EFalse; }
-	const CFbsBitmap* Picture() const { return iBmp; }
+	TBool There() const { return iCount > 0; }
 
 	// brings the picture of aBand to the scroll position aAt; EFalse = no memory, the page has to be drawn itself
 	TBool To(MEtRolled& aPage, const TRect& aBand, TInt aAt)
 		{
-		if (iBmp && iBmp->SizeInPixels() != aBand.Size())
+		if (iCount && iSize != aBand.Size())
 			Free();
-		if (!iBmp)
+		if (!iCount)
 			{
-			iBmp = new CFbsBitmap;
-			if (!iBmp || iBmp->Create(aBand.Size(), EColor16MU) != KErrNone)
-				{
-				Free();
+			iSize = aBand.Size();
+			const TInt n = (iSize.iHeight + KRows - 1) / KRows + 2;
+			if (n > KTiles)
 				return EFalse;
-				}
-			TRAPD(r, iDev = CFbsBitmapDevice::NewL(iBmp); User::LeaveIfError(iDev->CreateContext(iGc)));
+			TRAPD(r, for (; iCount < n; iCount++) MakeL(iTile[iCount]));
 			if (r != KErrNone)
 				{
+				iCount = 0;
 				Free();
 				return EFalse;
 				}
 			}
-		const TInt d = aAt - iAt, h = aBand.Height();
-		if (!iGood || d >= h || d <= -h)
-			{
-			iTop = 0;
-			Rows(aPage, aBand, 0, h);
-			}
-		else if (d > 0)
-			{
-			iTop = (iTop + d) % h;
-			Rows(aPage, aBand, h - d, h);
-			}
-		else if (d < 0)
-			{
-			iTop = (iTop + d + h) % h;
-			Rows(aPage, aBand, 0, -d);
-			}
+		const TInt d = aAt - iAt, h = iSize.iHeight;
 		iAt = aAt;
+		if (!iGood || d >= h || d <= -h)
+			Rows(aPage, aBand, 0, h);
+		else if (d > 0)
+			Rows(aPage, aBand, h - d, h);
+		else if (d < 0)
+			Rows(aPage, aBand, 0, -d);
 		iGood = ETrue;
 		return ETrue;
 		}
 	void Show(CBitmapContext& aGc, const TPoint& aAt) const
 		{
-		const TSize size = iBmp->SizeInPixels();
-		aGc.BitBlt(aAt, iBmp, TRect(0, iTop, size.iWidth, size.iHeight));
-		if (iTop)
-			aGc.BitBlt(aAt + TPoint(0, size.iHeight - iTop), iBmp, TRect(0, 0, size.iWidth, iTop));
+		for (TInt y = 0; y < iSize.iHeight; )
+			{
+			const TInt row = Row(y), in = row % KRows, n = Min(iSize.iHeight - y, KRows - in);
+			aGc.BitBlt(aAt + TPoint(0, y), iTile[row / KRows].iBmp, TRect(0, in, iSize.iWidth, in + n));
+			y += n;
+			}
 		}
 
 private:
-	// draws the rows aFrom .. aTo of the band, in one piece or, over the end of the picture, in two
+	// 128 rows each; two more than the band needs, so that a row that went out is not drawn over while the frame that showed it may still be on its way
+	enum { KRows = 128, KTiles = 24 };
+	class TTile
+		{
+	public:
+		CFbsBitmap* iBmp = NULL;
+		CFbsBitmapDevice* iDev = NULL;
+		CFbsBitGc* iGc = NULL;
+		};
+	void MakeL(TTile& aTile)
+		{
+		aTile.iBmp = new (ELeave) CFbsBitmap;
+		User::LeaveIfError(aTile.iBmp->Create(TSize(iSize.iWidth, KRows), EColor16MU));
+		aTile.iDev = CFbsBitmapDevice::NewL(aTile.iBmp);
+		User::LeaveIfError(aTile.iDev->CreateContext(aTile.iGc));
+		}
+	// the row of the ring for row aY of the band
+	TInt Row(TInt aY) const
+		{
+		const TInt all = iCount * KRows, r = (iAt + aY) % all;
+		return r < 0 ? r + all : r;
+		}
+	// draws the rows aFrom .. aTo of the band, a piece for each picture they lie in
 	void Rows(MEtRolled& aPage, const TRect& aBand, TInt aFrom, TInt aTo)
 		{
-		const TInt h = aBand.Height();
 		while (aFrom < aTo)
 			{
-			const TInt row = (iTop + aFrom) % h, n = Min(aTo - aFrom, h - row), y = aBand.iTl.iY + aFrom;
+			const TInt row = Row(aFrom), in = row % KRows, n = Min(aTo - aFrom, KRows - in), y = aBand.iTl.iY + aFrom;
 			const TRect r(aBand.iTl.iX, y, aBand.iBr.iX, y + n);
-			iGc->SetOrigin(TPoint(-aBand.iTl.iX, row - y));		// the page draws in the places of the window
-			iGc->SetClippingRect(r);
-			aPage.DrawRolled(*iGc, r);
-			iGc->CancelClippingRect();
+			CFbsBitGc& gc = *iTile[row / KRows].iGc;
+			gc.SetOrigin(TPoint(-aBand.iTl.iX, in - y));		// the page draws in the places of the window
+			gc.SetClippingRect(r);
+			aPage.DrawRolled(gc, r);
+			gc.CancelClippingRect();
 			aFrom += n;
 			}
 		}
-	CFbsBitmap* iBmp;
-	CFbsBitmapDevice* iDev;
-	CFbsBitGc* iGc;
+	TTile iTile[KTiles];
+	TInt iCount;
+	TSize iSize;
 	TInt iAt;
-	TInt iTop = 0;			// the row of the picture that is the top one of the band
 	TBool iGood;
 	};
 
