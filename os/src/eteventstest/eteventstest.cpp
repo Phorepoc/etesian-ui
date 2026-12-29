@@ -1,0 +1,296 @@
+// Copyright The Phorepoc Authors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// eteventstest -- test utility, not in the package: fills what the Events page lists. Three missed calls (two of them of one caller), two unread text
+// messages, one of them long, and three calendar entries of today, one for the whole day. "eteventstest clear" sets the number of missed calls to 0.
+#include <e32base.h>
+#include <e32debug.h>
+#include <f32file.h>
+#include <logcli.h>
+#include <logwrap.h>
+#include <logwraplimits.h>
+#include <logwrap.rsg>
+#include <msvapi.h>
+#include <msvids.h>
+#include <msvuids.h>
+#include <calsession.h>
+#include <calentryview.h>
+#include <calentry.h>
+#include <caltime.h>
+#include <centralrepository.h>
+#include <apgcli.h>
+#include <w32std.h>
+#include <starterclient.h>
+#include "../phedevmenu/pheshelltheme.h"
+
+const TUid KLogsRepository = { 0x101F874E };
+const TUint32 KNewMissedCalls = 6;
+const TUid KTextMessageType = { 0x1000102C };
+
+// runs the scheduler until one request is done
+class CWaitFor : public CActive
+	{
+public:
+	CWaitFor() : CActive(EPriorityStandard) { CActiveScheduler::Add(this); }
+	~CWaitFor() { Cancel(); }
+	void WaitL()
+		{
+		SetActive();
+		CActiveScheduler::Start();
+		User::LeaveIfError(iStatus.Int());
+		}
+private:
+	void RunL() { CActiveScheduler::Stop(); }
+	void DoCancel() {}
+	};
+
+class CSilent : public CBase, public MMsvSessionObserver
+	{
+public:
+	void HandleSessionEventL(TMsvSessionEvent, TAny*, TAny*, TAny*) {}
+	};
+
+static void CallL(CLogClient& aLogs, const TDesC& aWho, const TDesC& aNumber)
+	{
+	CLogEvent* const e = CLogEvent::NewL();
+	CleanupStack::PushL(e);
+	TBuf<KLogMaxDirectionLength> missed;
+	User::LeaveIfError(aLogs.GetString(missed, R_LOG_DIR_MISSED));
+	e->SetEventType(KLogCallEventTypeUid);
+	e->SetDirection(missed);
+	e->SetRemoteParty(aWho);
+	e->SetNumber(aNumber);
+	CWaitFor* const w = new (ELeave) CWaitFor;
+	CleanupStack::PushL(w);
+	aLogs.AddEvent(*e, w->iStatus);
+	w->WaitL();
+	CleanupStack::PopAndDestroy(2, e);
+	}
+
+static void CallsL(RFs& aFs, TInt aNew)
+	{
+	CRepository* const repo = CRepository::NewLC(KLogsRepository);
+	User::LeaveIfError(repo->Set(KNewMissedCalls, aNew));
+	CleanupStack::PopAndDestroy(repo);
+	if (!aNew)
+		return;
+	CLogClient* const logs = CLogClient::NewL(aFs);
+	CleanupStack::PushL(logs);
+	CallL(*logs, _L("Anna Example"), _L("+495550101"));
+	CallL(*logs, _L("Anna Example"), _L("+495550101"));
+	CallL(*logs, _L(""), _L("+495550199"));
+	CleanupStack::PopAndDestroy(logs);
+	}
+
+static void MessageL(CMsvEntry& aInbox, const TDesC& aFrom, const TDesC& aText)
+	{
+	TMsvEntry e;
+	e.iType = KUidMsvMessageEntry;
+	e.iMtm = KTextMessageType;
+	e.iServiceId = KMsvLocalServiceIndexEntryId;
+	e.iDate.UniversalTime();
+	e.SetUnread(ETrue);
+	e.SetVisible(ETrue);
+	e.iDetails.Set(aFrom);
+	e.iDescription.Set(aText);
+	aInbox.CreateL(e);
+	}
+
+static void MessagesL()
+	{
+	CSilent* const o = new (ELeave) CSilent;
+	CleanupStack::PushL(o);
+	CMsvSession* const s = CMsvSession::OpenSyncL(*o);
+	CleanupStack::PushL(s);
+	CMsvEntry* const inbox = CMsvEntry::NewL(*s, KMsvGlobalInBoxIndexEntryId, TMsvSelectionOrdering());
+	CleanupStack::PushL(inbox);
+	MessageL(*inbox, _L("Bert Example"), _L("See you at eight"));
+	MessageL(*inbox, _L("Clara Example"), _L("The train is late again, so I will be there half an hour after we said. Please keep a seat for me near the window."));
+	CleanupStack::PopAndDestroy(3, o);
+	}
+
+static void EntryL(CCalEntryView& aView, CCalEntry::TType aType, const TDesC& aWhat, const TDesC& aWhere, TTime aFrom, TTime aTo)
+	{
+	TBuf8<40> id;
+	TTime now;
+	now.UniversalTime();
+	id.Num(now.Int64());
+	HBufC8* const uid = id.AllocLC();
+	CCalEntry* const e = CCalEntry::NewL(aType, uid, CCalEntry::EMethodNone, 0);
+	CleanupStack::Pop(uid);
+	CleanupStack::PushL(e);
+	TCalTime from, to;
+	from.SetTimeLocalL(aFrom);
+	to.SetTimeLocalL(aTo);
+	e->SetStartAndEndTimeL(from, to);
+	e->SetSummaryL(aWhat);
+	e->SetLocationL(aWhere);
+	RPointerArray<CCalEntry> list;
+	CleanupClosePushL(list);
+	list.AppendL(e);
+	TInt done = 0;
+	aView.StoreL(list, done);
+	RDebug::Printf("PH: [eteventstest] calendar entry stored: %d", done);
+	CleanupStack::PopAndDestroy(2, e);		// list, e
+	}
+
+static void CalendarL()
+	{
+	CCalSession* const s = CCalSession::NewL();
+	CleanupStack::PushL(s);
+	TRAPD(r, s->OpenL(KNullDesC));
+	if (r == KErrNotFound)
+		{
+		s->CreateCalFileL(s->DefaultFileNameL());
+		s->OpenL(KNullDesC);
+		}
+	else
+		User::LeaveIfError(r);
+	CCalEntryView* const v = CCalEntryView::NewL(*s);
+	CleanupStack::PushL(v);
+	TTime now;
+	now.HomeTime();
+	TDateTime d = now.DateTime();
+	d.SetHour(0);
+	d.SetMinute(0);
+	d.SetSecond(0);
+	d.SetMicroSecond(0);
+	const TTime day(d);
+	EntryL(*v, CCalEntry::EEvent, _L("Holiday"), _L(""), day, day);
+	EntryL(*v, CCalEntry::EAppt, _L("Dentist"), _L("Main street 4"), day + TTimeIntervalMinutes(22 * 60 + 30), day + TTimeIntervalMinutes(23 * 60));
+	EntryL(*v, CCalEntry::EAppt, _L("Call the workshop about the bicycle and its new wheel"), _L(""), day + TTimeIntervalMinutes(23 * 60 + 15), day + TTimeIntervalMinutes(23 * 60 + 30));
+	CleanupStack::PopAndDestroy(2, s);
+	}
+
+// windows drawn once, off the display, and then moved onto it: the drawing has to come with them
+static void SlideL()
+	{
+	RWsSession ws;
+	User::LeaveIfError(ws.Connect());
+	CWsScreenDevice* const dev = new (ELeave) CWsScreenDevice(ws);
+	User::LeaveIfError(dev->Construct());
+	RWindowGroup group(ws);
+	User::LeaveIfError(group.Construct(1, EFalse));
+	group.EnableReceiptOfFocus(EFalse);
+	group.SetOrdinalPosition(0, 1600);
+	CWindowGc* gc = NULL;
+	User::LeaveIfError(dev->CreateContext(gc));
+	enum { KHeight = 60 };
+	const TInt from[3] = { -KHeight, 1 - KHeight, 0 };
+	const TRgb colour[3] = { TRgb(255, 0, 0), TRgb(0, 255, 0), TRgb(0, 0, 255) };
+	RWindow win[3];
+	const TInt w = dev->SizeInPixels().iWidth / 3;
+	for (TInt i = 0; i < 3; i++)
+		{
+		win[i] = RWindow(ws);
+		User::LeaveIfError(win[i].Construct(group, i + 2));
+		win[i].SetExtent(TPoint(i * w, from[i]), TSize(w, KHeight));
+		win[i].Activate();
+		gc->Activate(win[i]);
+		win[i].Invalidate();
+		win[i].BeginRedraw();
+		gc->SetPenStyle(CGraphicsContext::ENullPen);
+		gc->SetBrushStyle(CGraphicsContext::ESolidBrush);
+		gc->SetBrushColor(colour[i]);
+		gc->DrawRect(TRect(0, 0, w, KHeight));
+		gc->SetBrushColor(TRgb(255, 255, 255));
+		gc->DrawRect(TRect(20, 20, w - 20, 30));
+		win[i].EndRedraw();
+		gc->Deactivate();
+		}
+	ws.Flush();
+	User::After(300000);
+	for (TInt y = -KHeight; y <= 0; y += 6)
+		{
+		for (TInt i = 0; i < 2; i++)
+			win[i].SetPosition(TPoint(i * w, y));
+		ws.Flush();
+		User::After(20000);
+		}
+	RDebug::Printf("PH: [eteventstest] slide: in place");
+	User::After(6000000);
+	for (TInt i = 0; i < 3; i++)
+		win[i].Close();
+	delete gc;
+	group.Close();
+	delete dev;
+	ws.Close();
+	RDebug::Printf("PH: [eteventstest] slide: over");
+	}
+
+// Etesian from the next start on, which follows at once (the developer settings' keys 10 to 12: name, tries, note)
+static void ShellL()
+	{
+	CRepository* const repo = CRepository::NewLC(TUid::Uid(0xE7015A01));
+	TInt r = repo->Set(10, _L("etesian"));
+	if (r == KErrNotFound)
+		r = repo->Create(10, _L("etesian"));
+	repo->Set(11, 0);
+	repo->Set(12, KNullDesC);
+	CleanupStack::PopAndDestroy(repo);
+	TRAPD(te, PheThemeEnterShellL(_L("Etesian")));
+	RDebug::Printf("PH: [eteventstest] theme: %d", te);
+	RDebug::Printf("PH: [eteventstest] shell chosen: %d", r);
+	User::After(1000000);
+	RStarterSession starter;
+	User::LeaveIfError(starter.Connect());
+	starter.Reset(RStarterSession::ELanguageSwitchReset);
+	starter.Close();
+	}
+
+static void MainL()
+	{
+	CActiveScheduler* const as = new (ELeave) CActiveScheduler;
+	CleanupStack::PushL(as);
+	CActiveScheduler::Install(as);
+	RFs fs;
+	User::LeaveIfError(fs.Connect());
+	CleanupClosePushL(fs);
+	TBuf<32> arg;
+	User::CommandLine(arg);
+	if (arg.FindF(_L("shell")) >= 0)
+		{
+		ShellL();
+		CleanupStack::PopAndDestroy(2, as);
+		return;
+		}
+	if (arg.FindF(_L("slide")) >= 0)
+		{
+		SlideL();
+		CleanupStack::PopAndDestroy(2, as);
+		return;
+		}
+	if (arg.FindF(_L("play")) >= 0)
+		{
+		RApaLsSession ls;
+		TInt r = ls.Connect();
+		TThreadId id;
+		if (r == KErrNone)
+			r = ls.StartDocument(_L("C:\\Data\\Sounds\\track1.mp3"), id);
+		ls.Close();
+		RDebug::Printf("PH: [eteventstest] track opened: %d", r);
+		CleanupStack::PopAndDestroy(2, as);
+		return;
+		}
+	const TBool clear = arg.FindF(_L("clear")) >= 0;
+	TRAPD(c, CallsL(fs, clear ? 0 : 3));
+	RDebug::Printf("PH: [eteventstest] calls: %d", c);
+	if (!clear)
+		{
+		TRAPD(m, MessagesL());
+		RDebug::Printf("PH: [eteventstest] messages: %d", m);
+		TRAPD(k, CalendarL());
+		RDebug::Printf("PH: [eteventstest] calendar: %d", k);
+		}
+	CleanupStack::PopAndDestroy(2, as);
+	}
+
+TInt E32Main()
+	{
+	RProcess::Rendezvous(KErrNone);
+	CTrapCleanup* const t = CTrapCleanup::New();
+	TRAPD(r, MainL());
+	RDebug::Printf("PH: [eteventstest] done: %d", r);
+	delete t;
+	return r;
+	}
