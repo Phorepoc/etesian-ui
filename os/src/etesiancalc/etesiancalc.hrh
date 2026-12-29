@@ -1,0 +1,6 @@
+// Copyright The Phorepoc Authors
+// SPDX-License-Identifier: AGPL-3.0-only
+#ifndef ETESIANCALC_HRH
+#define ETESIANCALC_HRH
+enum TEtesianCalcCmd { EEtCalcCmdFirst = 0x7C00 };
+#endif
