@@ -14,6 +14,7 @@
 #include <fbs.h>
 #include <bitstd.h>
 #include "etfont.h"
+#include "etlit.h"
 
 class CEtShapes : public CBase
 	{
@@ -55,7 +56,6 @@ private:
 
 	static TReal Abs(TReal a) { return a < 0 ? -a : a; }
 	static TReal Root(TReal a) { TReal r = 0; return a > 0 && Math::Sqrt(r, a) == KErrNone ? r : 0; }
-	static TReal Power(TReal a, TReal aE) { TReal r = 0; return a > 0 && Math::Pow(r, a, aE) == KErrNone ? r : 0; }
 
 	// how far a pixel's centre is outside the shape (negative = inside), in pixels
 	static TReal Distance(const CMask& aM, TReal aX, TReal aY)
@@ -64,17 +64,6 @@ private:
 			{
 		case ECorners:			// a circle: the four corners side by side
 			return Root((aX - aM.iA) * (aX - aM.iA) + (aY - aM.iA) * (aY - aM.iA)) - aM.iA;
-		case ESquircle:
-			{
-			// f = (x^n + y^n)^(1/n) is 1 on the edge; its distance is (f - 1) by the length of f's gradient
-			const TReal n = 2.8, hw = aM.iA / 2.0, hh = aM.iB / 2.0;
-			const TReal x = Abs(aX - hw) / hw, y = Abs(aY - hh) / hh;
-			const TReal f = Power(Power(x, n) + Power(y, n), 1 / n);
-			if (f < 0.25)
-				return -Min(hw, hh) / 2;
-			const TReal gx = Power(x / f, n - 1) / hw, gy = Power(y / f, n - 1) / hh;
-			return (f - 1) / Root(gx * gx + gy * gy);
-			}
 		default:
 			{
 			const TReal dx = aM.iA, dy = aM.iB, w = aM.iWidth;
@@ -117,6 +106,13 @@ private:
 		User::LeaveIfError(m->iMask.Create(s, EGray256));
 		const TInt strideB = CFbsBitmap::ScanLineLength(s.iWidth, EColor16MU);
 		const TInt strideM = CFbsBitmap::ScanLineLength(s.iWidth, EGray256);
+		const TReal* outer = NULL;
+		const TReal* inner = NULL;
+		if (aKind == ESquircle)
+			{
+			outer = EtEdgeLC(aA, aB, 0, 1, 0);
+			inner = EtEdgeLC(aA, aB, 0, 1, aWidth);
+			}
 		m->iBmp.LockHeap();
 		TUint8* const b = (TUint8*)m->iBmp.DataAddress();
 		TUint8* const a = (TUint8*)m->iMask.DataAddress();
@@ -124,6 +120,11 @@ private:
 			for (TInt x = 0; x < s.iWidth; x++)
 				{
 				((TUint32*)(b + y * strideB))[x] = aColour;
+				if (outer)
+					{
+					a[y * strideM + x] = (TUint8)(EtCover(outer, aA, aB, x, y) - (aWidth ? EtCover(inner, aA, aB, x, y) : 0));
+					continue;
+					}
 				TReal d = Distance(*m, x + 0.5, y + 0.5);
 				if (aWidth && aKind != ELine)
 					d = Abs(d + aWidth / 2.0) - aWidth / 2.0;		// the ring of that width inside the edge
@@ -131,6 +132,8 @@ private:
 				a[y * strideM + x] = (TUint8)(cover <= 0 ? 0 : (cover >= 1 ? 255 : (TInt)(cover * 255 + 0.5)));
 				}
 		m->iBmp.UnlockHeap();
+		if (outer)
+			CleanupStack::PopAndDestroy(2);
 		if (iMasks.Count() >= KMasks)
 			{
 			delete iMasks[0];
