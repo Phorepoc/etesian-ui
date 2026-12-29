@@ -2075,7 +2075,10 @@ public:
 		const TBool wasLong = iMenuLong;
 		iMenuTimer->Cancel();
 		if (!wasLong)
+			{
+			iMenu->Hide();
 			ShowApplications();
+			}
 		return !wasLong;
 		}
 	static TInt MenuLongTick(TAny* aThis)
@@ -2083,6 +2086,7 @@ public:
 		CEtHomeContainer* self = static_cast<CEtHomeContainer*>(aThis);
 		self->iMenuTimer->Cancel();
 		self->iMenuLong = ETrue;
+		self->iMenu->Hide();
 		self->ShowOpenApps();
 		TApaTask me(CEikonEnv::Static()->WsSession());
 		me.SetWgId(self->iCoeEnv->RootWin().Identifier());
@@ -2145,7 +2149,11 @@ public:
 			return;
 		TRAPD(e, DoCaptureL(fg));
 		if (e != KErrNone)
-			RDebug::Printf("PH: [etesianhome] preview of %d: leave %d", fg, e);
+			{
+			TInt big;
+			const TInt left = User::Available(big);
+			RDebug::Printf("PH: [etesianhome] preview of %d: leave %d (heap %d, free %d)", fg, e, User::Heap().Size(), left);
+			}
 		}
 	void DoCaptureL(TInt aWgId)
 		{
@@ -3104,6 +3112,15 @@ public:
 		{
 		if (aType == EEventKey && iStripOn && iAnimTimer->IsActive())
 			return EKeyWasConsumed;		// the slide runs to its end first
+		if (iMenu->Visible())		// it covers the page, which must not act on keys behind it
+			{
+			if (aType == EEventKey && aKey.iCode == EKeyEscape)
+				{
+				iMenu->Hide();
+				DrawNow();
+				}
+			return EKeyWasConsumed;
+			}
 		if (iSheet->Visible())
 			{
 			if (aType == EEventKey)
