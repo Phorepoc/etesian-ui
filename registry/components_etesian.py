@@ -25,6 +25,8 @@ COMPONENTS = {
     "etesianbootend": dict(mmp=os.path.join(os.path.dirname(_SRC), "etesianbootend", "etesianbootend.mmp"), sis=True),
     # the dialler: pilot of the shell-tagged apps
     "etesianphone": dict(mmp=os.path.join(os.path.dirname(_SRC), "etesianphone", "etesianphone.mmp"), sis=True),
+    # the contacts
+    "etesiancontacts": dict(mmp=os.path.join(os.path.dirname(_SRC), "etesiancontacts", "etesiancontacts.mmp"), sis=True),
     # a test utility (missed calls, messages and calendar entries for the Events page); not in the package
     "eteventstest": dict(mmp=os.path.join(os.path.dirname(_SRC), "eteventstest", "eteventstest.mmp"), sis=True),
     # a test utility (set the active theme by name from the Terminal); not in the package

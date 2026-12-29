@@ -17,6 +17,10 @@
 #include <calentryview.h>
 #include <calentry.h>
 #include <caltime.h>
+#include <cntdb.h>
+#include <cntitem.h>
+#include <cntfield.h>
+#include <cntfldst.h>
 #include <centralrepository.h>
 #include <apgcli.h>
 #include <w32std.h>
@@ -238,6 +242,62 @@ static void ShellL()
 	starter.Close();
 	}
 
+// people for the Contacts application: written with the contacts engine alone, some with one name only, one company, one without any name
+static void AddFieldL(CContactItem& aItem, TFieldType aType, TUid aMapping, TUid aExtra, const TDesC& aText)
+	{
+	if (!aText.Length())
+		return;
+	CContactItemField* const f = CContactItemField::NewLC(KStorageTypeText, aType);
+	f->SetMapping(aMapping);
+	if (aExtra != KNullUid)
+		f->AddFieldTypeL(aExtra);
+	f->TextStorage()->SetTextL(aText);
+	aItem.AddFieldL(*f);
+	CleanupStack::Pop(f);
+	}
+static void PeopleL(TInt aCount)
+	{
+	static const TText* const given[] = { _S("Aino"), _S("Aleksi"), _S("Anna"), _S("Antti"), _S("Arja"), _S("Bertil"), _S("Carla"), _S("\u00C9lise"), _S("Fredrik"), _S("Hanna"), _S("Ilkka"),
+		_S("Joanna"), _S("Kaisa"), _S("Lauri"), _S("Mikko"), _S("Niklas"), _S("Oona"), _S("Pekka"), _S("Riitta"), _S("Sami"), _S("Tuula"), _S("Ville") };
+	static const TText* const family[] = { _S("Koski"), _S("Ranta"), _S("Lehto"), _S("Vaara"), _S("Peltola"), _S("Kivi"), _S("Niemi") };
+	CContactDatabase* db = NULL;
+	TRAPD(r, db = CContactDatabase::OpenL());
+	if (r != KErrNone)
+		db = CContactDatabase::CreateL();
+	CleanupStack::PushL(db);
+	const TUint32 t0 = User::NTickCount();
+	for (TInt i = 0; i < aCount; i++)
+		{
+		CContactItem* const c = CContactCard::NewLC();
+		TBuf<64> t;
+		const TInt g = i % 22, n = (i / 22 + i) % 7;
+		if (i % 22 != 21)
+			AddFieldL(*c, KUidContactFieldGivenName, KUidContactFieldVCardMapUnusedN, KNullUid, TPtrC(given[g]));
+		if (i % 5 != 4)
+			AddFieldL(*c, KUidContactFieldFamilyName, KUidContactFieldVCardMapUnusedN, KNullUid, TPtrC(family[n]));
+		if (i % 3 == 0)
+			AddFieldL(*c, KUidContactFieldCompanyName, KUidContactFieldVCardMapORG, KNullUid, _L("Harbour Works"));
+		t.Format(_L("+44 20 7946 %04d"), i);
+		AddFieldL(*c, KUidContactFieldPhoneNumber, KUidContactFieldVCardMapTEL, KUidContactFieldVCardMapCELL, t);
+		if (i % 2)
+			{
+			t.Format(_L("020 7946 9%03d"), i);
+			AddFieldL(*c, KUidContactFieldPhoneNumber, KUidContactFieldVCardMapTEL, KUidContactFieldVCardMapWORK, t);
+			}
+		t.Format(_L("person%d@example.org"), i);
+		AddFieldL(*c, KUidContactFieldEMail, KUidContactFieldVCardMapEMAILINTERNET, KNullUid, t);
+		if (i % 4 == 0)
+			{
+			AddFieldL(*c, KUidContactFieldUrl, KUidContactFieldVCardMapURL, KNullUid, _L("https://example.org"));
+			AddFieldL(*c, KUidContactFieldNote, KUidContactFieldVCardMapNOTE, KNullUid, _L("Met at the harbour, likes sailing and long walks on the pier"));
+			}
+		db->AddNewContactL(*c);
+		CleanupStack::PopAndDestroy(c);
+		}
+	RDebug::Printf("PH: [eteventstest] %d people in %u ms, %d in the phone", aCount, User::NTickCount() - t0, db->CountL());
+	CleanupStack::PopAndDestroy(db);
+	}
+
 static void MainL()
 	{
 	CActiveScheduler* const as = new (ELeave) CActiveScheduler;
@@ -257,6 +317,17 @@ static void MainL()
 	if (arg.FindF(_L("slide")) >= 0)
 		{
 		SlideL();
+		CleanupStack::PopAndDestroy(2, as);
+		return;
+		}
+	if (arg.FindF(_L("people")) >= 0)
+		{
+		TInt n = 0;
+		TLex l(arg.Mid(arg.FindF(_L("people")) + 6));
+		l.SkipSpace();
+		if (l.Val(n) != KErrNone)
+			n = 44;
+		PeopleL(n);
 		CleanupStack::PopAndDestroy(2, as);
 		return;
 		}

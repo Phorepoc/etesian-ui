@@ -1,0 +1,6 @@
+// Copyright The Phorepoc Authors
+// SPDX-License-Identifier: AGPL-3.0-only
+#ifndef ETESIANCONTACTS_HRH
+#define ETESIANCONTACTS_HRH
+enum TEtesianContactsCmd { EEtContactsCmdFirst = 0x7C00 };
+#endif
