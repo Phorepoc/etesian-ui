@@ -206,7 +206,7 @@ private:
 		static const TInt px[] = { 54, 34, 32 };
 		for (TInt i = 0; i < EOwn; i++)
 			{
-			TFontSpec spec(i == EKey ? KEtFont() : KEtFontLight(), Sc(px[i]));
+			TFontSpec spec = EtFontSpec(i == EKey ? KEtFont() : KEtFontLight(), Sc(px[i]));
 			if (iCoeEnv->ScreenDevice()->GetNearestFontInPixels(iOwn[i], spec) != KErrNone)
 				iOwn[i] = NULL;
 			}

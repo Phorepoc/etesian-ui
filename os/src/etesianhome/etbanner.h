@@ -11,6 +11,7 @@
 #include <msvapi.h>
 #include <centralrepository.h>
 #include "etevents.h"
+#include "etfont.h"
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------------
 class MEtNews
@@ -219,7 +220,7 @@ private:
 		DropFonts();
 		for (TInt i = 0; i < 2; i++)
 			{
-			TFontSpec spec(_L("Fira Sans"), Dp(i ? 13 : 15));
+			TFontSpec spec = EtFontSpec(_L("Fira Sans"), Dp(i ? 13 : 15));
 			if (!i)
 				spec.iFontStyle.SetStrokeWeight(EStrokeWeightBold);
 			CFont* f = NULL;

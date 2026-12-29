@@ -423,7 +423,7 @@ public:
 		}
 	CFont* MakeFont(const TDesC& aName, TInt aPx, TBool aBold)
 		{
-		TFontSpec spec(aName, aPx);
+		TFontSpec spec = EtFontSpec(aName, aPx);
 		if (aBold)
 			spec.iFontStyle.SetStrokeWeight(EStrokeWeightBold);
 		CFont* f = NULL;

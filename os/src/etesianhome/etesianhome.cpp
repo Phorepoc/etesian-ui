@@ -492,7 +492,7 @@ public:
 	// Fira Sans (shipped in the package: \resource\fonts); when the face is not installed the font store hands back its default
 	CFont* MakeFont(const TDesC& aName, TInt aPx, TBool aBold)
 		{
-		TFontSpec spec(aName, aPx);
+		TFontSpec spec = EtFontSpec(aName, aPx);
 		if (aBold)
 			spec.iFontStyle.SetStrokeWeight(EStrokeWeightBold);
 		CFont* f = NULL;
@@ -4514,7 +4514,7 @@ private:
 		static const TInt px[4] = { 48, 21, 16, 14 };
 		for (TInt i = 0; i < 4; i++)
 			{
-			TFontSpec spec(i < 2 ? _L("Fira Sans Light") : _L("Fira Sans"), Sc(px[i]));
+			TFontSpec spec = EtFontSpec(i < 2 ? _L("Fira Sans Light") : _L("Fira Sans"), Sc(px[i]));
 			CFont* f = NULL;
 			if (iDev->GetNearestFontInPixels(f, spec) == KErrNone)
 				iF[i] = f;
@@ -4833,7 +4833,7 @@ private:
 	RWsSession iWs;
 	CWsScreenDevice* iDev = NULL;
 	CEtShapes iShapes;
-	TInt iMode = 0;				// the screen mode the layer is laid out in (the group's mode when made)
+	TInt iMode = -1;				// the screen mode the layer is laid out in (none yet: a program starts in the mode for fixed layouts, and the native one can be number 0)
 	RWindowGroup iGroup;
 	RWindow iWin;
 	RAknKeylock2 iKl;

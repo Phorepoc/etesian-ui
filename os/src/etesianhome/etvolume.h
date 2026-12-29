@@ -177,7 +177,7 @@ private:
 			iDev->ReleaseFont(iFont);
 		iFont = NULL;
 		CFont* f = NULL;
-		if (iDev->GetNearestFontInPixels(f, TFontSpec(_L("Fira Sans"), Dp(16))) == KErrNone)
+		if (iDev->GetNearestFontInPixels(f, EtFontSpec(_L("Fira Sans"), Dp(16))) == KErrNone)
 			iFont = f;
 		iH = Dp(28);
 		iWin.SetExtent(TPoint(0, 0), TSize(iScreen.iWidth, iH));

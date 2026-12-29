@@ -13,6 +13,7 @@
 #include <e32math.h>
 #include <fbs.h>
 #include <bitstd.h>
+#include "etfont.h"
 
 class CEtShapes : public CBase
 	{

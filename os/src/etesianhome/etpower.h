@@ -196,7 +196,7 @@ private:
 		DropFonts();
 		for (TInt i = 0; i < 2; i++)
 			{
-			TFontSpec spec(_L("Fira Sans"), ((i ? 17 : 14) * Unit() + 128) >> 8);
+			TFontSpec spec = EtFontSpec(_L("Fira Sans"), ((i ? 17 : 14) * Unit() + 128) >> 8);
 			spec.iFontStyle.SetStrokeWeight(EStrokeWeightBold);
 			CFont* f = NULL;
 			if (iDev->GetNearestFontInPixels(f, spec) == KErrNone)
