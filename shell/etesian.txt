@@ -2,6 +2,8 @@
 # "!:" is the drive this package is installed on.
 id=etesian
 name=Etesian
+# the theme that goes with this shell (Phorepoc OS switches to it when the shell is chosen, and back)
+theme=Etesian
 # the launcher starts the Home application and rendezvouses when it is up; idleuid = Home's UID3, published as the active idle application
 launcher=!:\sys\bin\etesianlaunch.exe
 # the start-up animation while this shell is in use, and the program that plays its sound
