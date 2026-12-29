@@ -1676,6 +1676,31 @@ public:
 				return i;
 		return -1;
 		}
+	// the item above or below aFrom by the arrow keys. An open folder's applications lie between its row of the grid and the next one
+	TInt Beside(TInt aFrom, TBool aDown) const
+		{
+		const TInt cols = Cols(), members = iPage == EPageApps && FolderRow() >= 0 ? iMembers.Count() : 0;
+		const TInt grid = iPage == EPageApps ? iGrid.Count() : Items(), below = (FolderRow() + 1) * cols;		// the first of the row under the folder's
+		const TInt c = Column(aFrom);
+		if (aFrom >= grid)
+			{
+			const TInt m = aFrom - grid;
+			if (!aDown)
+				return m < cols ? FolderIndex() : aFrom - cols;
+			if (m / cols < (members - 1) / cols)
+				return grid + Min(m + cols, members - 1);
+			return below < grid ? Min(below + c, grid - 1) : aFrom;
+			}
+		if (aDown)
+			{
+			if (members && aFrom / cols == FolderRow())
+				return grid + Min(c, members - 1);
+			return Min(aFrom + cols, grid - 1);
+			}
+		if (members && aFrom / cols == FolderRow() + 1)
+			return grid + Min((members - 1) / cols * cols + c, members - 1);
+		return aFrom >= cols ? aFrom - cols : aFrom;
+		}
 	void EnsureVisible()
 		{
 		if (iSel < 0)
@@ -3172,16 +3197,13 @@ public:
 					iSel--;
 					break;
 				case EKeyRightArrow:
-					if (Column(iSel) == cols - 1 || iSel == Items() - 1) { AnimatePage(1); return EKeyWasConsumed; }
+					if (Column(iSel) == cols - 1 || iSel == Items() - 1 || (iPage == EPageApps && iSel == iGrid.Count() - 1)) { AnimatePage(1); return EKeyWasConsumed; }
 					iSel++;
 					break;
 				case EKeyUpArrow:
-					if (iPage == EPageApps && iSel >= iGrid.Count() && iSel - iGrid.Count() < cols)
-						iSel = FolderIndex();
-					else if (iSel >= cols)
-						iSel -= cols;
+				case EKeyDownArrow:
+					iSel = Beside(iSel, aKey.iCode == EKeyDownArrow);
 					break;
-				case EKeyDownArrow: if (iSel + cols < Items()) iSel += cols; else iSel = Items() - 1; break;
 				case EKeyBackspace:
 				case EKeyDelete:
 					// Open apps: the first press enters edit mode, a press in edit mode closes the selected card
