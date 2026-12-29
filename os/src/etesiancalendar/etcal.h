@@ -1,7 +1,7 @@
 // Copyright The Phorepoc Authors
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// etcal.h -- the calendar of the phone, kept by the calendar server: which days have entries, the entries of a day, one entry to change. The Calendar application of the system shows the same ones.
+// etcal.h -- the calendar of the phone, kept by the calendar server: which days have entries, the entries of one or more days, one entry to change. The Calendar application of the system shows the same ones.
 #ifndef ETCAL_H
 #define ETCAL_H
 
@@ -25,6 +25,8 @@ public:
 	TTime iStart, iEnd;				// local
 	TBool iAllDay, iRepeats;
 	TBuf<100> iTitle, iPlace;
+	TInt iDay;						// counted from the first day asked for; an entry over several days is there once for each
+	TInt iLane, iLanes;				// for the one who draws: its place beside the others of the same time
 	};
 
 // an entry on its page
@@ -94,31 +96,38 @@ public:
 			}
 		CleanupStack::PopAndDestroy(&list);
 		}
-	// the entries of a day: those of the whole day first, then by time
-	void DayL(const TTime& aDay, RPointerArray<CEtCalItem>& aOut) const
+	// the entries of aCount days from aFirst (midnight) on, day by day: those of the whole day first, then by time
+	void SpanL(const TTime& aFirst, TInt aCount, RPointerArray<CEtCalItem>& aOut) const
 		{
 		aOut.ResetAndDestroy();
 		RPointerArray<CCalInstance> list;
 		CleanupStack::PushL(TCleanupItem(CloseInstances, &list));
-		FindL(list, aDay, 1);
+		FindL(list, aFirst, aCount);
 		for (TInt i = 0; i < list.Count(); i++)
 			{
 			const CCalEntry& e = list[i]->Entry();
-			CEtCalItem* const c = new (ELeave) CEtCalItem;
-			CleanupStack::PushL(c);
-			c->iId = e.LocalUidL();
-			c->iStart = list[i]->StartTimeL().TimeLocalL();
-			c->iEnd = list[i]->EndTimeL().TimeLocalL();
-			c->iAllDay = AllDayL(e);
+			const TTime from = list[i]->StartTimeL().TimeLocalL();
+			const TInt last = Min(aCount - 1, Day(aFirst, EndL(*list[i])));
 			TCalRRule rule;
-			c->iRepeats = e.GetRRuleL(rule) && rule.Type() != TCalRRule::EInvalid;
-			c->iTitle = e.SummaryL().Left(c->iTitle.MaxLength());
-			c->iPlace = e.LocationL().Left(c->iPlace.MaxLength());
-			TInt at = 0;
-			while (at < aOut.Count() && ((aOut[at]->iAllDay && !c->iAllDay) || (aOut[at]->iAllDay == c->iAllDay && aOut[at]->iStart <= c->iStart)))
-				at++;
-			aOut.InsertL(c, at);
-			CleanupStack::Pop(c);
+			const TBool repeats = e.GetRRuleL(rule) && rule.Type() != TCalRRule::EInvalid;
+			for (TInt d = Max(0, Day(aFirst, from)); d <= last; d++)
+				{
+				CEtCalItem* const c = new (ELeave) CEtCalItem;
+				CleanupStack::PushL(c);
+				c->iId = e.LocalUidL();
+				c->iStart = from;
+				c->iEnd = list[i]->EndTimeL().TimeLocalL();
+				c->iAllDay = AllDayL(e);
+				c->iRepeats = repeats;
+				c->iTitle = e.SummaryL().Left(c->iTitle.MaxLength());
+				c->iPlace = e.LocationL().Left(c->iPlace.MaxLength());
+				c->iDay = d;
+				TInt at = aOut.Count();
+				while (at > 0 && Before(*c, *aOut[at - 1]))
+					at--;
+				aOut.InsertL(c, at);
+				CleanupStack::Pop(c);
+				}
 			}
 		CleanupStack::PopAndDestroy(&list);
 		}
@@ -229,6 +238,12 @@ public:
 		}
 
 private:
+	static TBool Before(const CEtCalItem& a, const CEtCalItem& b)
+		{
+		if (a.iDay != b.iDay)
+			return a.iDay < b.iDay;
+		return a.iAllDay != b.iAllDay ? a.iAllDay : a.iStart < b.iStart;
+		}
 	void CalChangeNotification(TChangeEntryType) { iOwner.CalChanged(); }
 	static void CloseInstances(TAny* aList) { static_cast<RPointerArray<CCalInstance>*>(aList)->ResetAndDestroy(); }
 	static TBool AllDayL(const CCalEntry& aE)
