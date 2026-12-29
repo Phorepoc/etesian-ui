@@ -167,6 +167,55 @@ public:
 		return aId;
 		}
 	void DeleteL(TContactItemId aId) { iDb->DeleteContactL(aId); }
+	// the name of the person with this number, or nothing; the last digits decide
+	void WhoL(const TDesC& aNumber, TDes& aName)
+		{
+		aName.Zero();
+		if (!iDb || aNumber.Length() < 3)
+			return;
+		CContactIdArray* const ids = iDb->MatchPhoneNumberL(aNumber, 8);
+		CleanupStack::PushL(ids);
+		if (ids->Count())
+			{
+			CContactItem* const item = iDb->ReadContactLC((*ids)[0]);
+			const CContactItemFieldSet& set = item->CardFields();
+			static const TInt32 part[] = { KUidContactFieldGivenNameValue, KUidContactFieldFamilyNameValue, KUidContactFieldCompanyNameValue };
+			for (TInt i = 0; i < 3 && !(i == 2 && aName.Length()); i++)
+				{
+				const TInt at = set.Find(TUid::Uid(part[i]));
+				if (at != KErrNotFound)
+					Add(aName, Text(set[at]));
+				}
+			CleanupStack::PopAndDestroy(item);
+			}
+		CleanupStack::PopAndDestroy(ids);
+		}
+
+	// a word of the name begins with what is searched for
+	static TBool Matches(const TDesC& aName, const TDesC& aQuery)
+		{
+		if (!aQuery.Length())
+			return ETrue;
+		TBool start = ETrue;
+		for (TInt i = 0; i + aQuery.Length() <= aName.Length(); i++)
+			{
+			if (start && aName.Mid(i, aQuery.Length()).CompareF(aQuery) == 0)
+				return ETrue;
+			start = aName[i] == ' ' || aName[i] == '-';
+			}
+		return EFalse;
+		}
+	// a number without the spaces and lines it may be written with
+	static void Dialled(const TDesC& aFrom, TDes& aTo)
+		{
+		aTo.Zero();
+		for (TInt i = 0; i < aFrom.Length() && aTo.Length() < aTo.MaxLength(); i++)
+			{
+			const TText c = aFrom[i];
+			if ((c >= '0' && c <= '9') || c == '+' || c == '*' || c == '#' || c == 'p' || c == 'w')
+				aTo.Append(c);
+			}
+		}
 
 	static TPtrC Label(TInt aSlot)
 		{
