@@ -2938,7 +2938,7 @@ public:
 		CWindowGc& gc = SystemGc();
 		if (iRolling)
 			{
-			gc.BitBlt(RollBand().iTl, iRoll->Picture());
+			iRoll->Show(gc, RollBand().iTl);
 			return;
 			}
 		if (iStripOn && aRect == Band())

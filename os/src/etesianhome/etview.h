@@ -432,7 +432,7 @@ private:
 		gc.SetClippingRect(b);
 		CEtView* const self = const_cast<CEtView*>(this);
 		if (Rolls() && iRoll->To(*self, b, iScroll))
-			gc.BitBlt(b.iTl, iRoll->Picture());
+			iRoll->Show(gc, b.iTl);
 		else
 			{
 			Bar(gc, b, KRgbBlack);

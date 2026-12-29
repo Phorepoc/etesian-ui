@@ -1,8 +1,8 @@
 // Copyright The Phorepoc Authors
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// etroll.h -- what makes a long page follow the finger: a picture of the visible part that is moved, so that only the strip that comes in is drawn, and the
-// glide after a flick.
+// etroll.h -- what makes a long page follow the finger: a picture of the visible part, of which only the strip that comes in is drawn, and the glide after a flick.
+// The rows of the picture form a ring: the strip that comes in takes the place of the one that went out, and the picture is shown in two pieces.
 #ifndef ETROLL_H
 #define ETROLL_H
 
@@ -54,33 +54,56 @@ public:
 				Free();
 				return EFalse;
 				}
-			iGc->SetOrigin(TPoint(-aBand.iTl.iX, -aBand.iTl.iY));		// the page draws in the places of the window
 			}
-		const TInt d = aAt - iAt;
-		if (!iGood || d >= aBand.Height() || d <= -aBand.Height())
-			Strip(aPage, aBand);
-		else if (d)
+		const TInt d = aAt - iAt, h = aBand.Height();
+		if (!iGood || d >= h || d <= -h)
 			{
-			iGc->SetClippingRect(aBand);
-			iGc->CopyRect(TPoint(0, -d), aBand);
-			Strip(aPage, d > 0 ? TRect(aBand.iTl.iX, aBand.iBr.iY - d, aBand.iBr.iX, aBand.iBr.iY) : TRect(aBand.iTl.iX, aBand.iTl.iY, aBand.iBr.iX, aBand.iTl.iY - d));
+			iTop = 0;
+			Rows(aPage, aBand, 0, h);
+			}
+		else if (d > 0)
+			{
+			iTop = (iTop + d) % h;
+			Rows(aPage, aBand, h - d, h);
+			}
+		else if (d < 0)
+			{
+			iTop = (iTop + d + h) % h;
+			Rows(aPage, aBand, 0, -d);
 			}
 		iAt = aAt;
 		iGood = ETrue;
 		return ETrue;
 		}
+	void Show(CBitmapContext& aGc, const TPoint& aAt) const
+		{
+		const TSize size = iBmp->SizeInPixels();
+		aGc.BitBlt(aAt, iBmp, TRect(0, iTop, size.iWidth, size.iHeight));
+		if (iTop)
+			aGc.BitBlt(aAt + TPoint(0, size.iHeight - iTop), iBmp, TRect(0, 0, size.iWidth, iTop));
+		}
 
 private:
-	void Strip(MEtRolled& aPage, const TRect& aR)
+	// draws the rows aFrom .. aTo of the band, in one piece or, over the end of the picture, in two
+	void Rows(MEtRolled& aPage, const TRect& aBand, TInt aFrom, TInt aTo)
 		{
-		iGc->SetClippingRect(aR);
-		aPage.DrawRolled(*iGc, aR);
-		iGc->CancelClippingRect();
+		const TInt h = aBand.Height();
+		while (aFrom < aTo)
+			{
+			const TInt row = (iTop + aFrom) % h, n = Min(aTo - aFrom, h - row), y = aBand.iTl.iY + aFrom;
+			const TRect r(aBand.iTl.iX, y, aBand.iBr.iX, y + n);
+			iGc->SetOrigin(TPoint(-aBand.iTl.iX, row - y));		// the page draws in the places of the window
+			iGc->SetClippingRect(r);
+			aPage.DrawRolled(*iGc, r);
+			iGc->CancelClippingRect();
+			aFrom += n;
+			}
 		}
 	CFbsBitmap* iBmp;
 	CFbsBitmapDevice* iDev;
 	CFbsBitGc* iGc;
 	TInt iAt;
+	TInt iTop = 0;			// the row of the picture that is the top one of the band
 	TBool iGood;
 	};
 
