@@ -58,6 +58,7 @@
 #include <phorepoc/pheliveviews.h>
 #include "../phedevmenu/pheshellapps.h"
 #include <utf.h>
+#include <apgnotif.h>
 #include "etesianhome.hrh"
 #include "etshapes.h"
 #include "etframe.h"
@@ -275,12 +276,14 @@ public:
 	virtual void MusicChanged() = 0;
 	};
 
-class CEtHomeContainer : public CCoeControl, public MEtSignalObserver, private MPheLiveViewObserver, private MEtStatusMenu, private MEtEventsOwner, private MEtSheet, private MEikEdwinObserver, private MEtNews, private MEtWeather, private MEtCallBar, private MEtRolled
+class CEtHomeContainer : public CCoeControl, public MEtSignalObserver, private MPheLiveViewObserver, private MEtStatusMenu, private MEtEventsOwner, private MEtSheet, private MEikEdwinObserver, private MEtNews, private MEtWeather, private MEtCallBar, private MEtRolled, private MApaAppListServObserver
 	{
 public:
 	CEtHomeContainer() { for (TInt i = 0; i < EFCount; i++) iF[i] = NULL; }
 	~CEtHomeContainer()
 		{
+		delete iAppNews;
+		delete iAppTimer;
 		delete iSignal;
 		delete iCallBar;
 		delete iClock;
@@ -310,6 +313,7 @@ public:
 		iMembers.Close();
 		iOrdered.Close();
 		iApps.ResetAndDestroy();
+		iOld.ResetAndDestroy();
 		iLs.Close();
 		ReleaseFonts();
 		}
@@ -324,6 +328,8 @@ public:
 		EnableDragEvents();
 		Layout(aRect);
 		User::LeaveIfError(iLs.Connect());
+		iAppTimer = CPeriodic::NewL(CActive::EPriorityLow);
+		iAppNews = CApaAppListNotifier::NewL(this, CActive::EPriorityLow);		// first: nothing that comes while the list is read is missed
 		LoadAppsL();
 		iWatch = CPeriodic::NewL(CActive::EPriorityLow);
 		iPreviewTimer = CPeriodic::NewL(CActive::EPriorityLow);
@@ -712,7 +718,43 @@ public:
 		delete g;
 		return result;
 		}
-	void LoadAppsL()
+	// something was installed, changed or removed. The server looks again 3 seconds after a change, and in between an application can be missing: so the list is read when
+	// that is over. The finger and the arranging of the grid come first
+	void HandleAppListEvent(TInt) { AppsLater(3500000); }
+	void AppsLater(TInt aMicroSeconds)
+		{
+		iAppTimer->Cancel();
+		iAppTimer->Start(aMicroSeconds, aMicroSeconds, TCallBack(AppsTick, this));
+		}
+	static TInt AppsTick(TAny* aThis) { ((CEtHomeContainer*)aThis)->AppsChanged(); return 1; }
+	void AppsChanged()
+		{
+		if (iFinger || iEditApps || iStripOn || iGlide.On() || iSearching || iNaming || iSheet->Visible())
+			return;									// again at the next tick
+		iAppTimer->Cancel();
+		const TInt before = iApps.Count();
+		TRAPD(r, LoadAppsL(ETrue));
+		RDebug::Printf("PH: [etesianhome] the list of applications changed: %d -> %d (%d)", before, iApps.Count(), r);
+		if (iPage != EPageApps)
+			return;
+		iSel = -1;
+		iScroll = Min(iScroll, MaxScroll());
+		if (iShown)
+			DrawNow();
+		}
+	// when the file with the icon of an installed application was made, in minutes; 0 = it belongs to the system
+	TInt IconTime(RFs& aFs, TUid aUid)
+		{
+		HBufC* icon = NULL;
+		TEntry e;
+		TInt at = 0;
+		if (iLs.GetAppIcon(aUid, icon) == KErrNone && icon && icon->Length() && aFs.Entry(*icon, e) == KErrNone && (*icon)[0] != 'z' && (*icon)[0] != 'Z')
+			at = Minutes(e.iModified);
+		delete icon;
+		return at;
+		}
+	// aKeep: applications that are there already keep their drawn icons, unless a new version came
+	void LoadAppsL(TBool aKeep = EFalse)
 		{
 		// the application list is scanned asynchronously after boot (and a package install registers late)
 		TInt r = KErrNotReady;
@@ -725,6 +767,13 @@ public:
 		iGrid.Reset();
 		iMembers.Reset();
 		iOrdered.Reset();
+		iOld.ResetAndDestroy();
+		if (aKeep && iOld.Reserve(iApps.Count()) == KErrNone)
+			{
+			for (TInt i = 0; i < iApps.Count(); i++)
+				iOld.Append(iApps[i]);
+			iApps.Reset();
+			}
 		iApps.ResetAndDestroy();
 		// shell-tagged apps (pheshellapps.h): what belongs to another shell, and what this shell replaces, is not in the grid
 		RArray<TUint32> managed, hide;
@@ -742,6 +791,9 @@ public:
 			fs.Close();
 			}
 		}
+		RFs files;
+		User::LeaveIfError(files.Connect());
+		CleanupClosePushL(files);
 		TApaAppInfo info;
 		while (r == KErrNone && iLs.GetNextApp(info) == KErrNone)
 			{
@@ -752,17 +804,36 @@ public:
 			const TBool own = managed.Find(info.iUid.iUid) != KErrNotFound && hide.Find(info.iUid.iUid) == KErrNotFound;
 			if (!own && iLs.GetAppCapability(cap, info.iUid) == KErrNone && cap().iAppIsHidden)
 				continue;
-			CEtApp* a = new (ELeave) CEtApp;
+			const TInt at = IconTime(files, info.iUid);
+			CEtApp* a = NULL;
+			for (TInt i = 0; !a && i < iOld.Count(); i++)
+				if (!iOld[i]->iIsFolder && iOld[i]->iUid == info.iUid && iOld[i]->iInstalled == at)
+					{
+					a = iOld[i];
+					iOld.Remove(i);
+					}
+			const TBool fresh = !a;
+			if (fresh)
+				a = new (ELeave) CEtApp;
 			CleanupStack::PushL(a);
 			a->iUid = info.iUid;
 			a->iOwn = own;
+			a->iFolder = 0;
+			a->iInstalled = at;
 			const TDesC& name = info.iShortCaption.Length() ? info.iShortCaption : (info.iCaption.Length() ? info.iCaption : info.iFullName);
+			delete a->iCaption;
+			a->iCaption = NULL;
 			a->iCaption = name.AllocL();
-			LoadIconL(*a);
-			RDebug::Print(_L("PH: [etesianhome] app %08x %S"), a->iUid.iUid, a->iCaption);
+			if (fresh)
+				{
+				LoadIconL(*a);
+				RDebug::Print(_L("PH: [etesianhome] app %08x %S"), a->iUid.iUid, a->iCaption);
+				}
 			iApps.AppendL(a);
 			CleanupStack::Pop(a);
 			}
+		CleanupStack::PopAndDestroy(&files);
+		iOld.ResetAndDestroy();
 		TRAP_IGNORE(LoadFoldersL());
 		iApps.Sort(TLinearOrder<CEtApp>(CompareApps));
 		ApplyOrder();
@@ -1268,14 +1339,6 @@ public:
 		RFs fs;
 		if (fs.Connect() != KErrNone)
 			return;
-		for (TInt i = 0; i < iApps.Count(); i++)
-			{
-			HBufC* icon = NULL;
-			TEntry e;
-			if (iLs.GetAppIcon(iApps[i]->iUid, icon) == KErrNone && icon && icon->Length() && fs.Entry(*icon, e) == KErrNone && (*icon)[0] != 'z' && (*icon)[0] != 'Z')
-				iApps[i]->iInstalled = Minutes(e.iModified);
-			delete icon;
-			}
 		fs.SetSessionToPrivate(EDriveC);
 		RFile f;
 		if (f.Open(fs, _L("use.txt"), EFileRead) == KErrNone)
@@ -3211,6 +3274,10 @@ public:
 		}
 	void HandlePointerEventL(const TPointerEvent& aE)
 		{
+		if (aE.iType == TPointerEvent::EButton1Down)
+			iFinger = ETrue;
+		else if (aE.iType == TPointerEvent::EButton1Up)
+			iFinger = EFalse;
 		if (iMenu->Visible())
 			{
 			if (iMenu->Pointer(aE))
@@ -3578,7 +3645,10 @@ public:
 
 private:
 	RApaLsSession iLs;
-	RPointerArray<CEtApp> iApps;
+	RPointerArray<CEtApp> iApps, iOld;						// iOld: only while the list is read again
+	CApaAppListNotifier* iAppNews = NULL;
+	CPeriodic* iAppTimer = NULL;
+	TBool iFinger = EFalse;
 	RPointerArray<CEtApp> iOrdered, iGrid, iMembers;		// not owned: iApps in the chosen order; what the page shows of it; what is in the open folder
 	TEtFieldGround iFieldGround;
 	TInt iOpen = 0, iNaming = 0;		// the open folder; the one whose name is in the field
