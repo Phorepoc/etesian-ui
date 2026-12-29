@@ -12,6 +12,7 @@
 #include <centralrepository.h>
 #include "etevents.h"
 #include "etfont.h"
+#include "etframe.h"
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------------
 class MEtNews
@@ -136,6 +137,7 @@ public:
 		{
 		Cancel();
 		delete iTimer;
+		delete iFrames;
 		iWin.Close();
 		iGroup.Close();
 		DropFonts();
@@ -158,7 +160,7 @@ public:
 		iWin.SetPosition(TPoint(0, iY));
 		iWin.SetVisible(ETrue);
 		Draw();
-		Tick(EFrame);
+		Move();
 		RDebug::Printf("PH: [etesianbanner] shown (%d)", iKind);
 		}
 	void Hide()
@@ -166,12 +168,12 @@ public:
 		if (iState == EHidden)
 			return;
 		iState = ELeaving;
-		Tick(EFrame);
+		Move();
 		}
 
 private:
 	enum TState { EHidden, EDropping, EStanding, ELeaving };
-	enum { EFrame = 16000, EStand = 5000000, ESteps = 9 };
+	enum { EStand = 5000000, ESteps = 17 };
 
 	CEtBanner(MEtBanner& aOwner) : CActive(EPriorityStandard), iOwner(aOwner) { CActiveScheduler::Add(this); }
 	void ConstructL()
@@ -194,6 +196,7 @@ private:
 		iWin.SetPointerGrab(ETrue);
 		iWin.PointerFilter(EPointerFilterDrag | EPointerFilterMove | EPointerFilterEnterExit, 0);
 		iTimer = CPeriodic::NewL(CActive::EPriorityStandard);
+		iFrames = CEtFrames::NewL(CActive::EPriorityStandard);
 		Geometry();
 		iWin.Activate();
 		iWin.SetVisible(EFalse);
@@ -230,10 +233,20 @@ private:
 		iH = Dp(56);
 		iWin.SetExtent(TPoint(0, -iH), TSize(iScreen.iWidth, iH));
 		}
-	void Tick(TInt aEvery)
+	void Quiet()
 		{
 		iTimer->Cancel();
-		iTimer->Start(aEvery, aEvery, TCallBack(TimerTick, this));
+		iFrames->Cancel();
+		}
+	void Move()
+		{
+		Quiet();
+		iFrames->Start(TCallBack(TimerTick, this));
+		}
+	void Stand()
+		{
+		Quiet();
+		iTimer->Start(EStand, EStand, TCallBack(TimerTick, this));
 		}
 	static TInt TimerTick(TAny* aThis) { static_cast<CEtBanner*>(aThis)->Step(); return 1; }
 	void Step()
@@ -246,7 +259,7 @@ private:
 				{
 				iY = 0;
 				iState = EStanding;
-				Tick(EStand);
+				Stand();
 				}
 			Place();
 			break;
@@ -259,7 +272,7 @@ private:
 			if (iY <= -iH)
 				{
 				iState = EHidden;
-				iTimer->Cancel();
+				Quiet();
 				iWin.SetVisible(EFalse);
 				iWs.Flush();
 				break;
@@ -267,7 +280,7 @@ private:
 			Place();
 			break;
 		default:
-			iTimer->Cancel();
+			Quiet();
 			break;
 			}
 		}
@@ -377,6 +390,7 @@ private:
 	RWindowGroup iGroup;
 	RWindow iWin;
 	CPeriodic* iTimer = NULL;
+	CEtFrames* iFrames = NULL;
 	CFont* iFont[2] = { NULL, NULL };
 	TSize iScreen;
 	TInt iMode = -1, iH = 0, iY = 0, iIcon = 0, iDownY = 0;

@@ -23,6 +23,7 @@
 #include <gdi.h>
 #include <w32std.h>
 #include "etshapes.h"
+#include "etframe.h"
 #include "etroll.h"
 #include "etsheet.h"
 #include "etnative.h"
@@ -113,7 +114,7 @@ protected:
 		{
 		iShapes = new (ELeave) CEtShapes;
 		iRoll = new (ELeave) CEtRoll;
-		iGlideTimer = CPeriodic::NewL(CActive::EPriorityStandard);
+		iGlideTimer = CEtFrames::NewL(CActive::EPriorityStandard);
 		iLongTimer = CPeriodic::NewL(CActive::EPriorityStandard);
 		iSheet = new (ELeave) CEtSheet(*this, *iShapes);
 		CreateWindowL();
@@ -603,7 +604,7 @@ private:
 				if (iGlide.Up(iScroll, Sc(60)))
 					{
 					iGlideTimer->Cancel();
-					iGlideTimer->Start(16000, 16000, TCallBack(GlideTick, this));
+					iGlideTimer->Start(TCallBack(GlideTick, this));
 					}
 				else
 					DrawBand();
@@ -639,7 +640,7 @@ protected:
 
 private:
 	TEtFieldGround iGround;
-	CPeriodic* iGlideTimer = NULL;
+	CEtFrames* iGlideTimer = NULL;
 	CPeriodic* iLongTimer = NULL;
 	TEtGlide iGlide;
 	CFbsBitmap iPlateBmp, iPlateMask, iBigBmp, iBigMask, iKeyBmp, iKeyMask, iGoBmp, iGoMask;

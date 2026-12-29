@@ -60,6 +60,7 @@
 #include <utf.h>
 #include "etesianhome.hrh"
 #include "etshapes.h"
+#include "etframe.h"
 #include "etroll.h"
 #include "etscale.h"
 #include "etmusic.h"
@@ -335,7 +336,7 @@ public:
 		iAnswer = new (ELeave) CEtAnswer;
 		iEv = CEtEvents::NewL(*this, *iShapes);
 		LayEvents();
-		iAnimTimer = CPeriodic::NewL(CActive::EPriorityHigh);
+		iAnimTimer = CEtFrames::NewL(CActive::EPriorityHigh);
 		iIdle = CIdle::NewL(CActive::EPriorityIdle);
 		TRAP_IGNORE(Window().EnableAdvancedPointers());
 		iClock = CPeriodic::NewL(CActive::EPriorityLow);
@@ -346,7 +347,7 @@ public:
 		iMenuTimer = CPeriodic::NewL(CActive::EPriorityHigh);
 		iCloseTimer = CPeriodic::NewL(CActive::EPriorityLow);
 		iHoldTimer = CPeriodic::NewL(CActive::EPriorityStandard);
-		iGlideTimer = CPeriodic::NewL(CActive::EPriorityStandard);
+		iGlideTimer = CEtFrames::NewL(CActive::EPriorityStandard);
 		iRoll = new (ELeave) CEtRoll;
 		TRAPD(n, iNews = CEtNews::NewL(*this));
 		if (n != KErrNone)
@@ -1941,7 +1942,7 @@ public:
 		iFrames = 0;
 		iFrameTicks = 0;
 		iAnimTimer->Cancel();
-		iAnimTimer->Start(0, 16000, TCallBack(AnimTick, this));
+		iAnimTimer->Start(TCallBack(AnimTick, this));
 		}
 	static TInt AnimTick(TAny* aThis)
 		{
@@ -3381,7 +3382,7 @@ public:
 					{
 					iGlideAt = iScroll;
 					iGlideTimer->Cancel();
-					iGlideTimer->Start(16000, 16000, TCallBack(GlideTick, this));
+					iGlideTimer->Start(TCallBack(GlideTick, this));
 					}
 				else if (iDragging)
 					EndRoll();
@@ -3619,7 +3620,7 @@ private:
 	CIdle* iIdle = NULL;
 	TInt iStripX = 0, iAnimFrom = 0, iAnimTo = 0, iAnimDur = 1, iAnimPage = -100;
 	TInt64 iAnimStart = 0;
-	CPeriodic* iAnimTimer = NULL;
+	CEtFrames* iAnimTimer = NULL;
 	TInt iVelX[2], iVelT[2];
 	TInt iFrames = 0, iFrameTicks = 0, iDragStartMs = 0;
 	TPoint iPinch[2];
@@ -3629,7 +3630,7 @@ private:
 	CPeriodic* iMenuTimer = NULL;
 	CPeriodic* iCloseTimer = NULL;
 	CPeriodic* iHoldTimer = NULL;
-	CPeriodic* iGlideTimer = NULL;
+	CEtFrames* iGlideTimer = NULL;
 	CEtRoll* iRoll = NULL;
 	TEtGlide iGlide;
 	TInt iGlideAt = 0;
