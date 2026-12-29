@@ -1,0 +1,6 @@
+// Copyright The Phorepoc Authors
+// SPDX-License-Identifier: AGPL-3.0-only
+#ifndef ETESIANCALENDAR_HRH
+#define ETESIANCALENDAR_HRH
+enum TEtesianCalendarCmd { EEtCalendarCmdFirst = 0x7C00 };
+#endif

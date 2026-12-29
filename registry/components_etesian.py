@@ -27,6 +27,14 @@ COMPONENTS = {
     "etesianphone": dict(mmp=os.path.join(os.path.dirname(_SRC), "etesianphone", "etesianphone.mmp"), sis=True),
     # the contacts
     "etesiancontacts": dict(mmp=os.path.join(os.path.dirname(_SRC), "etesiancontacts", "etesiancontacts.mmp"), sis=True),
+    # the text messages
+    "etesianmessages": dict(mmp=os.path.join(os.path.dirname(_SRC), "etesianmessages", "etesianmessages.mmp"), sis=True),
+    # the clock and its alarms
+    "etesianclock": dict(mmp=os.path.join(os.path.dirname(_SRC), "etesianclock", "etesianclock.mmp"), sis=True),
+    # the calculator
+    "etesiancalc": dict(mmp=os.path.join(os.path.dirname(_SRC), "etesiancalc", "etesiancalc.mmp"), sis=True),
+    # the calendar
+    "etesiancalendar": dict(mmp=os.path.join(os.path.dirname(_SRC), "etesiancalendar", "etesiancalendar.mmp"), sis=True),
     # a test utility (missed calls, messages and calendar entries for the Events page); not in the package
     "eteventstest": dict(mmp=os.path.join(os.path.dirname(_SRC), "eteventstest", "eteventstest.mmp"), sis=True),
     # a test utility (set the active theme by name from the Terminal); not in the package
