@@ -1835,9 +1835,11 @@ public:
 		}
 	// ---- a page longer than the display follows the finger, and glides on after a flick
 	TRect Band() const { return TRect(0, iStatusH, iW, iH - iBottomH); }
+	// what a finger moves up and down: below the search field when it is there
+	TRect RollBand() const { return TRect(0, iSearching && iPage == EPageApps ? FieldRect().iBr.iY : iStatusH, iW, iH - iBottomH); }
 	TInt PaintTop() const { return iRollStrip ? iRollStrip->iTl.iY : iStatusH; }
 	TInt PaintBottom() const { return iRollStrip ? iRollStrip->iBr.iY : iH - iBottomH; }
-	TBool RollFits() const { return !Bar() && !iPull && !iEdit && !iEditApps && !iEditEv && !iStripOn && !iMenu->Visible() && !iSheet->Visible(); }
+	TBool RollFits() const { return (!Bar() || (iSearching && iPage == EPageApps)) && !iPull && !iEdit && !iEditApps && !iEditEv && !iStripOn && !iMenu->Visible() && !iSheet->Visible(); }
 	void DrawRolled(CFbsBitGc& aGc, const TRect& aStrip)
 		{
 		aGc.SetPenStyle(CGraphicsContext::ENullPen);
@@ -1859,10 +1861,10 @@ public:
 		if (to == iScroll)
 			return;
 		iScroll = to;
-		if (RollFits() && iRoll->To(*this, Band(), iScroll))
+		if (RollFits() && iRoll->To(*this, RollBand(), iScroll))
 			{
 			iRolling = ETrue;
-			DrawNow(Band());
+			DrawNow(RollBand());
 			iRolling = EFalse;
 			}
 		else
@@ -2936,7 +2938,7 @@ public:
 		CWindowGc& gc = SystemGc();
 		if (iRolling)
 			{
-			gc.BitBlt(Band().iTl, iRoll->Picture());
+			gc.BitBlt(RollBand().iTl, iRoll->Picture());
 			return;
 			}
 		if (iStripOn && aRect == Band())
