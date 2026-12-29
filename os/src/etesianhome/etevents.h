@@ -1,0 +1,766 @@
+// Copyright The Phorepoc Authors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// etevents.h -- what the Events page lists under the date, as in the Etesian launcher: Notifications (the missed calls with who called and when, the
+// unread messages with sender and text, the unread mail), then Calendar (what is left of today). Several of a kind are one row with a number; a touch
+// opens the row, another one an entry of it. A long press shows a cross on every row to put it away, and a touch beside the cross then asks what to do
+// with the entry; Clear puts all of them away. What was put away stays unread in its own application, it is only not listed here again.
+//
+// The sources are the system's own: the log engine's list of missed calls, the message server, the calendar server.
+#ifndef ETEVENTS_H
+#define ETEVENTS_H
+
+#include <e32base.h>
+#include <f32file.h>
+#include <gdi.h>
+#include <logcli.h>
+#include <logview.h>
+#include <logwrap.h>
+#include <logwraplimits.h>
+#include <logwrap.rsg>
+#include <msvapi.h>
+#include <msvids.h>
+#include <msvuids.h>
+#include <calsession.h>
+#include <calinstanceview.h>
+#include <calinstance.h>
+#include <calentry.h>
+#include <caltime.h>
+#include <calcommon.h>
+#include <centralrepository.h>
+#include <asclisession.h>
+#include <asshdalarm.h>
+#include "etshapes.h"
+
+class CEtEvent : public CBase
+	{
+public:
+	enum TKind { EMissed, EMessage, EMail, ECalendar, EKinds };
+	CEtEvent(TKind aKind, TInt aId, const TDesC& aTitle, const TDesC& aText, TTime aTime) : iKind(aKind), iId(aId), iTime(aTime)
+		{
+		iTitle.Copy(aTitle.Left(iTitle.MaxLength()));
+		iText.Copy(aText.Left(iText.MaxLength()));
+		// a message's line ends are spaces here
+		for (TInt i = 0; i < iText.Length(); i++)
+			if (iText[i] < 0x20 || iText[i] == 0x2028 || iText[i] == 0x2029)
+				iText[i] = ' ';
+		}
+	const TKind iKind;
+	const TInt iId;
+	TTime iTime;			// local
+	TBool iAllDay = EFalse;
+	TBuf<64> iTitle;
+	TBuf<160> iText;
+	TBuf<100> iNumber;		// a missed call's
+	};
+
+class MEtEventsOwner
+	{
+public:
+	virtual void EventsChanged() = 0;
+	virtual void EventsOpen(CEtEvent::TKind aKind) = 0;
+	virtual void EventsAsk(const CEtEvent& aEvent) = 0;		// a touch on an entry in edit mode
+	virtual void EventsIcon(CBitmapContext& aGc, CEtEvent::TKind aKind, const TRect& aR) const = 0;
+	};
+
+class CEtEvents : public CActive, public MMsvSessionObserver
+	{
+public:
+	enum TFace { ETitle, EText, EMeta, EHeader, EButton, EFaces };
+
+	static CEtEvents* NewL(MEtEventsOwner& aOwner, CEtShapes& aShapes)
+		{
+		CEtEvents* const e = new (ELeave) CEtEvents(aOwner, aShapes);
+		e->Load();
+		return e;
+		}
+	~CEtEvents()
+		{
+		Cancel();
+		delete iLogView;
+		delete iLogs;
+		iItems.ResetAndDestroy();
+		iRows.Close();
+		iGone.Close();
+		}
+
+	// all sources again; the calls come a moment later (EventsChanged)
+	void Refresh()
+		{
+		for (TInt i = iItems.Count() - 1; i >= 0; i--)
+			if (iItems[i]->iKind != CEtEvent::EMissed)
+				{
+				delete iItems[i];
+				iItems.Remove(i);
+				}
+		TRAPD(m, ReadMessagesL());
+		TRAPD(c, ReadCalendarL());
+		if (!IsActive())
+			TRAP_IGNORE(AskCallsL());
+		Build();
+		RDebug::Printf("PH: [etesianhome] events: %d calls, %d messages, %d mails (%d), %d of the calendar (%d)", Of(CEtEvent::EMissed), Of(CEtEvent::EMessage), Of(CEtEvent::EMail), m,
+			Of(CEtEvent::ECalendar), c);
+		}
+
+	// the page's width and where the list starts in it; aUnit = 1 dp in 1/256 pixel
+	void Lay(TInt aLeft, TInt aWidth, TInt aTop, TInt aUnit, const CFont* const* aFaces)
+		{
+		iLeft = aLeft;
+		iWidth = aWidth;
+		iTop = aTop;
+		iUnit = aUnit;
+		for (TInt i = 0; i < EFaces; i++)
+			iFace[i] = aFaces[i];
+		Build();
+		}
+	TInt Bottom() const { return iRows.Count() ? iRows[iRows.Count() - 1].iRect.iBr.iY : iTop; }
+	TBool IsEmpty() const { return iItems.Count() == 0; }
+	TInt Of(TInt aKind) const
+		{
+		TInt n = 0;
+		for (TInt i = 0; i < iItems.Count(); i++)
+			n += iItems[i]->iKind == aKind;
+		return n;
+		}
+
+	// the lock screen's cards: one for every kind
+	TInt CardCount() const
+		{
+		TInt n = 0;
+		for (TInt k = 0; k <= CEtEvent::EMail; k++)
+			n += Of(k) > 0;
+		return n;
+		}
+	void Card(TInt aI, TDes& aTitle, TDes& aText) const
+		{
+		for (TInt k = 0; k <= CEtEvent::EMail; k++)
+			if (Of(k) > 0 && aI-- == 0)
+				{
+				TBuf<64> title;
+				TBuf<160> text;
+				Heading(k, title, text);
+				aTitle.Copy(title.Left(aTitle.MaxLength()));
+				aText.Copy(text.Left(aText.MaxLength()));
+				return;
+				}
+		}
+
+	TBool Asking() const { return IsActive(); }			// the calls are on their way: EventsChanged follows
+	// what came since the last call of this. The first call only notes what is there
+	TBool TakeNew(CEtEvent::TKind& aKind, TDes& aTitle, TDes& aText)
+		{
+		TBool any = EFalse;
+		TTime newest(0);
+		for (TInt k = 0; k <= CEtEvent::EMail; k++)
+			{
+			TInt n = 0, first = -1;
+			for (TInt i = 0; i < iItems.Count(); i++)
+				if (iItems[i]->iKind == k && iItems[i]->iTime > iSeen[k])
+					{
+					if (first < 0)
+						first = i;			// the newest of its kind stands first
+					n++;
+					}
+			if (!n)
+				continue;
+			const CEtEvent& e = *iItems[first];
+			iSeen[k] = e.iTime;
+			if (!iPrimed || (any && e.iTime < newest))
+				continue;
+			any = ETrue;
+			newest = e.iTime;
+			aKind = (CEtEvent::TKind)k;
+			if (n == 1)
+				{
+				aTitle.Copy(e.iTitle.Left(aTitle.MaxLength()));
+				aText.Copy(e.iText.Left(aText.MaxLength()));
+				}
+			else
+				{
+				aTitle.Format(k == CEtEvent::EMissed ? _L("%d missed calls") : (k == CEtEvent::EMessage ? _L("%d new messages") : _L("%d new emails")), n);
+				aText.Copy(e.iTitle.Left(aText.MaxLength()));
+				}
+			}
+		iPrimed = ETrue;
+		return any;
+		}
+
+	// the kind of the lock screen's card aI
+	CEtEvent::TKind CardKind(TInt aI) const
+		{
+		for (TInt k = 0; k <= CEtEvent::EMail; k++)
+			if (Of(k) > 0 && aI-- == 0)
+				return (CEtEvent::TKind)k;
+		return CEtEvent::EMessage;
+		}
+	// what comes next, for the line under the date: the alarm clock or an appointment of today, whichever is first. Empty: nothing within a day
+	void Next(TDes& aText) const
+		{
+		aText.Zero();
+		TTime now, at;
+		now.HomeTime();
+		TBuf<64> what;
+		for (TInt i = 0; i < iItems.Count(); i++)
+			if (iItems[i]->iKind == CEtEvent::ECalendar && !iItems[i]->iAllDay && iItems[i]->iTime >= now)
+				{
+				at = iItems[i]->iTime;			// the calendar is in the day's order
+				what.Copy(iItems[i]->iTitle);
+				break;
+				}
+		RASCliSession alarms;
+		if (alarms.Connect() == KErrNone)
+			{
+			TAlarmId id = KNullAlarmId;
+			TASShdAlarm a;
+			if (alarms.GetNextDueAlarmId(id) == KErrNone && id != KNullAlarmId && alarms.GetAlarmDetails(id, a) == KErrNone && a.NextDueTime() >= now &&
+				a.NextDueTime() < now + TTimeIntervalDays(1) && (!what.Length() || a.NextDueTime() < at))
+				{
+				at = a.NextDueTime();
+				what.Copy(a.Message().Length() ? a.Message().Left(what.MaxLength()) : TPtrC(_L("Alarm")));
+				}
+			alarms.Close();
+			}
+		if (!what.Length())
+			return;
+		TBuf<24> when;
+		TRAP_IGNORE(at.FormatL(when, _L("%J%:1%T%+B")));
+		aText.Copy(when);
+		aText.Append(_L("  "));
+		aText.Append(what.Left(aText.MaxLength() - aText.Length()));
+		}
+
+	void Draw(CBitmapContext& aGc, TInt aScroll, const TRect& aView, TBool aEdit) const
+		{
+		for (TInt i = 0; i < iRows.Count(); i++)
+			{
+			TRow r = iRows[i];
+			r.iRect.Move(0, -aScroll);
+			if (r.iRect.Intersects(aView))
+				DrawRow(aGc, r, aEdit);
+			}
+		}
+	// a touch at a point of the list; ETrue: draw again
+	TBool Tap(const TPoint& aP, TBool aEdit)
+		{
+		for (TInt i = 0; i < iRows.Count(); i++)
+			{
+			const TRow& r = iRows[i];
+			if (!r.iRect.Contains(aP))
+				continue;
+			switch (r.iType)
+				{
+			case EHead:
+				if (r.iKind != CEtEvent::ECalendar && ClearRect(r.iRect).Contains(aP))
+					{
+					for (TInt k = 0; k <= CEtEvent::EMail; k++)
+						PutAway(k, NULL);
+					Build();
+					return ETrue;
+					}
+				return EFalse;
+			case EGroup:
+				if (aEdit && aP.iX >= r.iRect.iBr.iX - Dp(38))
+					PutAway(r.iKind, NULL);
+				else
+					iOpen[r.iKind] = !iOpen[r.iKind];
+				Build();
+				return ETrue;
+			default:
+				if (!aEdit)
+					{
+					iOwner.EventsOpen((CEtEvent::TKind)r.iKind);
+					return EFalse;
+					}
+				if (r.iKind == CEtEvent::ECalendar)
+					return EFalse;
+				if (aP.iX < r.iRect.iBr.iX - Dp(38))
+					{
+					iOwner.EventsAsk(*iItems[r.iItem]);
+					return ETrue;
+					}
+				PutAway(r.iKind, iItems[r.iItem]);
+				Build();
+				return ETrue;
+				}
+			}
+		return EFalse;
+		}
+	void Dismiss(CEtEvent::TKind aKind, TInt aId)
+		{
+		for (TInt i = 0; i < iItems.Count(); i++)
+			if (iItems[i]->iKind == aKind && iItems[i]->iId == aId)
+				{
+				PutAway(aKind, iItems[i]);
+				Build();
+				return;
+				}
+		}
+
+private:
+	enum TRowType { EHead, EGroup, EItem };
+	class TRow
+		{
+	public:
+		TRowType iType;
+		TInt iKind;
+		TInt iItem;				// EItem: index in iItems
+		TBool iNested;
+		TRect iRect;
+		};
+	class TGone
+		{
+	public:
+		TInt iKind;
+		TInt iId;
+		};
+
+	CEtEvents(MEtEventsOwner& aOwner, CEtShapes& aShapes) : CActive(EPriorityLow), iOwner(aOwner), iShapes(aShapes) { CActiveScheduler::Add(this); }
+	void HandleSessionEventL(TMsvSessionEvent, TAny*, TAny*, TAny*) {}
+
+	// ---- the sources
+	// the text, or the other one when it is empty (no ?: with a const TDesC& and a literal: that makes a TDesC by value, without its characters)
+	static const TDesC& Or(const TDesC& aText, const TDesC& aOther) { return aText.Length() ? aText : aOther; }
+	CEtEvent* AddL(CEtEvent::TKind aKind, TInt aId, const TDesC& aTitle, const TDesC& aText, TTime aLocal, TBool aAllDay = EFalse)
+		{
+		for (TInt i = 0; i < iGone.Count(); i++)
+			if (iGone[i].iKind == aKind && iGone[i].iId == aId)
+				return NULL;
+		CEtEvent* const e = new (ELeave) CEtEvent(aKind, aId, aTitle, aText, aLocal);
+		e->iAllDay = aAllDay;
+		// the newest first; the calendar in the day's order
+		TInt at = 0;
+		while (at < iItems.Count() && (iItems[at]->iKind < aKind || (iItems[at]->iKind == aKind && (aKind == CEtEvent::ECalendar ? iItems[at]->iTime <= aLocal : iItems[at]->iTime >= aLocal))))
+			at++;
+		const TInt r = iItems.Insert(e, at);
+		if (r != KErrNone)
+			{
+			delete e;
+			User::Leave(r);
+			}
+		return e;
+		}
+	static TTime Local(TTime aUtc) { return aUtc + User::UTCOffset(); }
+
+	void ReadMessagesL()
+		{
+		CMsvSession* const s = CMsvSession::OpenSyncL(*this);
+		CleanupStack::PushL(s);
+		CMsvEntry* const e = CMsvEntry::NewL(*s, KMsvGlobalInBoxIndexEntryId, TMsvSelectionOrdering(KMsvNoGrouping, EMsvSortByDateReverse));
+		CleanupStack::PushL(e);
+		ReadFolderL(*e, CEtEvent::EMessage);
+		// the mailboxes: the message types' services with their own list of mails
+		e->SetEntryL(KMsvRootIndexEntryId);
+		CMsvEntrySelection* const services = e->ChildrenWithTypeL(KUidMsvServiceEntry);
+		CleanupStack::PushL(services);
+		for (TInt i = 0; i < services->Count(); i++)
+			{
+			const TInt32 type = e->ChildDataL(services->At(i)).iMtm.iUid;
+			if (type == 0x10001028 || type == 0x10001029)			// KUidMsgTypePOP3, KUidMsgTypeIMAP4: they hold the mails (or the folders)
+				{
+				CMsvEntry* const box = CMsvEntry::NewL(*s, services->At(i), TMsvSelectionOrdering(KMsvNoGrouping, EMsvSortByDateReverse));
+				CleanupStack::PushL(box);
+				ReadFolderL(*box, CEtEvent::EMail);
+				CMsvEntrySelection* const folders = box->ChildrenWithTypeL(KUidMsvFolderEntry);
+				CleanupStack::PushL(folders);
+				for (TInt f = 0; f < folders->Count(); f++)
+					if (box->ChildDataL(folders->At(f)).iDetails.CompareF(_L("INBOX")) == 0)
+						{
+						CMsvEntry* const inbox = CMsvEntry::NewL(*s, folders->At(f), TMsvSelectionOrdering(KMsvNoGrouping, EMsvSortByDateReverse));
+						CleanupStack::PushL(inbox);
+						ReadFolderL(*inbox, CEtEvent::EMail);
+						CleanupStack::PopAndDestroy(inbox);
+						}
+				CleanupStack::PopAndDestroy(2, box);		// folders, box
+				}
+			}
+		CleanupStack::PopAndDestroy(3, s);		// services, e, s
+		}
+	void ReadFolderL(CMsvEntry& aFolder, CEtEvent::TKind aKind)
+		{
+		CMsvEntrySelection* const sel = aFolder.ChildrenWithTypeL(KUidMsvMessageEntry);
+		CleanupStack::PushL(sel);
+		for (TInt i = 0; i < sel->Count() && Of(aKind) < KMost; i++)
+			{
+			const TMsvEntry& t = aFolder.ChildDataL(sel->At(i));
+			if (t.Unread())
+				AddL(aKind, t.Id(), Or(t.iDetails, _L("Message")), t.iDescription, Local(t.iDate));
+			}
+		CleanupStack::PopAndDestroy(sel);
+		}
+
+	void ReadCalendarL()
+		{
+		CCalSession* const s = CCalSession::NewL();
+		CleanupStack::PushL(s);
+		s->OpenL(KNullDesC);
+		CCalInstanceView* const v = CCalInstanceView::NewL(*s);
+		CleanupStack::PushL(v);
+		TTime now;
+		now.HomeTime();
+		TDateTime d = now.DateTime();
+		d.SetHour(23);
+		d.SetMinute(59);
+		d.SetSecond(59);
+		TDateTime d0 = d;
+		d0.SetHour(0);
+		d0.SetMinute(0);
+		d0.SetSecond(0);
+		d0.SetMicroSecond(0);
+		TCalTime from, to;
+		from.SetTimeLocalL(TTime(d0));		// the whole day: an entry for all of it begins at midnight; what is over is left out below
+		to.SetTimeLocalL(TTime(d));
+		RPointerArray<CCalInstance> list;
+		CleanupStack::PushL(TCleanupItem(CloseList, &list));
+		v->FindInstanceL(list, CalCommon::EIncludeAppts | CalCommon::EIncludeReminder | CalCommon::EIncludeEvents | CalCommon::EIncludeAnnivs, CalCommon::TCalTimeRange(from, to));
+		for (TInt i = 0; i < list.Count() && i < KMost; i++)
+			{
+			const CCalEntry& e = list[i]->Entry();
+			const CCalEntry::TType type = e.EntryTypeL();
+			const TBool allDay = type == CCalEntry::EEvent || type == CCalEntry::EAnniv;
+			if (allDay || Max(list[i]->StartTimeL().TimeLocalL(), list[i]->EndTimeL().TimeLocalL()) >= now)
+				AddL(CEtEvent::ECalendar, e.LocalUidL(), Or(e.SummaryL(), _L("Calendar entry")), e.LocationL(), list[i]->StartTimeL().TimeLocalL(), allDay);
+			}
+		CleanupStack::PopAndDestroy(3, s);		// list, v, s
+		}
+	static void CloseList(TAny* aList) { static_cast<RPointerArray<CCalInstance>*>(aList)->ResetAndDestroy(); }
+
+	// the missed calls the user has not looked at: their number is the log application's own setting, who called and when is in the log
+	void AskCallsL()
+		{
+		iNew = 0;
+		CRepository* const repo = CRepository::NewL(TUid::Uid(0x101F874E));		// KCRUidLogs
+		const TInt asked = repo->Get(6, iNew);			// KLogsNewMissedCalls
+		delete repo;
+		RDebug::Printf("PH: [etesianhome] missed calls: %d new (%d)", iNew, asked);
+		DropCalls();
+		if (iNew <= 0)
+			return;
+		if (!iLogs)
+			{
+			iLogs = CLogClient::NewL(iFs());
+			}
+		delete iLogView;
+		iLogView = NULL;
+		iLogView = CLogViewEvent::NewL(*iLogs);
+		// every missed call by itself, the newest first (the engine's list of recent ones folds those of one number)
+		CLogFilter* const f = CLogFilter::NewL();
+		CleanupStack::PushL(f);
+		TBuf<KLogMaxDirectionLength> missed;
+		User::LeaveIfError(iLogs->GetString(missed, R_LOG_DIR_MISSED));
+		f->SetEventType(KLogCallEventTypeUid);
+		f->SetDirection(missed);
+		const TBool some = iLogView->SetFilterL(*f, iStatus);
+		CleanupStack::PopAndDestroy(f);
+		if (some)
+			SetActive();
+		}
+	static RFs& iFs() { return CCoeEnv::Static()->FsSession(); }
+	void DropCalls()
+		{
+		for (TInt i = iItems.Count() - 1; i >= 0; i--)
+			if (iItems[i]->iKind == CEtEvent::EMissed)
+				{
+				delete iItems[i];
+				iItems.Remove(i);
+				}
+		}
+	void RunL()
+		{
+		if (iStatus.Int() != KErrNone)
+			RDebug::Printf("PH: [etesianhome] missed calls: the log answers %d", iStatus.Int());
+		if (iStatus.Int() == KErrNone && Of(CEtEvent::EMissed) < Min(iNew, (TInt)KMost))
+			{
+			const CLogEvent& e = iLogView->Event();
+			TTime t = Local(e.Time());
+			CEtEvent* const c = AddL(CEtEvent::EMissed, e.Id(), Or(e.RemoteParty(), Or(e.Number(), _L("Private number"))), _L("Missed call"), t);
+			if (c)
+				c->iNumber = e.Number().Left(c->iNumber.MaxLength());
+			if (iLogView->NextL(iStatus))
+				{
+				SetActive();
+				return;
+				}
+			}
+		Build();
+		iOwner.EventsChanged();
+		}
+	TInt RunError(TInt aError)
+		{
+		RDebug::Printf("PH: [etesianhome] missed calls: %d", aError);
+		Build();
+		iOwner.EventsChanged();
+		return KErrNone;
+		}
+	void DoCancel()
+		{
+		if (iLogView)
+			iLogView->Cancel();
+		}
+
+	// ---- put away
+	void PutAway(TInt aKind, const CEtEvent* aOne)
+		{
+		for (TInt i = iItems.Count() - 1; i >= 0; i--)
+			if (iItems[i]->iKind == aKind && (!aOne || iItems[i] == aOne))
+				{
+				TGone g;
+				g.iKind = aKind;
+				g.iId = iItems[i]->iId;
+				if (iGone.Count() >= KRemembered)
+					iGone.Remove(0);
+				iGone.Append(g);
+				delete iItems[i];
+				iItems.Remove(i);
+				}
+		Save();
+		}
+	void Name(TFileName& aName) const
+		{
+		iFs().PrivatePath(aName);
+		aName.Insert(0, _L("C:"));
+		aName.Append(_L("events.dat"));
+		}
+	void Load()
+		{
+		TFileName n;
+		Name(n);
+		RFile f;
+		if (f.Open(iFs(), n, EFileRead) != KErrNone)
+			return;
+		TGone g;
+		TPckg<TGone> p(g);
+		while (iGone.Count() < KRemembered && f.Read(p) == KErrNone && p.Length() == sizeof(TGone))
+			iGone.Append(g);
+		f.Close();
+		}
+	void Save()
+		{
+		TFileName n;
+		Name(n);
+		iFs().MkDirAll(n);
+		RFile f;
+		if (f.Replace(iFs(), n, EFileWrite) != KErrNone)
+			return;
+		for (TInt i = 0; i < iGone.Count(); i++)
+			f.Write(TPckgC<TGone>(iGone[i]));
+		f.Close();
+		}
+
+	// ---- the rows
+	TInt Dp(TInt aDp) const { return (aDp * iUnit + 128) >> 8; }
+	void Push(TRowType aType, TInt aKind, TInt aItem, TBool aNested, TInt aHeight)
+		{
+		TRow r;
+		r.iType = aType;
+		r.iKind = aKind;
+		r.iItem = aItem;
+		r.iNested = aNested;
+		r.iRect = TRect(TPoint(iLeft, Bottom()), TSize(iWidth, aHeight));
+		iRows.Append(r);
+		}
+	void Build()
+		{
+		iRows.Reset();
+		if (!iWidth)
+			return;
+		const TInt head = Dp(36);
+		TBool any = EFalse;
+		for (TInt k = 0; k < CEtEvent::EKinds; k++)
+			{
+			const TInt n = Of(k);
+			if (!n)
+				continue;
+			if (k == CEtEvent::ECalendar || !any)
+				Push(EHead, k, -1, EFalse, head);
+			any = ETrue;
+			const TBool group = n > 1 && k != CEtEvent::ECalendar;
+			if (group)
+				Push(EGroup, k, -1, EFalse, Dp(62));
+			if (group && !iOpen[k])
+				continue;
+			for (TInt i = 0; i < iItems.Count(); i++)
+				if (iItems[i]->iKind == k)
+					Push(EItem, k, i, group, k == CEtEvent::ECalendar ? Dp(34) : Dp(group ? 52 : 62) + (Lines(*iItems[i], group) > 1 ? iFace[EText]->HeightInPixels() : 0));
+			}
+		}
+	TInt TextLeft(TBool) const { return Dp(44) + Dp(12); }
+	TInt Lines(const CEtEvent& aE, TBool aNested) const
+		{
+		return iFace[EText]->TextWidthInPixels(aE.iText) > iWidth - TextLeft(aNested) ? 2 : 1;
+		}
+	// "2 missed calls" and who they are from
+	void Heading(TInt aKind, TDes& aTitle, TDes& aText) const
+		{
+		const TInt n = Of(aKind);
+		aTitle.Zero();
+		aText.Zero();
+		TInt first = -1;
+		for (TInt i = 0; i < iItems.Count(); i++)
+			if (iItems[i]->iKind == aKind)
+				{
+				if (first < 0)
+					first = i;
+				if (aText.Find(iItems[i]->iTitle) >= 0 || aText.Length() + iItems[i]->iTitle.Length() + 2 > aText.MaxLength())
+					continue;
+				if (aText.Length())
+					aText.Append(_L(", "));
+				aText.Append(iItems[i]->iTitle);
+				}
+		if (n == 1)
+			{
+			aTitle.Copy(iItems[first]->iTitle);
+			aText.Copy(iItems[first]->iText);
+			return;
+			}
+		aTitle.Format(aKind == CEtEvent::EMissed ? _L("%d missed calls") : (aKind == CEtEvent::EMessage ? _L("%d new messages") : _L("%d new emails")), n);
+		}
+
+	// ---- drawing
+	static TInt Base(const CFont& aFont, TInt aHeight) { return (aHeight + aFont.AscentInPixels() - aFont.DescentInPixels()) / 2; }
+	static void Text(CBitmapContext& aGc, const CFont& aFont, const TDesC& aText, const TRect& aR, TRgb aColour, CGraphicsContext::TTextAlign aAlign = CGraphicsContext::ELeft)
+		{
+		TBuf<170> t(aText.Left(168));
+		if (aFont.TextWidthInPixels(t) > aR.Width())
+			{
+			while (t.Length() > 1 && aFont.TextWidthInPixels(t) + aFont.CharWidthInPixels(0x2026) > aR.Width())
+				t.SetLength(t.Length() - 1);
+			t.TrimRight();
+			t.Append(TChar(0x2026));
+			}
+		aGc.UseFont(&aFont);
+		aGc.SetBrushStyle(CGraphicsContext::ENullBrush);
+		aGc.SetPenStyle(CGraphicsContext::ESolidPen);
+		aGc.SetPenColor(aColour);
+		aGc.DrawText(t, aR, Base(aFont, aR.Height()), aAlign);
+		aGc.DiscardFont();
+		aGc.SetPenStyle(CGraphicsContext::ENullPen);
+		}
+	TRect ClearRect(const TRect& aHead) const
+		{
+		const TInt w = iFace[EButton]->TextWidthInPixels(_L("Clear")) + 2 * Dp(16), h = Dp(26);
+		return TRect(TPoint(aHead.iBr.iX - w, aHead.iTl.iY + (aHead.Height() - h) / 2), TSize(w, h));
+		}
+	void When(const CEtEvent& aE, TDes& aText) const
+		{
+		TTime now;
+		now.HomeTime();
+		const TDateTime a = now.DateTime(), b = aE.iTime.DateTime();
+		const TBool today = a.Day() == b.Day() && a.Month() == b.Month() && a.Year() == b.Year();
+		TRAP_IGNORE(aE.iTime.FormatL(aText, today ? _L("%J%:1%T%+B") : _L("%D%M%/0%1%/1%2")));
+		}
+	void Cross(CBitmapContext& aGc, const TRect& aRow) const
+		{
+		const TInt s = Dp(28), m = Dp(9);
+		const TRect x(TPoint(aRow.iBr.iX - s, aRow.iTl.iY + (aRow.Height() - s) / 2), TSize(s, s));
+		iShapes.Squircle(aGc, x, 0, TRgb(0xDA, 0x20, 0x1E));
+		iShapes.Line(aGc, TPoint(x.iTl.iX + m, x.iTl.iY + m), TPoint(x.iBr.iX - m, x.iBr.iY - m), Dp(2), TRgb(0xFF, 0xFF, 0xFF));
+		iShapes.Line(aGc, TPoint(x.iBr.iX - m, x.iTl.iY + m), TPoint(x.iTl.iX + m, x.iBr.iY - m), Dp(2), TRgb(0xFF, 0xFF, 0xFF));
+		}
+	void DrawRow(CBitmapContext& aGc, const TRow& aRow, TBool aEdit) const
+		{
+		const TRgb white(0xFF, 0xFF, 0xFF), grey(0xC8, 0xC8, 0xC8), accent(0x45, 0x91, 0xFF);
+		TRect r = aRow.iRect;
+		if (aRow.iType == EHead)
+			{
+			// label, a thin line to the right edge or to the button
+			const TPtrC name(aRow.iKind == CEtEvent::ECalendar ? _L("Calendar") : _L("Notifications"));
+			Text(aGc, *iFace[EHeader], name, r, grey);
+			TInt right = r.iBr.iX;
+			if (aRow.iKind != CEtEvent::ECalendar)
+				{
+				const TRect c = ClearRect(r);
+				iShapes.Fill(aGc, c, c.Height() / 2, TRgb(0x2A, 0x2A, 0x2A));
+				iShapes.Outline(aGc, c, c.Height() / 2, Max(1, Dp(1)), TRgb(0x50, 0x50, 0x50));
+				Text(aGc, *iFace[EButton], _L("Clear"), c, white, CGraphicsContext::ECenter);
+				right = c.iTl.iX - Dp(10);
+				}
+			const TInt left = r.iTl.iX + iFace[EHeader]->TextWidthInPixels(name) + Dp(10), y = r.iTl.iY + r.Height() / 2;
+			aGc.SetBrushStyle(CGraphicsContext::ESolidBrush);
+			aGc.SetBrushColor(TRgb(0x39, 0x38, 0x39));
+			aGc.DrawRect(TRect(left, y, right, y + Max(1, Dp(1))));
+			return;
+			}
+		if (aRow.iKind == CEtEvent::ECalendar)
+			{
+			const CEtEvent& e = *iItems[aRow.iItem];
+			TBuf<24> when;
+			if (e.iAllDay)
+				when.Copy(_L("All day"));
+			else
+				When(e, when);
+			Text(aGc, *iFace[EHeader], when, TRect(r.iTl, TSize(Dp(64), r.Height())), accent);
+			Text(aGc, *iFace[EText], e.iTitle, TRect(r.iTl.iX + Dp(68), r.iTl.iY, r.iBr.iX, r.iBr.iY), white);
+			return;
+			}
+		if (aEdit)
+			{
+			Cross(aGc, r);
+			r.iBr.iX -= Dp(38);
+			}
+		const TInt icon = Dp(44), left = r.iTl.iX + TextLeft(aRow.iNested);
+		if (!aRow.iNested)
+			iOwner.EventsIcon(aGc, (CEtEvent::TKind)aRow.iKind, TRect(TPoint(r.iTl.iX, r.iTl.iY + Dp(9)), TSize(icon, icon)));
+		TBuf<64> title;
+		TBuf<160> text;
+		TBuf<24> meta;
+		if (aRow.iType == EGroup)
+			{
+			Heading(aRow.iKind, title, text);
+			meta.Num(Of(aRow.iKind));
+			}
+		else
+			{
+			title.Copy(iItems[aRow.iItem]->iTitle);
+			text.Copy(iItems[aRow.iItem]->iText);
+			When(*iItems[aRow.iItem], meta);
+			}
+		const TInt ht = iFace[ETitle]->HeightInPixels(), hx = iFace[EText]->HeightInPixels();
+		const TInt mw = iFace[EMeta]->TextWidthInPixels(meta);
+		TInt y = r.iTl.iY + Dp(aRow.iNested ? 6 : 10);
+		if (aRow.iType == EGroup)
+			{
+			const TInt h = Dp(20), w = Max(Dp(24), mw + 2 * Dp(7));
+			const TRect b(TPoint(r.iBr.iX - w, y + (ht - h) / 2), TSize(w, h));
+			iShapes.Fill(aGc, b, h / 2, accent);
+			Text(aGc, *iFace[EHeader], meta, b, white, CGraphicsContext::ECenter);
+			Text(aGc, *iFace[ETitle], title, TRect(left, y, b.iTl.iX - Dp(6), y + ht), white);
+			}
+		else
+			{
+			Text(aGc, *iFace[EMeta], meta, TRect(r.iBr.iX - mw - 2, y, r.iBr.iX, y + ht), grey, CGraphicsContext::ERight);
+			Text(aGc, *iFace[ETitle], title, TRect(left, y, r.iBr.iX - mw - Dp(8), y + ht), white);
+			}
+		y += ht + Dp(2);
+		if (aRow.iType == EItem && Lines(*iItems[aRow.iItem], aRow.iNested) > 1)
+			{
+			// two lines, broken at a space
+			TInt n = iFace[EText]->TextCount(text, r.iBr.iX - left);
+			TInt at = n;
+			while (at > 0 && at < text.Length() && text[at] != ' ')
+				at--;
+			if (at > 0)
+				n = at;
+			Text(aGc, *iFace[EText], text.Left(n), TRect(left, y, r.iBr.iX, y + hx), grey);
+			y += hx;
+			text.Delete(0, n);
+			text.TrimLeft();
+			}
+		Text(aGc, *iFace[EText], text, TRect(left, y, r.iBr.iX, y + hx), grey);
+		}
+
+	enum { KMost = 30, KRemembered = 200 };
+	TTime iSeen[CEtEvent::EMail + 1];		// the newest of each kind that was told
+	TBool iPrimed = EFalse;
+	MEtEventsOwner& iOwner;
+	CEtShapes& iShapes;
+	RPointerArray<CEtEvent> iItems;
+	RArray<TRow> iRows;
+	RArray<TGone> iGone;
+	TBool iOpen[CEtEvent::EKinds] = {};
+	TInt iLeft = 0, iWidth = 0, iTop = 0, iUnit = 256, iNew = 0;
+	const CFont* iFace[EFaces] = {};
+	CLogClient* iLogs = NULL;
+	CLogViewEvent* iLogView = NULL;
+	};
+
+#endif

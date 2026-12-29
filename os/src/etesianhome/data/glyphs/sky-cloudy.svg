@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" version="1.1" baseProfile="tiny" width="48" height="48" viewBox="0 0 48 48">
+  <!-- AGPL-3.0-only (The Phorepoc Authors; after the Etesian launcher): made by tools/sky_glyphs.py -->
+  <defs><linearGradient id="g0" gradientUnits="userSpaceOnUse" x1="0" y1="4.22" x2="0" y2="21.12"><stop offset="0" stop-color="#D4D8DE"/><stop offset="1" stop-color="#8E959F"/></linearGradient><linearGradient id="g1" gradientUnits="userSpaceOnUse" x1="0" y1="12.48" x2="0" y2="33.6"><stop offset="0" stop-color="#FFFFFF"/><stop offset="1" stop-color="#C9CED6"/></linearGradient></defs>
+  <circle cx="19.59" cy="15.74" r="6.14" fill="url(#g0)"/>
+  <circle cx="28.3" cy="12.67" r="8.45" fill="url(#g0)"/>
+  <circle cx="36.36" cy="16.51" r="5.38" fill="url(#g0)"/>
+  <rect x="13.79" y="14.98" width="27.42" height="6.14" rx="3.07" ry="3.07" fill="url(#g0)"/>
+  <circle cx="13.21" cy="26.88" r="7.68" fill="url(#g1)"/>
+  <circle cx="24.1" cy="23.04" r="10.56" fill="url(#g1)"/>
+  <circle cx="34.18" cy="27.84" r="6.72" fill="url(#g1)"/>
+  <rect x="5.95" y="25.92" width="34.27" height="7.68" rx="3.84" ry="3.84" fill="url(#g1)"/>
+</svg>

@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" version="1.1" baseProfile="tiny" width="48" height="48" viewBox="0 0 48 48">
+  <!-- AGPL-3.0-only (The Phorepoc Authors; after the Etesian launcher): made by tools/sky_glyphs.py -->
+  <defs><linearGradient id="g0" gradientUnits="userSpaceOnUse" x1="26.78" y1="7.87" x2="35.76" y2="22.56"><stop offset="0" stop-color="#FFF3A0"/><stop offset="0.5" stop-color="#FFC21E"/><stop offset="1" stop-color="#F08A10"/></linearGradient><linearGradient id="g1" gradientUnits="userSpaceOnUse" x1="0" y1="5.76" x2="0" y2="26.88"><stop offset="0" stop-color="#FFFFFF"/><stop offset="1" stop-color="#C9CED6"/></linearGradient></defs>
+  <circle cx="31.68" cy="14.4" r="14.28" fill="#FFC23A" fill-opacity="0.1"/>
+  <circle cx="31.68" cy="14.4" r="12.24" fill="#FFC23A" fill-opacity="0.14"/>
+  <circle cx="31.68" cy="14.4" r="10.2" fill="#FFC23A" fill-opacity="0.2"/>
+  <circle cx="31.68" cy="14.4" r="8.16" fill="url(#g0)"/>
+  <circle cx="13.21" cy="20.16" r="7.68" fill="url(#g1)"/>
+  <circle cx="24.1" cy="16.32" r="10.56" fill="url(#g1)"/>
+  <circle cx="34.18" cy="21.12" r="6.72" fill="url(#g1)"/>
+  <rect x="5.95" y="19.2" width="34.27" height="7.68" rx="3.84" ry="3.84" fill="url(#g1)"/>
+  <line x1="13.44" y1="33.6" x2="10.08" y2="43.2" stroke="#5FA8E8" stroke-width="2.16" stroke-linecap="round"/>
+  <line x1="21.44" y1="33.6" x2="18.08" y2="43.2" stroke="#5FA8E8" stroke-width="2.16" stroke-linecap="round"/>
+  <line x1="29.44" y1="33.6" x2="26.08" y2="43.2" stroke="#5FA8E8" stroke-width="2.16" stroke-linecap="round"/>
+</svg>

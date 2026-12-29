@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" version="1.1" baseProfile="tiny" width="24" height="24" viewBox="0 0 24 24">
+  <!-- AGPL-3.0-only (The Phorepoc Authors; after the Etesian launcher): made by tools/glyphs.py -->
+  <path fill="none" stroke="#FFFFFF" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" d="M8.500 4.500L15.500 4.500C16.328 4.500 17.000 5.172 17.000 6.000L17.000 20.000C17.000 20.828 16.328 21.500 15.500 21.500L8.500 21.500C7.672 21.500 7.000 20.828 7.000 20.000L7.000 6.000C7.000 5.172 7.672 4.500 8.500 4.500Z"/>
+  <path fill="#FFFFFF" d="M10.000 2.000L14.000 2.000L14.000 4.000L10.000 4.000ZM9.500 11.000L14.500 11.000L14.500 19.000L9.500 19.000Z"/>
+</svg>

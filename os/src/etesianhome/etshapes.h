@@ -1,0 +1,188 @@
+// Copyright The Phorepoc Authors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// etshapes.h -- filled and outlined shapes and lines with smooth edges. The window server's own DrawRoundRect, DrawEllipse, DrawPolygon and thick
+// DrawLine set whole pixels only, so every curve and slope has steps. Here each pixel at an edge gets the share of it that the shape covers, worked out
+// from its distance to the edge, and is drawn through an alpha mask. A shape's mask is kept: the shell draws the same few again and again.
+//
+// A rounded rectangle needs a mask for its corners only; the rest of it is plain rectangles, so a card costs the same at any size.
+#ifndef ETSHAPES_H
+#define ETSHAPES_H
+
+#include <e32base.h>
+#include <e32math.h>
+#include <fbs.h>
+#include <bitstd.h>
+
+class CEtShapes : public CBase
+	{
+public:
+	~CEtShapes() { iMasks.ResetAndDestroy(); }
+
+	// a rounded rectangle; a radius of half its height gives round ends, a square one a circle
+	void Fill(CBitmapContext& aGc, const TRect& aR, TInt aRadius, TRgb aColour) { Round(aGc, aR, aRadius, 0, aColour); }
+	void Outline(CBitmapContext& aGc, const TRect& aR, TInt aRadius, TInt aWidth, TRgb aColour) { Round(aGc, aR, aRadius, aWidth, aColour); }
+
+	// the superellipse of the design language, n = 2.8; aWidth 0 = filled
+	void Squircle(CBitmapContext& aGc, const TRect& aR, TInt aWidth, TRgb aColour)
+		{
+		const CMask* const m = Mask(ESquircle, aR.Width(), aR.Height(), aWidth, aColour);
+		if (m)
+			Blit(aGc, aR.iTl, *m, TRect(TPoint(0, 0), aR.Size()));
+		}
+
+	// a line with round ends
+	void Line(CBitmapContext& aGc, const TPoint& aFrom, const TPoint& aTo, TInt aWidth, TRgb aColour)
+		{
+		const TPoint d = aTo - aFrom;
+		const CMask* const m = Mask(ELine, d.iX, d.iY, aWidth, aColour);
+		if (m)
+			Blit(aGc, TPoint(Min(aFrom.iX, aTo.iX) - aWidth, Min(aFrom.iY, aTo.iY) - aWidth), *m, TRect(TPoint(0, 0), m->iMask.SizeInPixels()));
+		}
+
+private:
+	enum TKind { ECorners, ESquircle, ELine };
+	class CMask : public CBase
+		{
+	public:
+		TInt iKind, iA, iB, iWidth;
+		TUint32 iColour;
+		CFbsBitmap iBmp;
+		CFbsBitmap iMask;
+		};
+	enum { KMasks = 32 };
+
+	static TReal Abs(TReal a) { return a < 0 ? -a : a; }
+	static TReal Root(TReal a) { TReal r = 0; return a > 0 && Math::Sqrt(r, a) == KErrNone ? r : 0; }
+	static TReal Power(TReal a, TReal aE) { TReal r = 0; return a > 0 && Math::Pow(r, a, aE) == KErrNone ? r : 0; }
+
+	// how far a pixel's centre is outside the shape (negative = inside), in pixels
+	static TReal Distance(const CMask& aM, TReal aX, TReal aY)
+		{
+		switch (aM.iKind)
+			{
+		case ECorners:			// a circle: the four corners side by side
+			return Root((aX - aM.iA) * (aX - aM.iA) + (aY - aM.iA) * (aY - aM.iA)) - aM.iA;
+		case ESquircle:
+			{
+			// f = (x^n + y^n)^(1/n) is 1 on the edge; its distance is (f - 1) by the length of f's gradient
+			const TReal n = 2.8, hw = aM.iA / 2.0, hh = aM.iB / 2.0;
+			const TReal x = Abs(aX - hw) / hw, y = Abs(aY - hh) / hh;
+			const TReal f = Power(Power(x, n) + Power(y, n), 1 / n);
+			if (f < 0.25)
+				return -Min(hw, hh) / 2;
+			const TReal gx = Power(x / f, n - 1) / hw, gy = Power(y / f, n - 1) / hh;
+			return (f - 1) / Root(gx * gx + gy * gy);
+			}
+		default:
+			{
+			const TReal dx = aM.iA, dy = aM.iB, w = aM.iWidth;
+			const TReal x = aX - w - (dx < 0 ? -dx : 0), y = aY - w - (dy < 0 ? -dy : 0);
+			const TReal l2 = dx * dx + dy * dy;
+			TReal t = l2 > 0 ? (x * dx + y * dy) / l2 : 0;
+			t = t < 0 ? 0 : (t > 1 ? 1 : t);
+			return Root((x - t * dx) * (x - t * dx) + (y - t * dy) * (y - t * dy)) - w / 2;
+			}
+			}
+		}
+
+	const CMask* Mask(TInt aKind, TInt aA, TInt aB, TInt aWidth, TRgb aColour)
+		{
+		const TUint32 colour = aColour.Color16MU();
+		for (TInt i = 0; i < iMasks.Count(); i++)
+			{
+			CMask* const m = iMasks[i];
+			if (m->iKind == aKind && m->iA == aA && m->iB == aB && m->iWidth == aWidth && m->iColour == colour)
+				return m;
+			}
+		CMask* m = NULL;
+		TRAPD(err, m = MakeL(aKind, aA, aB, aWidth, colour));
+		return err == KErrNone ? m : NULL;
+		}
+
+	CMask* MakeL(TInt aKind, TInt aA, TInt aB, TInt aWidth, TUint32 aColour)
+		{
+		CMask* const m = new (ELeave) CMask;
+		CleanupStack::PushL(m);
+		m->iKind = aKind;
+		m->iA = aA;
+		m->iB = aB;
+		m->iWidth = aWidth;
+		m->iColour = aColour;
+		const TSize s = aKind == ECorners ? TSize(2 * aA, 2 * aA) : (aKind == ESquircle ? TSize(aA, aB) : TSize((aA < 0 ? -aA : aA) + 2 * aWidth, (aB < 0 ? -aB : aB) + 2 * aWidth));
+		if (s.iWidth <= 0 || s.iHeight <= 0)
+			User::Leave(KErrArgument);
+		User::LeaveIfError(m->iBmp.Create(s, EColor16MU));
+		User::LeaveIfError(m->iMask.Create(s, EGray256));
+		const TInt strideB = CFbsBitmap::ScanLineLength(s.iWidth, EColor16MU);
+		const TInt strideM = CFbsBitmap::ScanLineLength(s.iWidth, EGray256);
+		m->iBmp.LockHeap();
+		TUint8* const b = (TUint8*)m->iBmp.DataAddress();
+		TUint8* const a = (TUint8*)m->iMask.DataAddress();
+		for (TInt y = 0; y < s.iHeight; y++)
+			for (TInt x = 0; x < s.iWidth; x++)
+				{
+				((TUint32*)(b + y * strideB))[x] = aColour;
+				TReal d = Distance(*m, x + 0.5, y + 0.5);
+				if (aWidth && aKind != ELine)
+					d = Abs(d + aWidth / 2.0) - aWidth / 2.0;		// the ring of that width inside the edge
+				const TReal cover = 0.5 - d;
+				a[y * strideM + x] = (TUint8)(cover <= 0 ? 0 : (cover >= 1 ? 255 : (TInt)(cover * 255 + 0.5)));
+				}
+		m->iBmp.UnlockHeap();
+		if (iMasks.Count() >= KMasks)
+			{
+			delete iMasks[0];
+			iMasks.Remove(0);
+			}
+		iMasks.AppendL(m);
+		CleanupStack::Pop(m);
+		return m;
+		}
+
+	static void Blit(CBitmapContext& aGc, const TPoint& aAt, const CMask& aM, const TRect& aPart)
+		{
+		aGc.SetBrushStyle(CGraphicsContext::ENullBrush);
+		aGc.BitBltMasked(aAt, &aM.iBmp, aPart, &aM.iMask, ETrue);
+		}
+
+	void Round(CBitmapContext& aGc, const TRect& aR, TInt aRadius, TInt aWidth, TRgb aColour)
+		{
+		const TInt w = aR.Width(), h = aR.Height();
+		const TInt r = Min(aRadius, Min(w, h) / 2);
+		const CMask* const m = r > 0 ? Mask(ECorners, r, 0, aWidth, aColour) : NULL;
+		const TInt c = m ? r : 0;
+		aGc.SetPenStyle(CGraphicsContext::ENullPen);
+		aGc.SetBrushStyle(CGraphicsContext::ESolidBrush);
+		aGc.SetBrushColor(aColour);
+		const TInt t = aWidth ? aWidth : c;
+		// top, bottom, and between them the whole middle or the two sides
+		Box(aGc, TRect(aR.iTl.iX + c, aR.iTl.iY, aR.iBr.iX - c, aR.iTl.iY + t));
+		Box(aGc, TRect(aR.iTl.iX + c, aR.iBr.iY - t, aR.iBr.iX - c, aR.iBr.iY));
+		if (aWidth)
+			{
+			Box(aGc, TRect(aR.iTl.iX, aR.iTl.iY + c, aR.iTl.iX + aWidth, aR.iBr.iY - c));
+			Box(aGc, TRect(aR.iBr.iX - aWidth, aR.iTl.iY + c, aR.iBr.iX, aR.iBr.iY - c));
+			}
+		else
+			Box(aGc, TRect(aR.iTl.iX, aR.iTl.iY + c, aR.iBr.iX, aR.iBr.iY - c));
+		if (m)
+			{
+			const TSize q(r, r);
+			Blit(aGc, aR.iTl, *m, TRect(TPoint(0, 0), q));
+			Blit(aGc, TPoint(aR.iBr.iX - r, aR.iTl.iY), *m, TRect(TPoint(r, 0), q));
+			Blit(aGc, TPoint(aR.iTl.iX, aR.iBr.iY - r), *m, TRect(TPoint(0, r), q));
+			Blit(aGc, TPoint(aR.iBr.iX - r, aR.iBr.iY - r), *m, TRect(TPoint(r, r), q));
+			}
+		}
+
+	static void Box(CBitmapContext& aGc, const TRect& aR)
+		{
+		if (aR.iTl.iX < aR.iBr.iX && aR.iTl.iY < aR.iBr.iY)
+			aGc.DrawRect(aR);
+		}
+
+	RPointerArray<CMask> iMasks;
+	};
+
+#endif

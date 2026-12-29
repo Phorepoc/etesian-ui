@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" version="1.1" baseProfile="tiny" width="48" height="48" viewBox="0 0 48 48">
+  <!-- AGPL-3.0-only (The Phorepoc Authors; after the Etesian launcher): made by tools/sky_glyphs.py -->
+  <defs><linearGradient id="g0" gradientUnits="userSpaceOnUse" x1="30.72" y1="7.68" x2="30.72" y2="26.88"><stop offset="0" stop-color="#FFFFF0"/><stop offset="1" stop-color="#D8DDE6"/></linearGradient><linearGradient id="g1" gradientUnits="userSpaceOnUse" x1="0" y1="11.52" x2="0" y2="32.64"><stop offset="0" stop-color="#FFFFFF"/><stop offset="1" stop-color="#C9CED6"/></linearGradient></defs>
+  <path fill="url(#g0)" d="M39.43 21.33L38.94 22.23L38.37 23.08L37.7 23.87L36.96 24.57L36.15 25.2L35.27 25.73L34.34 26.17L33.37 26.51L32.37 26.74L31.35 26.86L30.33 26.87L29.3 26.77L28.3 26.57L27.32 26.26L26.38 25.84L25.49 25.33L24.66 24.73L23.9 24.04L23.22 23.27L22.62 22.43L22.12 21.54L21.71 20.6L21.41 19.62L21.21 18.61L21.12 17.59L21.15 16.56L21.28 15.54L21.52 14.54L21.86 13.58L22.31 12.65L22.85 11.78L23.48 10.97L24.2 10.23L24.99 9.58L25.84 9.01L26.76 8.54L27.71 8.16L28.7 7.89L29.72 7.73L30.74 7.68L30.31 8.07L29.9 8.5L29.53 8.95L29.19 9.43L28.88 9.93L28.62 10.45L28.38 10.99L28.19 11.54L28.04 12.11L27.93 12.69L27.87 13.27L27.84 13.85L27.86 14.44L27.91 15.02L28.01 15.6L28.16 16.17L28.34 16.73L28.56 17.27L28.82 17.8L29.12 18.3L29.45 18.78L29.81 19.24L30.21 19.67L30.64 20.07L31.1 20.44L31.58 20.78L32.08 21.08L32.6 21.34L33.15 21.56L33.7 21.75L34.27 21.89L34.85 22L35.43 22.06L36.02 22.08L36.6 22.06L37.19 21.99L37.76 21.89L38.33 21.74L38.89 21.55Z"/>
+  <circle cx="15.13" cy="25.92" r="7.68" fill="url(#g1)"/>
+  <circle cx="26.02" cy="22.08" r="10.56" fill="url(#g1)"/>
+  <circle cx="36.1" cy="26.88" r="6.72" fill="url(#g1)"/>
+  <rect x="7.87" y="24.96" width="34.27" height="7.68" rx="3.84" ry="3.84" fill="url(#g1)"/>
+</svg>

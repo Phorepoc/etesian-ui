@@ -51,14 +51,33 @@
 #include <etel3rdparty.h>
 #include <aknsoftnotifier.h>
 #include <aknkeylock.h>
+#include <eikedwin.h>
+#include <aknedsts.h>
+#include <aknedstsobs.h>
 #include <imageconversion.h>
 #include <phorepoc/pheliveviews.h>
 #include "../phedevmenu/pheshellapps.h"
+#include <utf.h>
 #include "etesianhome.hrh"
+#include "etshapes.h"
+#include "etscale.h"
+#include "etmusic.h"
+#include "etstatus.h"
+#include "etweather.h"
+#include "etanswer.h"
+#include "etcallbar.h"
+#include "etnative.h"
+#include "etvolume.h"
+#include "etpower.h"
+#include "etevents.h"
+#include "etsheet.h"
+#include "etbanner.h"
 
+const TUint32 KEtesianPhoneUid = 0xE7016B53;		// the dialler of this package
 const TUid KEtesianHomeUid = { 0xE7016B50 };
 const TUid KLogsAppUid = { 0x101F4CD5 };
 const TUid KMessagesAppUid = { 0x100058C5 };
+const TUid KCalendarAppUid = { 0x10005901 };
 const TUid KCRUidLogs = { 0x101F874E };
 const TUint32 KLogsNewMissedCalls = 6;
 // the stock task switcher's exclusions (tsfswengine): the hidden-apps property, and apps that are never shown
@@ -73,6 +92,7 @@ const TUint32 KColFg2 = 0xC8C8C8;
 const TUint32 KColAccent = 0x4591FF;
 const TUint32 KColRim = 0x393839;
 const TUint32 KColCard = 0x1C1C1C;
+const TUint32 KColCall = 0x62AE2E;
 
 _LIT(KFiraRegular, "Fira Sans");
 _LIT(KFiraLight, "Fira Sans Light");
@@ -167,13 +187,29 @@ static void MakeLitL(CFbsBitmap& aBmp, CFbsBitmap& aMask, TInt aW, TInt aH, TInt
 class CEtApp : public CBase
 	{
 public:
-	~CEtApp() { delete iCaption; delete iIcon; delete iBmp; delete iMask; }
+	~CEtApp() { delete iCaption; delete iIcon; delete iBmp; delete iMask; FreeSmall(); }
+	void FreeSmall()
+		{
+		for (TInt i = 0; i < ESmall; i++)
+			{
+			delete iSmall[i];
+			iSmall[i] = NULL;
+			delete iSmallMask[i];
+			iSmallMask[i] = NULL;
+			}
+		}
+	enum { ESmall = 4 };
 	TUid iUid;
 	HBufC* iCaption = NULL;
 	CApaMaskedBitmap* iIcon = NULL;
 	CFbsBitmap* iBmp = NULL;		// the skin-aware (MIF / SVG) app icon and its mask, sized for the tile
 	CFbsBitmap* iMask = NULL;
 	TBool iIsSq = EFalse;		// the icon's own mask is already a squircle (see IsSquircleMask)
+	TInt iUsed = 0, iOpened = 0, iInstalled = 0;		// for the order: how often started from here; minutes since 2000 of the last start and of the installation
+	TInt iFolder = 0;			// the folder it is in, 0 = none
+	TBool iIsFolder = EFalse;	// the entry is a folder: iUid is its number (1...), iCaption its name
+	CFbsBitmap* iSmall[ESmall] = {};		// a folder's first applications, small
+	CFbsBitmap* iSmallMask[ESmall] = {};
 	TInt iScalePct = 100;		// the icon is drawn this much larger so that the opaque box of its mask fills the tile (the pictures carry a transparent inset)
 	};
 
@@ -223,6 +259,7 @@ class MEtSignalObserver
 public:
 	virtual void SignalChanged(TInt aBars) = 0;
 	virtual void NetworkNameChanged(const TDesC& aName) = 0;
+	virtual void NetworkKindChanged(TInt aAct) = 0;
 	};
 class CEtSignal : public CActive
 	{
@@ -265,6 +302,13 @@ private:
 			return;
 		case EName:
 			iObs.NetworkNameChanged(iStatus.Int() == KErrNone ? TPtrC(iName.iNetworkName) : TPtrC());
+			{
+			// the radio access technology the modem reports (3GPP TS 27.007, <AcT>); no property on older systems
+			TInt act = -1;
+			if (RProperty::Get(TUid::Uid(0x10202999), 0x50484154, act) != KErrNone)
+				act = -1;
+			iObs.NetworkKindChanged(act);
+			}
 			iStep = EWait;
 			iTimer.After(iStatus, 15000000);
 			SetActive();
@@ -293,24 +337,49 @@ private:
 	TStep iStep = ESignal;
 	};
 
+// the ground of the text field: the editor paints itself in the skin's colour otherwise, white under the white text
+class TEtFieldGround : public MCoeControlBackground
+	{
+public:
+	void Draw(CWindowGc& aGc, const CCoeControl&, const TRect& aRect) const
+		{
+		aGc.SetPenStyle(CGraphicsContext::ENullPen);
+		aGc.SetBrushStyle(CGraphicsContext::ESolidBrush);
+		aGc.SetBrushColor(TRgb(0x26, 0x26, 0x26));
+		aGc.DrawRect(aRect);
+		}
+	};
+
 class MEtStatusActions
 	{
 public:
 	virtual void StatusLock() = 0;
+	virtual void NewEvent(CEtEvent::TKind aKind, const TDesC& aTitle, const TDesC& aText, TInt aIcon) = 0;
+	virtual void MusicChanged() = 0;
 	};
 
-class CEtHomeContainer : public CCoeControl, public MEtSignalObserver, private MPheLiveViewObserver
+class CEtHomeContainer : public CCoeControl, public MEtSignalObserver, private MPheLiveViewObserver, private MEtStatusMenu, private MEtEventsOwner, private MEtSheet, private MEikEdwinObserver, private MEtNews, private MEtWeather, private MEtCallBar
 	{
 public:
 	CEtHomeContainer() { for (TInt i = 0; i < EFCount; i++) iF[i] = NULL; }
 	~CEtHomeContainer()
 		{
 		delete iSignal;
+		delete iCallBar;
 		delete iClock;
 		delete iWatch;
 		delete iPreviewTimer;
 		delete iLive;
 		delete iAnimTimer;
+		delete iNews;
+		delete iMenu;
+		delete iMusic;
+		delete iWeather;
+		delete iAnswer;
+		delete iSheet;
+		delete iField;
+		delete iEv;
+		delete iShapes;
 		delete iIdle;
 		FreeStrip();
 		delete iMenuTimer;
@@ -318,6 +387,9 @@ public:
 		delete iHoldTimer;
 		iCards.ResetAndDestroy();
 		iThumbs.ResetAndDestroy();
+		iGrid.Close();
+		iMembers.Close();
+		iOrdered.Close();
 		iApps.ResetAndDestroy();
 		iLs.Close();
 		ReleaseFonts();
@@ -337,16 +409,28 @@ public:
 		iWatch = CPeriodic::NewL(CActive::EPriorityLow);
 		iPreviewTimer = CPeriodic::NewL(CActive::EPriorityLow);
 		iLive = CPheLiveViews::NewL(*this);
+		iShapes = new (ELeave) CEtShapes;
+		iMusic = new (ELeave) CEtMusic(*iShapes, TCallBack(MusicChanged, this));
+		iMenu = new (ELeave) CEtStatusMenu(*this, *iShapes, *iMusic);
+		iSheet = new (ELeave) CEtSheet(*this, *iShapes);
+		iWeather = CEtWeather::NewL(*this);
+		iAnswer = new (ELeave) CEtAnswer;
+		iEv = CEtEvents::NewL(*this, *iShapes);
+		LayEvents();
 		iAnimTimer = CPeriodic::NewL(CActive::EPriorityHigh);
 		iIdle = CIdle::NewL(CActive::EPriorityIdle);
 		TRAP_IGNORE(Window().EnableAdvancedPointers());
 		iClock = CPeriodic::NewL(CActive::EPriorityLow);
 		iClock->Start(15000000, 15000000, TCallBack(ClockTick, this));
 		TRAP_IGNORE(iSignal = CEtSignal::NewL(*this));
+		TRAP_IGNORE(iCallBar = CEtCallBar::NewL(*this));
 		ReadBattery();
 		iMenuTimer = CPeriodic::NewL(CActive::EPriorityHigh);
 		iCloseTimer = CPeriodic::NewL(CActive::EPriorityLow);
 		iHoldTimer = CPeriodic::NewL(CActive::EPriorityStandard);
+		TRAPD(n, iNews = CEtNews::NewL(*this));
+		if (n != KErrNone)
+			RDebug::Printf("PH: [etesianhome] no notice of new messages: %d", n);
 		ActivateL();
 		}
 	// geometry from the rectangle; the 320 dp reference is the SHORTER side, so a rotation keeps the sizes and changes the columns
@@ -562,8 +646,25 @@ public:
 				{
 				aApp.iIsSq = IsSquircleMask(aApp.iIcon->Mask(), aApp.iUid.iUid);
 				aApp.iScalePct = iLastBoxPct >= 70 && iLastBoxPct < 100 ? 10000 / iLastBoxPct : 100;
+				TRAP_IGNORE(ScaleIconL(aApp));
 				}
 			}
+		}
+	// AppArc's picture and mask in the size they are drawn at (left as they are if there is no memory for it: DrawIcon scales them then)
+	void ScaleIconL(CEtApp& aApp)
+		{
+		if (!aApp.iIcon->Mask())
+			return;
+		const TInt g = iTile * (ShapeAll() && !aApp.iIsSq ? 62 : 100) / 100 * aApp.iScalePct / 100;
+		const TRect all(TPoint(0, 0), aApp.iIcon->SizeInPixels());
+		CFbsBitmap* const bmp = EtScale::NewL(*aApp.iIcon, all, TSize(g, g));
+		CleanupStack::PushL(bmp);
+		CFbsBitmap* const wide = EtScale::NewL(*aApp.iIcon->Mask(), all, TSize(g, g));
+		CleanupStack::PushL(wide);
+		aApp.iMask = EtScale::CopyL(*wide, TRect(TPoint(0, 0), TSize(g, g)), EGray256);
+		CleanupStack::PopAndDestroy(wide);
+		CleanupStack::Pop(bmp);
+		aApp.iBmp = bmp;
 		}
 	// the setting "Shape all icons as squircles" of the Etesian shell app (CenRep E7015A01 key 22; off by default): off = every icon is drawn as
 	// the theme or the application provides it; on = an icon whose own mask is not a squircle is put into the lit tile
@@ -685,6 +786,9 @@ public:
 			if (r != KErrNone)
 				User::After(250000);
 			}
+		iGrid.Reset();
+		iMembers.Reset();
+		iOrdered.Reset();
 		iApps.ResetAndDestroy();
 		// shell-tagged apps (pheshellapps.h): what belongs to another shell, and what this shell replaces, is not in the grid
 		RArray<TUint32> managed, hide;
@@ -722,8 +826,12 @@ public:
 			iApps.AppendL(a);
 			CleanupStack::Pop(a);
 			}
+		TRAP_IGNORE(LoadFoldersL());
 		iApps.Sort(TLinearOrder<CEtApp>(CompareApps));
 		ApplyOrder();
+		LoadUse();
+		FolderPictures();
+		MakeGrid();
 		RDebug::Printf("PH: [etesianhome] %d apps (list r=%d, %d tagged, %d hidden by the tags)", iApps.Count(), r, managed.Count(), hide.Count());
 		CleanupStack::PopAndDestroy(2, &managed);
 		}
@@ -739,19 +847,343 @@ public:
 		}
 
 	// ---- pages
-	TInt Items() const { return iPage == EPageOpen ? iCards.Count() : iApps.Count(); }
-	TInt Rows() const { return iPage == EPageOpen ? (iCards.Count() + iCardCols - 1) / iCardCols : (iApps.Count() + iCols - 1) / iCols; }
+	TInt Items() const { return iPage == EPageOpen ? iCards.Count() : iGrid.Count() + iMembers.Count(); }		// an open folder's applications come after the grid's
+	CEtApp* AppAt(TInt aIndex) const
+		{
+		if (aIndex < 0 || aIndex >= iGrid.Count() + iMembers.Count())
+			return NULL;
+		return aIndex < iGrid.Count() ? iGrid[aIndex] : iMembers[aIndex - iGrid.Count()];
+		}
+	TInt Column(TInt aIndex) const { return (iPage == EPageApps && aIndex >= iGrid.Count() ? aIndex - iGrid.Count() : aIndex) % Cols(); }
+	TInt Rows() const { return iPage == EPageOpen ? (iCards.Count() + iCardCols - 1) / iCardCols : (iGrid.Count() + iCols - 1) / iCols; }
 	TInt Cols() const { return iPage == EPageOpen ? iCardCols : iCols; }
 	TInt RowH() const { return iPage == EPageOpen ? iCardH + iGap : iCellH; }
-	TInt GridTop() const { return iStatusH + (iPage == EPageOpen ? iGap + iXSize / 3 : Sc(8)); }
-	TInt GridHeight() const { return iH - iBottomH - GridTop(); }
-	TInt MaxScroll() const { TInt m = Rows() * RowH() - GridHeight(); return m > 0 ? m : 0; }
+	TInt GridTop() const { return iStatusH + (iPage == EPageOpen ? iGap + iXSize / 3 : Sc(8) + (iPage == EPageApps ? iPull + (Bar() ? Sc(44) : 0) : 0)); }
+	TInt GridHeight() const { return iH - (iEditApps ? Max(iEditBandH, iBottomH) : iBottomH) - GridTop(); }
+	TInt MaxScroll() const
+		{
+		const TInt m = iPage == EPageEvents ? iEv->Bottom() + Sc(8) - (iH - (iEditEv ? iEditBandH : iBottomH)) : Rows() * RowH() + (iPage == EPageApps ? FolderHeight() : 0) - GridHeight();
+		return m > 0 ? m : 0;
+		}
 	TRect CellRect(TInt aIndex) const
 		{
 		const TInt c = aIndex % Cols(), r = aIndex / Cols();
 		if (iPage == EPageOpen)
 			return TRect(TPoint(iCardLeft + c * (iCardW + iGap), GridTop() + r * RowH() - iScroll), TSize(iCardW, iCardH));
-		return TRect(TPoint(c * iCellW, GridTop() + r * iCellH - iScroll), TSize(iCellW, iCellH));
+		const TInt open = FolderRow();
+		if (iPage == EPageApps && aIndex >= iGrid.Count())
+			{
+			const TInt m = aIndex - iGrid.Count();
+			return TRect(TPoint(m % iCols * iCellW, GridTop() + (open + 1) * iCellH + Sc(12) + m / iCols * iCellH - iScroll), TSize(iCellW, iCellH));
+			}
+		return TRect(TPoint(c * iCellW, GridTop() + r * iCellH + (open >= 0 && r > open ? FolderHeight() : 0) - iScroll), TSize(iCellW, iCellH));
+		}
+	// ---- folders. A folder is an entry of iApps as well (iIsFolder), so it has its place in the order; its applications name it in iFolder. An open one
+	// lies in a panel under its row of the grid, and the rows below make way
+	TInt FolderIndex() const		// of the open one in the grid
+		{
+		for (TInt i = 0; iOpen && i < iGrid.Count(); i++)
+			if (iGrid[i]->iIsFolder && iGrid[i]->iUid.iUid == iOpen)
+				return i;
+		return -1;
+		}
+	TInt FolderRow() const
+		{
+		const TInt i = iPage == EPageApps ? FolderIndex() : -1;
+		return i < 0 ? -1 : i / iCols;
+		}
+	TInt FolderHeight() const { return FolderRow() < 0 ? 0 : Max(1, (iMembers.Count() + iCols - 1) / iCols) * iCellH + Sc(20); }
+	CEtApp* Folder(TInt aId) const
+		{
+		for (TInt i = 0; aId && i < iApps.Count(); i++)
+			if (iApps[i]->iIsFolder && iApps[i]->iUid.iUid == aId)
+				return iApps[i];
+		return NULL;
+		}
+	CEtApp* NewFolderL(TInt aId, const TDesC& aName)
+		{
+		CEtApp* const f = new (ELeave) CEtApp;
+		CleanupStack::PushL(f);
+		f->iIsFolder = ETrue;
+		f->iUid.iUid = aId;
+		f->iCaption = aName.Left(KSearchLength).AllocL();
+		iApps.AppendL(f);
+		CleanupStack::Pop(f);
+		return f;
+		}
+	// folders.txt in the private directory (UTF-8): "f NUMBER NAME" for a folder, "a UID NUMBER" for an application in one
+	void LoadFoldersL()
+		{
+		RFs fs;
+		User::LeaveIfError(fs.Connect());
+		CleanupClosePushL(fs);
+		fs.SetSessionToPrivate(EDriveC);
+		RFile f;
+		if (f.Open(fs, _L("folders.txt"), EFileRead) == KErrNone)
+			{
+			CleanupClosePushL(f);
+			TInt sz = 0;
+			f.Size(sz);
+			HBufC8* const b = HBufC8::NewLC(sz + 1);
+			TPtr8 bp(b->Des());
+			f.Read(bp);
+			while (bp.Length())
+				{
+				TInt end = bp.Locate('\n');
+				if (end < 0)
+					end = bp.Length();
+				TLex8 lex(bp.Left(end));
+				const TChar kind = lex.Get();
+				lex.SkipSpace();
+				TUint32 a = 0, n = 0;
+				if (lex.Val(a, EHex) == KErrNone)
+					{
+					lex.SkipSpace();
+					if (kind == 'f' && a && !Folder(a))
+						{
+						TBuf<KSearchLength> name;
+						CnvUtfConverter::ConvertToUnicodeFromUtf8(name, lex.Remainder());
+						NewFolderL(a, name);
+						}
+					else if (kind == 'a' && lex.Val(n, EHex) == KErrNone)
+						for (TInt i = 0; i < iApps.Count(); i++)
+							if (!iApps[i]->iIsFolder && (TUint32)iApps[i]->iUid.iUid == a)
+								iApps[i]->iFolder = n;
+					}
+				bp.Delete(0, end + 1);
+				}
+			CleanupStack::PopAndDestroy(2, &f);
+			}
+		CleanupStack::PopAndDestroy(&fs);
+		for (TInt i = 0; i < iApps.Count(); i++)
+			if (!Folder(iApps[i]->iFolder))
+				iApps[i]->iFolder = 0;
+		}
+	void SaveFolders()
+		{
+		RFs fs;
+		if (fs.Connect() != KErrNone)
+			return;
+		fs.CreatePrivatePath(EDriveC);
+		fs.SetSessionToPrivate(EDriveC);
+		RFile f;
+		if (f.Replace(fs, _L("folders.txt"), EFileWrite) == KErrNone)
+			{
+			TInt n = 0;
+			for (TInt pass = 0; pass < 2; pass++)
+				for (TInt i = 0; i < iApps.Count(); i++)
+					{
+					const CEtApp& a = *iApps[i];
+					TBuf8<4 * KSearchLength> l;
+					if (pass == 0 && a.iIsFolder)
+						{
+						TBuf8<3 * KSearchLength> name;
+						CnvUtfConverter::ConvertFromUnicodeToUtf8(name, *a.iCaption);
+						l.Format(_L8("f %x "), a.iUid.iUid);
+						l.Append(name);
+						n++;
+						}
+					else if (pass == 1 && a.iFolder)
+						l.Format(_L8("a %08x %x"), a.iUid.iUid, a.iFolder);
+					else
+						continue;
+					l.Append('\n');
+					f.Write(l);
+					}
+			f.Close();
+			RDebug::Printf("PH: [etesianhome] folders saved (%d)", n);
+			}
+		fs.Close();
+		}
+	// the picture on a folder: its first four applications, two by two
+	void FolderPictures()
+		{
+		for (TInt i = 0; i < iApps.Count(); i++)
+			if (iApps[i]->iIsFolder)
+				{
+				CEtApp& f = *iApps[i];
+				f.FreeSmall();
+				TInt n = 0;
+				const TInt side = iTile * 34 / 100;
+				for (TInt k = 0; k < iApps.Count() && n < CEtApp::ESmall; k++)
+					if (iApps[k]->iFolder == f.iUid.iUid && iApps[k]->iBmp && iApps[k]->iMask)
+						{
+						TRAPD(r, SmallL(f, n, *iApps[k], side));
+						if (r == KErrNone)
+							n++;
+						}
+				}
+		}
+	void SmallL(CEtApp& aFolder, TInt aAt, const CEtApp& aApp, TInt aSide)
+		{
+		const TRect all(TPoint(0, 0), aApp.iBmp->SizeInPixels());
+		CFbsBitmap* const bmp = EtScale::NewL(*aApp.iBmp, all, TSize(aSide, aSide));
+		CleanupStack::PushL(bmp);
+		CFbsBitmap* const wide = EtScale::NewL(*aApp.iMask, TRect(TPoint(0, 0), aApp.iMask->SizeInPixels()), TSize(aSide, aSide));
+		CleanupStack::PushL(wide);
+		aFolder.iSmallMask[aAt] = EtScale::CopyL(*wide, TRect(TPoint(0, 0), TSize(aSide, aSide)), EGray256);
+		CleanupStack::PopAndDestroy(wide);
+		CleanupStack::Pop(bmp);
+		aFolder.iSmall[aAt] = bmp;
+		}
+	void OpenFolder(TInt aId)
+		{
+		iOpen = aId;
+		MakeGrid();
+		const TInt row = FolderRow();
+		if (row >= 0)
+			{
+			// the whole panel in view, but never its folder out of it
+			const TInt bottom = (row + 1) * iCellH + FolderHeight();
+			iScroll = Min(row * iCellH, Max(iScroll, bottom - GridHeight()));
+			}
+		iScroll = Max(0, Min(iScroll, MaxScroll()));
+		RDebug::Printf("PH: [etesianhome] folder %d open, %d applications", iOpen, iMembers.Count());
+		}
+	void MakeFolder()
+		{
+		TInt id = 1;
+		while (Folder(id))
+			id++;
+		TRAPD(r, NewFolderL(id, _L("Folder")));
+		if (r != KErrNone)
+			return;
+		SaveFolders();
+		SaveOrder();
+		MakeGrid();
+		iScroll = MaxScroll();
+		DrawNow();
+		}
+	void RemoveFolder(TInt aId)
+		{
+		for (TInt i = iApps.Count() - 1; i >= 0; i--)
+			if (iApps[i]->iFolder == aId)
+				iApps[i]->iFolder = 0;
+		CEtApp* const f = Folder(aId);
+		if (f)
+			{
+			iApps.Remove(iApps.Find(f));
+			iSel = -1;
+			iOpen = iOpen == aId ? 0 : iOpen;
+			MakeGrid();		// before it goes: the lists still name it
+			delete f;
+			}
+		SaveFolders();
+		iScroll = Max(0, Min(iScroll, MaxScroll()));
+		}
+	// what the finger dropped on aAt goes into the folder there, or next to the application there
+	void Drop(TInt aFrom, TInt aAt)
+		{
+		CEtApp* const a = AppAt(aFrom);
+		CEtApp* const b = AppAt(aAt);
+		const TBool member = aAt >= iGrid.Count();
+		if (!a || !b || a == b || (a->iIsFolder && member))
+			return;
+		if (b->iIsFolder && !a->iIsFolder)
+			{
+			a->iFolder = b->iUid.iUid;		// behind those already in it
+			iApps.Remove(iApps.Find(a));
+			iApps.Append(a);
+			SaveOrder();
+			}
+		else
+			{
+			// what the page shows now, with this one moved, becomes the user's own order
+			if (iOrder != EOwn)
+				{
+				for (TInt i = 0; i < iApps.Count() && i < iOrdered.Count(); i++)
+					iApps[i] = iOrdered[i];
+				iOrder = EOwn;
+				SaveUse();
+				}
+			a->iFolder = member ? iOpen : 0;
+			const TInt from = iApps.Find(a);
+			const TBool later = from < iApps.Find(b);
+			iApps.Remove(from);
+			iApps.Insert(a, iApps.Find(b) + (later ? 1 : 0));
+			SaveOrder();
+			}
+		SaveFolders();
+		FolderPictures();
+		MakeGrid();
+		iScroll = Max(0, Min(iScroll, MaxScroll()));
+		}
+	void ShowEditSheet(CEtApp& aApp)
+		{
+		if (!aApp.iIsFolder && !aApp.iFolder)
+			return;
+		iEdited = aApp.iUid;
+		iSheet->Begin(aApp.iIsFolder ? ESheetFolder : ESheetMember, *aApp.iCaption);
+		if (aApp.iIsFolder)
+			{
+			iSheet->Row(aApp.iUid.iUid == iOpen ? _L("Close") : _L("Open"));
+			iSheet->Row(_L("Rename"));
+			iSheet->Row(_L("Remove the folder"));
+			}
+		else
+			iSheet->Row(_L("Take out of the folder"));
+		iSheet->Show(TRect(0, iStatusH, iW, iH), iUnit * 256 / 320, *iF[EFSum], *iF[EFTitle]);
+		}
+	// the panel of the open folder, with a notch that points at it
+	void DrawFolderPanel(CBitmapContext& gc) const
+		{
+		const TInt i = iPage == EPageApps ? FolderIndex() : -1;
+		if (i < 0)
+			return;
+		const TRect f = CellRect(i);
+		const TInt top = f.iBr.iY + Sc(6), bottom = f.iBr.iY + FolderHeight() - Sc(4), x = (f.iTl.iX + f.iBr.iX) / 2, n = Sc(8);
+		if (bottom <= iStatusH || top - n >= iH)
+			return;
+		const TRgb fill(0x1C, 0x1C, 0x1F);
+		gc.SetPenStyle(CGraphicsContext::ENullPen);
+		gc.SetBrushStyle(CGraphicsContext::ESolidBrush);
+		gc.SetBrushColor(fill);
+		gc.DrawRect(TRect(0, top, iW, bottom));
+		for (TInt k = 1; k < n; k++)
+			gc.DrawRect(TRect(x - k + 1, top - n + k, x + k - 1, top - n + k + 1));
+		iShapes->Line(gc, TPoint(x, top - n + 1), TPoint(x - n + 1, top), Max(1, Sc(1)), fill);
+		iShapes->Line(gc, TPoint(x, top - n + 1), TPoint(x + n - 1, top), Max(1, Sc(1)), fill);
+		if (!iMembers.Count())
+			{
+			gc.UseFont(iF[EFBody]);
+			gc.SetPenStyle(CGraphicsContext::ESolidPen);
+			gc.SetPenColor(Rgb(KColFg2));
+			const TRect r(0, top, iW, bottom);
+			gc.DrawText(iEditApps ? _L("Drag applications onto the folder") : _L("The folder is empty"), r, Baseline(iF[EFBody], r), CGraphicsContext::ECenter);
+			gc.DiscardFont();
+			gc.SetPenStyle(CGraphicsContext::ENullPen);
+			}
+		}
+	// an entry of the grid on its tile: an application's icon, or a folder with what is in it
+	void DrawEntry(CBitmapContext& gc, const CEtApp& aApp, const TRect& aBox) const
+		{
+		const TBool wrap = aApp.iIsFolder || Wrap(aApp);
+		if (wrap)
+			gc.BitBltMasked(aBox.iTl, &iTileBmp, TRect(TPoint(0, 0), TSize(iTile, iTile)), &iMaskBmp, ETrue);
+		if (!aApp.iIsFolder)
+			{
+			DrawIcon(gc, aApp, aBox, wrap ? 62 : 100);
+			return;
+			}
+		const TInt side = iTile * 34 / 100, gap = iTile * 6 / 100, start = (iTile - 2 * side - gap) / 2;
+		if (!aApp.iSmall[0])
+			{
+			const TPoint o = aBox.iTl;
+			const TRgb c(0xE8, 0xE4, 0xD8);
+			iShapes->Fill(gc, TRect(o.iX + iTile * 26 / 100, o.iY + iTile * 30 / 100, o.iX + iTile * 48 / 100, o.iY + iTile * 42 / 100), Max(1, iTile * 4 / 100), c);
+			iShapes->Fill(gc, TRect(o.iX + iTile * 26 / 100, o.iY + iTile * 35 / 100, o.iX + iTile * 74 / 100, o.iY + iTile * 70 / 100), Max(1, iTile * 4 / 100), c);
+			return;
+			}
+		for (TInt k = 0; k < CEtApp::ESmall && aApp.iSmall[k]; k++)
+			gc.BitBltMasked(aBox.iTl + TPoint(start + k % 2 * (side + gap), start + k / 2 * (side + gap)), aApp.iSmall[k], TRect(TPoint(0, 0), TSize(side, side)), aApp.iSmallMask[k], ETrue);
+		}
+	// the entries that start something, for the row that comes up from the lower edge
+	const CEtApp* RowApp(TInt aI) const
+		{
+		for (TInt i = 0; i < iOrdered.Count(); i++)
+			if (!iOrdered[i]->iIsFolder && !iOrdered[i]->iFolder && aI-- == 0)
+				return iOrdered[i];
+		return NULL;
 		}
 	// the red close squircle: at the card's top-right, slightly outside its corner (guide 20, Open apps edit mode)
 	TRect CloseRect(TInt aIndex) const
@@ -820,8 +1252,416 @@ public:
 		fs.Close();
 		RDebug::Printf("PH: [etesianhome] apps order saved (%d)", iApps.Count());
 		}
+	// ---- the order of the grid and the search in it. iApps stays in the user's own order; iOrdered is what the chosen order makes of it, iGrid
+	// what the page shows: all of them, or those the search finds
+	enum TOrder { EOwn, EName, EOpened, EUsed, EInstalled, EOrders };
+	static TInt Minutes(const TTime& aT)
+		{
+		TTimeIntervalMinutes m(0);
+		return aT.MinutesFrom(TTime(TDateTime(2000, EJanuary, 0, 0, 0, 0, 0)), m) == KErrNone && m.Int() > 0 ? m.Int() : 0;
+		}
+	// ETrue: aA stands before aB; equal ones keep the user's own order
+	TBool Before(const CEtApp& aA, const CEtApp& aB) const
+		{
+		switch (iOrder)
+			{
+			case EName: return aA.iCaption->CompareC(*aB.iCaption) < 0;
+			case EOpened: return aA.iOpened > aB.iOpened;
+			case EUsed: return aA.iUsed > aB.iUsed;
+			case EInstalled: return aA.iInstalled > aB.iInstalled;
+			default: return EFalse;
+			}
+		}
+	void MakeGrid()
+		{
+		iOrdered.Reset();
+		iGrid.Reset();
+		iMembers.Reset();
+		// a folder stands where its application last opened, most used or last installed would
+		for (TInt i = 0; i < iApps.Count(); i++)
+			if (iApps[i]->iIsFolder)
+				{
+				CEtApp& f = *iApps[i];
+				f.iUsed = f.iOpened = f.iInstalled = 0;
+				for (TInt k = 0; k < iApps.Count(); k++)
+					if (iApps[k]->iFolder == f.iUid.iUid)
+						{
+						f.iUsed = Max(f.iUsed, iApps[k]->iUsed);
+						f.iOpened = Max(f.iOpened, iApps[k]->iOpened);
+						f.iInstalled = Max(f.iInstalled, iApps[k]->iInstalled);
+						}
+				}
+		for (TInt i = 0; i < iApps.Count(); i++)
+			{
+			TInt at = iOrdered.Count();
+			while (at > 0 && Before(*iApps[i], *iOrdered[at - 1]))
+				at--;
+			iOrdered.Insert(iApps[i], at);
+			}
+		TBuf<KSearchLength> find;
+		if (iSearching)
+			find = iQuery;
+		find.TrimAll();
+		if (!find.Length())
+			{
+			for (TInt i = 0; i < iOrdered.Count(); i++)
+				if (!iOrdered[i]->iFolder)
+					iGrid.Append(iOrdered[i]);
+				else if (iOrdered[i]->iFolder == iOpen)
+					iMembers.Append(iOrdered[i]);
+			return;
+			}
+		// names that begin with the text first, then those that contain it
+		for (TInt pass = 0; pass < 2; pass++)
+			for (TInt i = 0; i < iOrdered.Count(); i++)
+				{
+				const TInt at = iOrdered[i]->iCaption->FindF(find);
+				if (!iOrdered[i]->iIsFolder && (pass == 0 ? at == 0 : at > 0))
+					iGrid.Append(iOrdered[i]);
+				}
+		}
+	// use.txt in the private directory: the order, then one line for each application that was started: UID (hex), starts, minute of the last one
+	void LoadUse()
+		{
+		RFs fs;
+		if (fs.Connect() != KErrNone)
+			return;
+		for (TInt i = 0; i < iApps.Count(); i++)
+			{
+			HBufC* icon = NULL;
+			TEntry e;
+			if (iLs.GetAppIcon(iApps[i]->iUid, icon) == KErrNone && icon && icon->Length() && fs.Entry(*icon, e) == KErrNone && (*icon)[0] != 'z' && (*icon)[0] != 'Z')
+				iApps[i]->iInstalled = Minutes(e.iModified);
+			delete icon;
+			}
+		fs.SetSessionToPrivate(EDriveC);
+		RFile f;
+		if (f.Open(fs, _L("use.txt"), EFileRead) == KErrNone)
+			{
+			TInt sz = 0;
+			f.Size(sz);
+			HBufC8* const b = HBufC8::New(sz + 1);
+			if (b)
+				{
+				TPtr8 bp(b->Des());
+				f.Read(bp);
+				TLex8 lex(bp);
+				lex.Val(iOrder);
+				if (iOrder < EOwn || iOrder >= EOrders)
+					iOrder = EOwn;
+				for (;;)
+					{
+					TUint32 uid = 0;
+					TInt used = 0, opened = 0;
+					lex.SkipSpace();
+					if (lex.Val(uid, EHex) != KErrNone)
+						break;
+					lex.SkipSpace();
+					if (lex.Val(used) != KErrNone)
+						break;
+					lex.SkipSpace();
+					if (lex.Val(opened) != KErrNone)
+						break;
+					for (TInt i = 0; i < iApps.Count(); i++)
+						if ((TUint32)iApps[i]->iUid.iUid == uid)
+							{
+							iApps[i]->iUsed = used;
+							iApps[i]->iOpened = opened;
+							}
+					}
+				delete b;
+				}
+			f.Close();
+			}
+		fs.Close();
+		}
+	void SaveUse()
+		{
+		RFs fs;
+		if (fs.Connect() != KErrNone)
+			return;
+		fs.CreatePrivatePath(EDriveC);
+		fs.SetSessionToPrivate(EDriveC);
+		RFile f;
+		if (f.Replace(fs, _L("use.txt"), EFileWrite) == KErrNone)
+			{
+			TBuf8<48> l;
+			l.Format(_L8("%d\n"), iOrder);
+			f.Write(l);
+			for (TInt i = 0; i < iApps.Count(); i++)
+				if (iApps[i]->iUsed && !iApps[i]->iIsFolder)
+					{
+					l.Format(_L8("%08x %d %d\n"), iApps[i]->iUid.iUid, iApps[i]->iUsed, iApps[i]->iOpened);
+					f.Write(l);
+					}
+			f.Close();
+			}
+		fs.Close();
+		}
+	void Used(TUid aUid)
+		{
+		for (TInt i = 0; i < iApps.Count(); i++)
+			if (iApps[i]->iUid == aUid)
+				{
+				TTime now;
+				now.HomeTime();
+				iApps[i]->iUsed++;
+				iApps[i]->iOpened = Minutes(now);
+				SaveUse();
+				return;
+				}
+		}
+	void ShowOrders()
+		{
+		iSheet->Begin(ESheetOrder, _L("Order of the applications"), iOrder);
+		iSheet->Row(_L("My own"));
+		iSheet->Row(_L("By name"));
+		iSheet->Row(_L("Last opened first"));
+		iSheet->Row(_L("Most used first"));
+		iSheet->Row(_L("Last installed first"));
+		iSheet->Show(TRect(0, iStatusH, iW, iH), iUnit * 256 / 320, *iF[EFSum], *iF[EFTitle]);
+		}
+	void SheetPicked(TInt aSheet, TInt aRow)
+		{
+		if (aSheet == ESheetOrder && aRow != iOrder)
+			{
+			iOrder = aRow;
+			iScroll = 0;
+			iSel = -1;
+			SaveUse();
+			MakeGrid();
+			RDebug::Printf("PH: [etesianhome] order of the applications: %d", iOrder);
+			}
+		if (aSheet == ESheetPlace)
+			iWeather->Choose(aRow);
+		if (aSheet == ESheetEvent && aRow >= 0 && aRow < EAsks)
+			AnswerEvent(iAsk[aRow]);
+		if (aSheet == ESheetMember)
+			for (TInt i = 0; i < iApps.Count(); i++)
+				if (iApps[i]->iUid == iEdited && iApps[i]->iFolder)
+					{
+					iApps[i]->iFolder = 0;
+					SaveFolders();
+					FolderPictures();
+					MakeGrid();
+					}
+		if (aSheet == ESheetFolder && aRow == 0)
+			OpenFolder(iOpen == iEdited.iUid ? 0 : iEdited.iUid);
+		if (aSheet == ESheetFolder && aRow == 1)
+			{
+			TRAP_IGNORE(OpenNameL(iEdited.iUid));
+			AskKeyboard();
+			}
+		if (aSheet == ESheetFolder && aRow == 2)
+			RemoveFolder(iEdited.iUid);
+		}
+
+	// ---- the search: pulled down from the top of the grid, or a letter typed on a keyboard
+	TRect FieldRect() const { return TRect(iMargin, iStatusH + Sc(6), iW - iMargin, iStatusH + Sc(6) + Sc(36)); }
+	TRect FieldEndRect() const { TRect r(FieldRect()); r.iTl.iX = r.iBr.iX - Sc(40); return r; }
+	TBool Bar() const { return iSearching || iNaming || iPlacing; }
+	TBool FieldThere() const { return Bar() && iField && iPage == (iPlacing ? EPageEvents : EPageApps) && !iStripOn && !iMenu->Visible() && !iSheet->Visible(); }
+	TInt CountComponentControls() const { return FieldThere() ? 1 : 0; }
+	CCoeControl* ComponentControl(TInt) const { return iField; }
+	void OpenSearchL()
+		{
+		if (Bar())
+			return;
+		MakeFieldL();
+		iOpen = 0;
+		iSearching = ETrue;
+		iQuery.Zero();
+		ShowFieldL(KNullDesC, EAknEditorLowerCase);
+		iScroll = 0;
+		iSel = -1;
+		MakeGrid();
+		RDebug::Printf("PH: [etesianhome] search opened");
+		}
+	void OpenNameL(TInt aFolder)
+		{
+		const CEtApp* const f = Folder(aFolder);
+		if (Bar() || !f)
+			return;
+		MakeFieldL();
+		iNaming = aFolder;
+		ShowFieldL(*f->iCaption, EAknEditorTextCase);
+		iField->SetSelectionL(iField->TextLength(), 0);
+		}
+	void CloseName(TBool aKeep)
+		{
+		CEtApp* const f = Folder(iNaming);
+		const TBool place = iPlacing;
+		iNaming = 0;
+		iPlacing = EFalse;
+		iField->SetFocus(EFalse);
+		TBuf<CEtAnswer::KLetters> name;
+		iField->GetText(name);
+		name.TrimAll();
+		if (place && aKeep && name.Length() && iReplyTo.Length())
+			SendReply(name);
+		else if (place && aKeep && name.Length())
+			iWeather->Search(name);
+		iReplyTo.Zero();
+		HBufC* const text = aKeep && f && name.Length() ? name.Alloc() : NULL;
+		if (text)
+			{
+			delete f->iCaption;
+			f->iCaption = text;
+			SaveFolders();
+			MakeGrid();
+			}
+		}
+	void ShowFieldL(const TDesC& aText, TInt aCase)
+		{
+		iField->SetTextLimit(iReplyTo.Length() ? TInt(CEtAnswer::KLetters) : TInt(KSearchLength));
+		iField->SetAknEditorCase(aCase);
+		iField->SetTextL(&aText);
+		LayFieldL();
+		iField->SetFocus(ETrue);
+		}
+	void MakeFieldL()
+		{
+		if (!iField)
+			{
+			CEikEdwin* const field = new (ELeave) CEikEdwin;
+			CleanupStack::PushL(field);
+			field->SetContainerWindowL(*this);
+			field->ConstructL(CEikEdwin::EResizable | CEikEdwin::ENoWrap, 0, KSearchLength, 1);
+			field->OverrideColorL(EColorControlText, KRgbWhite);
+			field->OverrideColorL(EColorControlBackground, TRgb(0x26, 0x26, 0x26));
+			field->OverrideColorL(EColorWindowText, KRgbWhite);
+			field->OverrideColorL(EColorWindowBackground, TRgb(0x26, 0x26, 0x26));
+			field->SetBorder(TGulBorder::ENone);
+			field->SetBackground(&iFieldGround);
+			field->SetAknEditorFlags(EAknEditorFlagNoT9 | EAknEditorFlagNoEditIndicators);
+			field->SetEdwinObserver(this);
+			CleanupStack::Pop(field);
+			iField = field;
+			LayFieldL();
+			iField->ActivateL();
+			}
+		}
+	void LayFieldL()
+		{
+		if (!iField)
+			return;
+		TCharFormat format;
+		TCharFormatMask mask;
+		format.iFontSpec = iF[EFBody]->FontSpecInTwips();
+		format.iFontPresentation.iTextColor = KRgbWhite;
+		mask.SetAttrib(EAttFontTypeface);
+		mask.SetAttrib(EAttFontHeight);
+		mask.SetAttrib(EAttColor);
+		iField->SetCharFormatLayer(CCharFormatLayer::NewL(format, mask));		// takes it
+		TRect r(FieldRect());
+		r.iTl.iX += Sc(16);
+		r.iBr.iX = FieldEndRect().iTl.iX;
+		const TInt h = Min(r.Height(), iF[EFBody]->HeightInPixels() + Sc(6));
+		r.iTl.iY += (r.Height() - h) / 2;
+		r.iBr.iY = r.iTl.iY + h;
+		iField->SetRect(r);
+		}
+	void CloseSearch()
+		{
+		if (!iSearching)
+			return;
+		iSearching = EFalse;
+		iField->SetFocus(EFalse);
+		iScroll = 0;
+		iSel = -1;
+		MakeGrid();
+		}
+	// the on-screen keyboard, on a device that has one
+	void AskKeyboard()
+		{
+		MCoeFepAwareTextEditor* const text = iField->InputCapabilities().FepAwareTextEditor();
+		MCoeFepAwareTextEditor_Extension1* const ext = text ? text->Extension1() : NULL;
+		CAknEdwinState* const state = ext ? static_cast<CAknEdwinState*>(ext->State(KNullUid)) : NULL;
+		if (state)
+			TRAP_IGNORE(state->ReportAknEdStateEventL(MAknEdStateObserver::EAknActivatePenInputRequest));
+		}
+	void HandleEdwinEventL(CEikEdwin*, TEdwinEvent aEvent)
+		{
+		if (aEvent != EEventTextUpdate || !iSearching)
+			return;
+		TBuf<KSearchLength> now;
+		iField->GetText(now);
+		if (now == iQuery)
+			return;
+		iQuery = now;
+		iScroll = 0;
+		iSel = -1;
+		MakeGrid();
+		DrawNow();
+		}
+	void DrawField(CBitmapContext& gc) const
+		{
+		if (iPull > 0)
+			{
+			// the finger pulls the grid down: what happens when it is let go
+			const TRect r(0, iStatusH, iW, iStatusH + iPull + Sc(8));
+			gc.SetBrushStyle(CGraphicsContext::ENullBrush);
+			gc.UseFont(iF[EFSum]);
+			gc.SetPenStyle(CGraphicsContext::ESolidPen);
+			gc.SetPenColor(Rgb(KColFg2));
+			if (r.Height() > iF[EFSum]->HeightInPixels())
+				gc.DrawText(iPage == EPageEvents ? (iPull >= Sc(KPullDp) ? _L("Release to refresh") : _L("Pull down to refresh")) : (iPull >= Sc(KPullDp) ? _L("Release to search") : _L("Pull down to search")), r, Baseline(iF[EFSum], r), CGraphicsContext::ECenter);
+			gc.DiscardFont();
+			gc.SetPenStyle(CGraphicsContext::ENullPen);
+			}
+		if (!Bar())
+			return;
+		const TRect r = FieldRect(), e = FieldEndRect();
+		gc.SetPenStyle(CGraphicsContext::ENullPen);
+		gc.SetBrushStyle(CGraphicsContext::ESolidBrush);
+		gc.SetBrushColor(TRgb(0, 0, 0));
+		// the grid scrolls away under the bar; on the Events page the bar stands in the place of the head
+		gc.DrawRect(TRect(0, iStatusH, iW, iPlacing ? Max(r.iBr.iY + Sc(4), EventsTop() - iScroll) : r.iBr.iY + Sc(4)));
+		iShapes->Fill(gc, r, r.Height() / 2, TRgb(0x26, 0x26, 0x26));
+		iShapes->Outline(gc, r, r.Height() / 2, Max(1, Sc(1)), TRgb(0x39, 0x38, 0x39));
+		const TPoint c = e.Center();
+		const TInt d = Sc(5);
+		if (iReplyTo.Length())
+			{
+			TBuf<80> to(_L("To "));
+			to.Append(iAskName);
+			const TRect t(r.iTl.iX + Sc(12), r.iBr.iY + Sc(2), r.iBr.iX - Sc(12), r.iBr.iY + Sc(4) + iF[EFSum]->HeightInPixels());
+			Fit(to, iF[EFSum], t.Width());
+			gc.UseFont(iF[EFSum]);
+			gc.SetPenStyle(CGraphicsContext::ESolidPen);
+			gc.SetPenColor(Rgb(KColFg2));
+			gc.SetBrushStyle(CGraphicsContext::ENullBrush);
+			gc.DrawText(to, t, Baseline(iF[EFSum], t), CGraphicsContext::ELeft);
+			gc.DiscardFont();
+			gc.SetPenStyle(CGraphicsContext::ENullPen);
+			}
+		if (iNaming || iPlacing)		// a tick: the name is kept
+			{
+			iShapes->Line(gc, c + TPoint(-Sc(6), 0), c + TPoint(-Sc(2), Sc(4)), Max(2, Sc(2)), Rgb(KColFg));
+			iShapes->Line(gc, c + TPoint(-Sc(2), Sc(4)), c + TPoint(Sc(6), -Sc(5)), Max(2, Sc(2)), Rgb(KColFg));
+			return;
+			}
+		iShapes->Line(gc, c - TPoint(d, d), c + TPoint(d, d), Max(2, Sc(2)), Rgb(KColFg2));
+		iShapes->Line(gc, c + TPoint(d, -d), c - TPoint(d, -d), Max(2, Sc(2)), Rgb(KColFg2));
+		if (!iGrid.Count())
+			{
+			const TRect t(0, r.iBr.iY, iW, r.iBr.iY + Sc(80));
+			gc.UseFont(iF[EFBody]);
+			gc.SetPenStyle(CGraphicsContext::ESolidPen);
+			gc.SetPenColor(Rgb(KColFg2));
+			gc.DrawText(_L("No application found"), t, Baseline(iF[EFBody], t), CGraphicsContext::ECenter);
+			gc.DiscardFont();
+			gc.SetPenStyle(CGraphicsContext::ENullPen);
+			}
+		}
 	TRect DoneRect() const { return TRect(TPoint(iW / 2 - iBtnW - Sc(6), iH - iEditBandH + (iEditBandH - iBtnH) / 2), TSize(iBtnW, iBtnH)); }
 	TRect CloseAllRect() const { return TRect(TPoint(iW / 2 + Sc(6), iH - iEditBandH + (iEditBandH - iBtnH) / 2), TSize(iBtnW, iBtnH)); }
+	// edit mode of Applications: Done, New folder, Order
+	TRect EditRect(TInt aI) const
+		{
+		const TInt gap = Sc(8), w = Min(iBtnW, (iW - 4 * gap) / 3);
+		return TRect(TPoint(iW / 2 - w * 3 / 2 - gap + aI * (w + gap), iH - iEditBandH + (iEditBandH - iBtnH) / 2), TSize(w, iBtnH));
+		}
 	TInt HitTest(const TPoint& aP) const
 		{
 		if (aP.iY < iStatusH || aP.iY >= iH - iBottomH)
@@ -835,7 +1675,7 @@ public:
 		{
 		if (iSel < 0)
 			return;
-		const TInt top = (iSel / Cols()) * RowH(), bottom = top + RowH();
+		const TInt top = CellRect(iSel).iTl.iY + iScroll - GridTop(), bottom = top + RowH();
 		if (top < iScroll)
 			iScroll = top;
 		else if (bottom > iScroll + GridHeight())
@@ -852,7 +1692,17 @@ public:
 		iPage = aPage;
 		iEdit = EFalse;
 		iEditApps = EFalse;
+		iEditEv = EFalse;
 		iDragApp = -1;
+		iPull = 0;
+		CloseSearch();
+		if (iNaming || iPlacing)
+			CloseName(iNaming != 0);
+		if (iOpen)
+			{
+			iOpen = 0;
+			MakeGrid();
+			}
 		iScroll = 0;
 		iSel = -1;
 		if (iPage == EPageOpen)
@@ -1146,15 +1996,7 @@ public:
 	// ---- previews: the screen as the foreground application left it
 	CFbsBitmap* ScaledL(const CFbsBitmap& aSrc, TInt aW, TInt aH, TBool aDim)
 		{
-		CFbsBitmap* dst = new (ELeave) CFbsBitmap;
-		CleanupStack::PushL(dst);
-		User::LeaveIfError(dst->Create(TSize(aW, aH), EColor16MU));
-		CFbsBitmapDevice* dev = CFbsBitmapDevice::NewL(dst);
-		CleanupStack::PushL(dev);
-		CFbsBitGc* gc = NULL;
-		User::LeaveIfError(dev->CreateContext(gc));
-		CleanupStack::PushL(gc);
-		gc->DrawBitmap(TRect(0, 0, aW, aH), &aSrc, TRect(TPoint(0, 0), aSrc.SizeInPixels()));
+		CFbsBitmap* const dst = EtScale::NewL(aSrc, TRect(TPoint(0, 0), aSrc.SizeInPixels()), TSize(aW, aH));
 		if (aDim)
 			{
 			// 50 % black over the preview: halve every channel
@@ -1169,8 +2011,6 @@ public:
 				}
 			dst->UnlockHeap();
 			}
-		CleanupStack::PopAndDestroy(2, dev);		// gc, dev
-		CleanupStack::Pop(dst);
 		return dst;
 		}
 	// ---- the app row of the bottom swipe and hold (guide 23): one icon per grid column (4), the tile size + 36 dp high, along the bottom
@@ -1188,23 +2028,17 @@ public:
 		{
 		aGc.SetBrushStyle(CGraphicsContext::ENullBrush);
 		aGc.SetPenStyle(CGraphicsContext::ENullPen);
-		for (TInt i = 0; i < 4 && i < iApps.Count(); i++)
-			{
-			const TRect c = RowCell(aStrip, i);
-			const TBool wrap = Wrap(*iApps[i]);
-			if (wrap)
-				aGc.BitBltMasked(c.iTl, &iTileBmp, TRect(TPoint(0, 0), TSize(iTile, iTile)), &iMaskBmp, ETrue);
-			DrawIcon(aGc, *iApps[i], c, wrap ? 62 : 100);
-			}
+		for (TInt i = 0; i < 4 && RowApp(i); i++)
+			DrawEntry(aGc, *RowApp(i), RowCell(aStrip, i));
 		}
 	TInt RowHit(const TRect& aStrip, const TPoint& aP) const
 		{
-		for (TInt i = 0; i < 4 && i < iApps.Count(); i++)
+		for (TInt i = 0; i < 4 && RowApp(i); i++)
 			if (RowCell(aStrip, i).Contains(aP))
 				return i;
 		return -1;
 		}
-	void LaunchRow(TInt aIndex) { Launch(aIndex); }
+	void LaunchRow(TInt aIndex) { if (aIndex >= 0 && RowApp(aIndex)) LaunchUid(RowApp(aIndex)->iUid); }
 	void CaptureForeground()
 		{
 		RWsSession& ws = CEikonEnv::Static()->WsSession();
@@ -1244,6 +2078,14 @@ public:
 	void SetShown(TBool aOn)
 		{
 		iShown = aOn;
+		if (aOn && !iEditApps && !iSearching && (iOrder == EOpened || iOrder == EUsed))
+			{
+			MakeGrid();		// what was started since the page was last seen
+			iPgOk[EPageApps] = EFalse;
+			DrawNow();
+			}
+		else if (aOn && iCallBar)
+			Window().Invalidate(TRect(0, 0, iW, iStatusH));		// a call may have begun or ended meanwhile
 		SyncLive();
 		}
 	void SyncLive()
@@ -1428,6 +2270,8 @@ public:
 			return;
 		iCardLevel = aLevel;
 		Layout(Rect());
+		LayEvents();
+		MoveMenu();
 		iScroll = 0;
 		DrawNow();
 		RDebug::Printf("PH: [etesianhome] Open apps level: %d per row", iCardCols);
@@ -1531,77 +2375,223 @@ public:
 		}
 
 	// ---- Events: what the notifier sources publish that an application may read
-	// the lock screen's cards: the same two sources as the Events page
-	TInt LockCardCount() const { return EventCount(); }
-	void LockCard(TInt aI, TDes& aTitle, TDes& aSub) const
-		{
-		TInt row = 0;
-		for (TInt k = 0; k < 2; k++)
-			{
-			const TInt n = k == 0 ? iMissed : iUnread;
-			if (n <= 0)
-				continue;
-			if (row++ == aI)
-				{
-				aTitle.Copy(k == 0 ? TPtrC(_L("Missed calls")) : TPtrC(_L("Messages")));
-				aSub.Format(k == 0 ? TPtrC(_L("%d missed")) : TPtrC(_L("%d unread")), n);
-				return;
-				}
-			}
-		}
+	TInt LockCardCount() const { return iEv->CardCount(); }
+	void LockCard(TInt aI, TDes& aTitle, TDes& aSub) const { iEv->Card(aI, aTitle, aSub); }
+	void LockCardIcon(CBitmapContext& gc, TInt aI, const TRect& aR) const { EventsIcon(gc, iEv->CardKind(aI), aR); }
+	void LockNext(TDes& aText) const { iEv->Next(aText); }
 	void RefreshEvents()
 		{
-		iMissed = 0;
-		iUnread = 0;
-		CRepository* repo = NULL;
-		TRAPD(e, repo = CRepository::NewL(KCRUidLogs));
-		if (e == KErrNone && repo)
+		iEv->Refresh();
+		if (iPage == EPageEvents && iShown)
+			iWeather->Refresh();
+		}
+	// ---- the weather, in the right half of the head: the place over a line, under it the temperature and the sky
+	TInt WeatherHeight() const { return iF[EFXsB]->HeightInPixels() + Sc(6) + Sc(40); }
+	TRect WeatherRect() const { return TRect(TPoint(iW - iMargin - Sc(150), iStatusH + Sc(8)), TSize(Sc(150), WeatherHeight())); }
+	void DrawWeather(CBitmapContext& gc) const
+		{
+		TRect r(WeatherRect());
+		r.Move(0, iPull - iScroll);
+		const CFont* const small = iF[EFXsB];
+		TBuf<CEtWeather::KName> place(iWeather->HasPlace() ? iWeather->PlaceName() : TPtrC(_S("Set the place")));
+		Fit(place, small, r.Width());
+		const TRect pr(r.iTl, TSize(r.Width(), small->HeightInPixels()));
+		gc.UseFont(small);
+		gc.SetPenStyle(CGraphicsContext::ESolidPen);
+		gc.SetPenColor(Rgb(iWeather->HasPlace() ? KColFg : KColFg2));
+		gc.DrawText(place, pr, Baseline(small, pr), CGraphicsContext::ECenter);
+		gc.DiscardFont();
+		gc.SetPenStyle(CGraphicsContext::ENullPen);
+		gc.SetBrushStyle(CGraphicsContext::ESolidBrush);
+		gc.SetBrushColor(TRgb(0x39, 0x38, 0x39));
+		gc.DrawRect(TRect(r.iTl.iX, pr.iBr.iY + Sc(3), r.iBr.iX, pr.iBr.iY + Sc(3) + Max(1, Sc(1))));
+		if (!iWeather->Known())
+			return;
+		TBuf<16> deg;
+		deg.Format(_L("%d\x00B0"), iWeather->Degrees());
+		const TInt icon = Sc(40), tw = iF[EFDay]->TextWidthInPixels(deg), all = tw + Sc(8) + icon;
+		const TRect tr(TPoint(r.iTl.iX + (r.Width() - all) / 2, pr.iBr.iY + Sc(6)), TSize(all, icon));
+		gc.UseFont(iF[EFDay]);
+		gc.SetBrushStyle(CGraphicsContext::ENullBrush);
+		gc.SetPenStyle(CGraphicsContext::ESolidPen);
+		gc.SetPenColor(Rgb(KColFg));
+		gc.DrawText(deg, tr, Baseline(iF[EFDay], tr), CGraphicsContext::ELeft);
+		gc.DiscardFont();
+		gc.SetPenStyle(CGraphicsContext::ENullPen);
+		iWeather->DrawSky(gc, TPoint(tr.iBr.iX - icon, tr.iTl.iY), icon);
+		}
+	void WeatherChanged()
+		{
+		if (iPage == EPageEvents)
+			DrawNow();
+		}
+	void PlacesFound()
+		{
+		iSheet->Begin(ESheetPlace, iWeather->Places() ? _L("Weather by Open-Meteo.com") : _L("Nothing found. Is there a connection?"));
+		for (TInt i = 0; i < iWeather->Places(); i++)
 			{
-			if (repo->Get(KLogsNewMissedCalls, iMissed) != KErrNone)
-				iMissed = 0;
-			delete repo;
+			TBuf<2 * CEtWeather::KName + 2> row(iWeather->Place(i).iName);
+			if (iWeather->Place(i).iWhere.Length())
+				{
+				row.Append(_L(", "));
+				row.Append(iWeather->Place(i).iWhere);
+				}
+			iSheet->Row(row);
+			}
+		if (!iWeather->Places())
+			iSheet->Row(_L("Close"));
+		iSheet->Show(TRect(0, iStatusH, iW, iH), iUnit * 256 / 320, *iF[EFSum], *iF[EFTitle]);
+		DrawNow();
+		}
+	void AskPlaceL()
+		{
+		if (Bar())
+			return;
+		MakeFieldL();
+		iPlacing = ETrue;
+		ShowFieldL(iWeather->PlaceName(), EAknEditorTextCase);
+		iField->SetSelectionL(iField->TextLength(), 0);
+		AskKeyboard();
+		}
+	// ---- an entry of the Events page: what to do with it
+	enum TAsk { EAskCall, EAskReply, EAskRead, EAskDismiss, EAsks };
+	void AskRow(TInt& aCount, TAsk aAsk, const TDesC& aText)
+		{
+		iAsk[aCount++] = aAsk;
+		iSheet->Row(aText);
+		}
+	void EventsAsk(const CEtEvent& aEvent)
+		{
+		iAskKind = aEvent.iKind;
+		iAskId = aEvent.iId;
+		iAskName = aEvent.iTitle;
+		iAskNumber = aEvent.iNumber.Left(iAskNumber.MaxLength());
+		if (iAskKind == CEtEvent::EMessage)
+			{
+			TRAPD(e, iAnswer->SenderL(iAskId, iAskNumber));
+			if (e != KErrNone)
+				RDebug::Printf("PH: [etesianhome] event: the sender: %d", e);
 			}
 		TInt n = 0;
-		TRAP(e, n = CountUnreadL());
-		iUnread = e == KErrNone ? n : 0;
-		RDebug::Printf("PH: [etesianhome] events: missed calls %d, unread messages %d (msv %d)", iMissed, iUnread, e);
+		iSheet->Begin(ESheetEvent, iAskName);
+		if (iAskKind == CEtEvent::EMissed && iAskNumber.Length())
+			AskRow(n, EAskCall, _L("Call back"));
+		if (iAskKind != CEtEvent::EMail && iAskNumber.Length())
+			AskRow(n, EAskReply, iAskKind == CEtEvent::EMissed ? _L("Send a message") : _L("Reply"));
+		if (iAskKind == CEtEvent::EMessage && iAskNumber.Length())
+			AskRow(n, EAskCall, _L("Call"));
+		if (iAskKind != CEtEvent::EMissed)
+			AskRow(n, EAskRead, _L("Mark as read"));
+		AskRow(n, EAskDismiss, _L("Dismiss"));
+		iSheet->Show(TRect(0, iStatusH, iW, iH), iUnit * 256 / 320, *iF[EFSum], *iF[EFTitle]);
 		}
-	// the unread messages of the Inbox: a synchronous message server session
-	TInt CountUnreadL()
+	void AnswerEvent(TAsk aAsk)
 		{
-		CEtMsvObserver obs;
-		CMsvSession* s = CMsvSession::OpenSyncL(obs);
-		CleanupStack::PushL(s);
-		CMsvEntry* inbox = CMsvEntry::NewL(*s, KMsvGlobalInBoxIndexEntryId, TMsvSelectionOrdering());
-		CleanupStack::PushL(inbox);
-		CMsvEntrySelection* sel = inbox->ChildrenL();
-		CleanupStack::PushL(sel);
-		TInt n = 0;
-		for (TInt i = 0; i < sel->Count(); i++)
+		TInt e = KErrNone;
+		switch (aAsk)
 			{
-			const TMsvEntry& te = inbox->ChildDataL(sel->At(i));
-			if (te.Unread() && te.iType.iUid == KUidMsvMessageEntryValue)
-				n++;
+		case EAskCall:
+			TRAP(e, iAnswer->CallL(iAskNumber));
+			break;
+		case EAskReply:
+			TRAP(e, OpenReplyL());
+			break;
+		case EAskRead:
+			TRAP(e, iAnswer->ReadL(iAskId));
+			if (e == KErrNone)
+				iEv->Dismiss(iAskKind, iAskId);
+			break;
+		case EAskDismiss:
+			iEv->Dismiss(iAskKind, iAskId);
+			break;
+		default:
+			break;
 			}
-		CleanupStack::PopAndDestroy(3, s);		// sel, inbox, s
-		return n;
+		if (iEv->IsEmpty())
+			iEditEv = EFalse;
+		RDebug::Printf("PH: [etesianhome] event: action %d: %d", aAsk, e);
 		}
-	TInt EventCount() const { return (iMissed > 0 ? 1 : 0) + (iUnread > 0 ? 1 : 0); }
-	TInt EventsTop() const { return iStatusH + Sc(8) + iF[EFDay]->HeightInPixels() + iF[EFDate]->HeightInPixels() + Sc(8) + iF[EFXsB]->HeightInPixels() + Sc(6); }
-	TRect EventRect(TInt aIndex) const
+	void OpenReplyL()
 		{
-		const TInt h = Sc(53);		// list item 80 n9px
-		return TRect(TPoint(iMargin, EventsTop() + aIndex * (h + Sc(5))), TSize(iW - 2 * iMargin, h));
+		if (Bar())
+			return;
+		iEditEv = EFalse;
+		iScroll = 0;
+		MakeFieldL();
+		iReplyTo = iAskNumber;
+		iPlacing = ETrue;
+		ShowFieldL(KNullDesC, EAknEditorTextCase);
+		AskKeyboard();
+		}
+	void SendReply(const TDesC& aText)
+		{
+		TRAPD(e, iAnswer->SendL(iReplyTo, aText));
+		if (e == KErrNone && iAskKind == CEtEvent::EMessage)
+			TRAP(e, iAnswer->ReadL(iAskId));
+		if (e == KErrNone)
+			iEv->Dismiss(iAskKind, iAskId);
+		RDebug::Printf("PH: [etesianhome] event: answered, %d letters: %d", aText.Length(), e);
+		}
+	void EventsChanged()
+		{
+		if (iPage == EPageEvents)
+			DrawNow();
+		TellNew();
+		}
+	void NewsCome()
+		{
+		iEv->Refresh();
+		if (!iEv->Asking())
+			EventsChanged();
+		}
+	void TellNew()
+		{
+		CEtEvent::TKind kind = CEtEvent::EMessage;
+		TBuf<80> title;
+		TBuf<160> text;
+		if (iEv->TakeNew(kind, title, text) && iStatusAct && !(iShown && iPage == EPageEvents))
+			iStatusAct->NewEvent(kind, title, text, iEvSize);
+		}
+	void EventsOpen(CEtEvent::TKind aKind) { LaunchUid(aKind == CEtEvent::EMissed ? KLogsAppUid : (aKind == CEtEvent::ECalendar ? KCalendarAppUid : KMessagesAppUid)); }
+	void EventsIcon(CBitmapContext& gc, CEtEvent::TKind aKind, const TRect& aR) const
+		{
+		// a lit 44 dp squircle with the application's icon
+		gc.SetBrushStyle(CGraphicsContext::ENullBrush);
+		const CEtApp* const app = FindApp(aKind == CEtEvent::EMissed ? KLogsAppUid : KMessagesAppUid);
+		const TBool wrap = !app || Wrap(*app);
+		if (wrap)
+			gc.BitBltMasked(aR.iTl, &iEvTile, TRect(TPoint(0, 0), TSize(iEvSize, iEvSize)), &iEvMask, ETrue);
+		if (app)
+			DrawIcon(gc, *app, aR, wrap ? 62 : 100);
+		}
+	TInt EventsTop() const { return iStatusH + Sc(8) + Max(iF[EFDay]->HeightInPixels() + iF[EFDate]->HeightInPixels(), WeatherHeight()) + Sc(6); }
+	void LayEvents()
+		{
+		const CFont* faces[CEtEvents::EFaces];
+		faces[CEtEvents::ETitle] = iF[EFTitle];
+		faces[CEtEvents::EText] = iF[EFSum];
+		faces[CEtEvents::EMeta] = iF[EFXs];
+		faces[CEtEvents::EHeader] = iF[EFXsB];
+		faces[CEtEvents::EButton] = iF[EFXsB];
+		iEv->Lay(iMargin, iW - 2 * iMargin, EventsTop(), iUnit * 256 / 320, faces);
 		}
 
 	void Launch(TInt aIndex)
 		{
-		if (aIndex < 0 || aIndex >= iApps.Count())
+		const CEtApp* const a = AppAt(aIndex);
+		if (!a)
 			return;
-		LaunchUid(iApps[aIndex]->iUid);
+		if (!a->iIsFolder)
+			{
+			LaunchUid(a->iUid);
+			return;
+			}
+		OpenFolder(iOpen == a->iUid.iUid ? 0 : a->iUid.iUid);
+		DrawNow();
 		}
 	void LaunchUid(TUid uid)
 		{
+		Used(uid);
 		// already running: bring its task to the front; else start it
 		TApaTaskList tl(iEikonEnv->WsSession());
 		TApaTask task = tl.FindApp(uid);
@@ -1643,25 +2633,7 @@ public:
 	// a squircle outline (n = 2.8): the selection highlight; guide 20: never a rounded rectangle for these
 	void DrawSquircleRing(CBitmapContext& gc, const TRect& aR) const
 		{
-		const TInt N = 48;
-		TPoint pts[N + 1];
-		const TReal hw = aR.Width() / 2.0, hh = aR.Height() / 2.0;
-		for (TInt i = 0; i <= N; i++)
-			{
-			TReal a = 2 * KPi * i / N, c = 0, s = 0, pc = 0, ps = 0;
-			Math::Cos(c, a);
-			Math::Sin(s, a);
-			const TReal ac = c < 0 ? -c : c, as = s < 0 ? -s : s;
-			Math::Pow(pc, ac, 2.0 / 2.8);
-			Math::Pow(ps, as, 2.0 / 2.8);
-			pts[i] = TPoint(aR.iTl.iX + (TInt)(hw + hw * (c < 0 ? -pc : pc)), aR.iTl.iY + (TInt)(hh + hh * (s < 0 ? -ps : ps)));
-			}
-		gc.SetPenStyle(CGraphicsContext::ESolidPen);
-		gc.SetPenColor(Rgb(KColAccent));
-		gc.SetPenSize(TSize(2, 2));
-		for (TInt i = 0; i < N; i++)
-			gc.DrawLine(pts[i], pts[i + 1]);
-		gc.SetPenStyle(CGraphicsContext::ENullPen);
+		iShapes->Squircle(gc, aR, Sc(2), Rgb(KColAccent));
 		}
 	// the battery (a rounded body, 7 levels) and the signal bars, right to left from aRight
 	void DrawIndicators(CWindowGc& gc, TInt aRight) const
@@ -1672,8 +2644,8 @@ public:
 		if (iBatt >= 0)
 			{
 			const TRect body(aRight - bw, cy - bh / 2, aRight, cy + bh / 2);
-			gc.SetBrushColor(Rgb(0x505050));
-			gc.DrawRoundRect(body, TSize(Sc(2), Sc(2)));
+			iShapes->Fill(gc, body, Sc(2), Rgb(0x505050));
+			gc.SetBrushStyle(CGraphicsContext::ESolidBrush);
 			gc.SetBrushColor(Rgb(iBatt <= 1 && !iCharging ? 0xDA201E : (iCharging ? 0x62B700 : KColFg)));
 			const TInt fill = (bw - Sc(4)) * (iBatt + 1) / 8;
 			gc.DrawRect(TRect(body.iTl.iX + Sc(2), body.iTl.iY + Sc(2), body.iTl.iX + Sc(2) + fill, body.iBr.iY - Sc(2)));
@@ -1692,65 +2664,102 @@ public:
 				gc.SetBrushColor(i < lit ? Rgb(KColFg) : Rgb(0x505050));
 				gc.DrawRect(TRect(x, cy + Sc(5) - h, x + w, cy + Sc(5)));
 				}
+			const TPtrC kind(NetworkKind(iAct));
+			if (kind.Length())
+				{
+				const CFont* const f = iF[EFLabel];
+				gc.UseFont(f);
+				gc.SetBrushStyle(CGraphicsContext::ENullBrush);
+				gc.SetPenStyle(CGraphicsContext::ESolidPen);
+				gc.SetPenColor(Rgb(KColFg2));
+				const TInt x = aRight - 5 * step - Sc(4);
+				gc.DrawText(kind, TRect(x - f->TextWidthInPixels(kind) - 1, 0, x, iStatusH), (iStatusH + f->AscentInPixels() - f->DescentInPixels()) / 2, CGraphicsContext::ERight);
+				gc.DiscardFont();
+				gc.SetPenStyle(CGraphicsContext::ENullPen);
+				}
 			}
 		}
-	// the status menu (a tap on the status bar, guide 20-phone): the battery, the Control Panel and the Etesian shell settings
+	// the status menu (a tap on the status bar, guide 20-phone): etstatus.h
 	void SetStatusActions(MEtStatusActions* aAct) { iStatusAct = aAct; }
-	TInt MenuRows() const { return 4; }
-	TRect MenuRow(TInt aI) const { return TRect(0, iStatusH + aI * Sc(44), iW, iStatusH + (aI + 1) * Sc(44)); }
-	void DrawStatusMenu(CWindowGc& gc) const
+	void MenuLock()
 		{
-		gc.SetPenStyle(CGraphicsContext::ENullPen);
-		gc.SetBrushStyle(CGraphicsContext::ESolidBrush);
-		gc.SetBrushColor(Rgb(0x141414));
-		gc.DrawRect(TRect(0, iStatusH, iW, iStatusH + MenuRows() * Sc(44)));
-		gc.UseFont(iF[EFBody]);
-		gc.SetPenStyle(CGraphicsContext::ESolidPen);
-		gc.SetPenColor(Rgb(KColFg));
-		for (TInt i = 0; i < MenuRows(); i++)
+		if (iStatusAct)
+			iStatusAct->StatusLock();
+		}
+	void MenuSettings() { LaunchUid(0x100058ecu); }
+	void MenuFaces(const CFont** aFaces) const
+		{
+		aFaces[CEtStatusMenu::EName] = iF[EFTitle];
+		aFaces[CEtStatusMenu::EState] = iF[EFSum];
+		aFaces[CEtStatusMenu::ELabel] = iF[EFXsB];
+		aFaces[CEtStatusMenu::EButton] = iF[EFBtn];
+		}
+	void MoveSheet()
+		{
+		if (iSheet)
+			iSheet->Move(TRect(0, iStatusH, iW, iH), iUnit * 256 / 320, *iF[EFSum], *iF[EFTitle]);
+		TRAP_IGNORE(LayFieldL());
+		}
+	CEtMusic* Music() const { return iMusic; }
+	static TInt MusicChanged(TAny* aSelf)
+		{
+		CEtHomeContainer* const self = static_cast<CEtHomeContainer*>(aSelf);
+		if (self->iMenu && self->iMenu->Visible())
 			{
-			TBuf<40> t;
-			if (i == 0)
-				{
-				if (iBatt >= 0)
-					t.Format(_L("Battery %d%%%S"), (iBatt + 1) * 100 / 8, iCharging ? &KMenuCharging : &KMenuNone);
-				else
-					t.Copy(_L("Battery"));
-				}
-			else
-				t.Copy(i == 1 ? TPtrC(_L("Settings")) : (i == 2 ? TPtrC(_L("Etesian shell")) : TPtrC(_L("Lock phone"))));
-			const TRect r = MenuRow(i);
-			gc.DrawText(t, TRect(r.iTl.iX + iMargin, r.iTl.iY, r.iBr.iX - iMargin, r.iBr.iY), Baseline(iF[EFBody], r), CGraphicsContext::ELeft);
+			self->MoveMenu();
+			self->DrawNow();
 			}
-		gc.DiscardFont();
+		if (self->iStatusAct)
+			self->iStatusAct->MusicChanged();
+		return 0;
+		}
+	void MoveMenu()
+		{
+		const CFont* faces[CEtStatusMenu::EFaces];
+		MenuFaces(faces);
+		iMenu->Move(TRect(0, iStatusH, iW, iH), iUnit * 256 / 320, faces);
+		}
+	void ShowMenu()
+		{
+		const CFont* faces[CEtStatusMenu::EFaces];
+		MenuFaces(faces);
+		ReadBattery();
+		iEdit = iEditApps = iEditEv = EFalse;		// the menu covers the page: its Done button would stay on top
+		iDragApp = -1;
+		iMusic->Check(iCoeEnv->WsSession());
+		iMenu->Show(TRect(0, iStatusH, iW, iH), iUnit * 256 / 320, faces, iBatt, iCharging);
 		}
 	void LaunchUid(TUint32 aUid)
 		{
 		for (TInt i = 0; i < iApps.Count(); i++)
 			if (iApps[i]->iUid.iUid == (TInt)aUid)
 				{
-				Launch(i);
+				LaunchUid(iApps[i]->iUid);
 				return;
 				}
 		}
 	void DrawApps(CBitmapContext& gc) const
 		{
+		DrawFolderPanel(gc);
+		const TInt over = iEditApps && iDragApp >= 0 && AppAt(iDragApp) && !AppAt(iDragApp)->iIsFolder ? HitTest(iDragPos) : -1;
 		gc.UseFont(iF[EFLabel]);
-		for (TInt i = 0; i < iApps.Count(); i++)
+		for (TInt i = 0; i < iGrid.Count() + iMembers.Count(); i++)
 			{
 			const TRect cell = CellRect(i);
 			if (cell.iBr.iY <= iStatusH || cell.iTl.iY >= iH - iBottomH)
 				continue;
 			const TPoint tp(cell.iTl.iX + (iCellW - iTile) / 2, cell.iTl.iY + Sc(4));
 			gc.SetBrushStyle(CGraphicsContext::ENullBrush);
-			const CEtApp* a = iApps[i];
-			const TBool wrap = Wrap(*a);
-			if (wrap)
-				gc.BitBltMasked(tp, &iTileBmp, TRect(TPoint(0, 0), TSize(iTile, iTile)), &iMaskBmp, ETrue);
+			const CEtApp* a = AppAt(i);
 			if (iEditApps && i == iDragApp)
+				{
+				gc.BitBltMasked(tp, &iTileBmp, TRect(TPoint(0, 0), TSize(iTile, iTile)), &iMaskBmp, ETrue);
 				continue;		// drawn under the finger below
-			DrawIcon(gc, *a, TRect(tp, TSize(iTile, iTile)), wrap ? 62 : 100);
-			if (iEditApps)
+				}
+			DrawEntry(gc, *a, TRect(tp, TSize(iTile, iTile)));
+			if (i == over && a->iIsFolder)		// let go, it goes in here
+				iShapes->Squircle(gc, TRect(tp.iX - Sc(4), tp.iY - Sc(4), tp.iX + iTile + Sc(4), tp.iY + iTile + Sc(4)), Sc(3), TRgb(0xFF, 0xFF, 0xFF));
+			else if (iEditApps)
 				DrawSquircleRing(gc, TRect(tp.iX - 2, tp.iY - 2, tp.iX + iTile + 2, tp.iY + iTile + 2));
 			if (i == iSel)
 				DrawSquircleRing(gc, TRect(tp.iX - 3, tp.iY - 3, tp.iX + iTile + 3, tp.iY + iTile + 3));
@@ -1763,14 +2772,11 @@ public:
 			gc.SetPenStyle(CGraphicsContext::ENullPen);
 			}
 		gc.DiscardFont();
-		if (iEditApps && iDragApp >= 0 && iDragApp < iApps.Count())
+		if (iEditApps && AppAt(iDragApp))
 			{
 			const TRect box(iDragPos.iX - iTile / 2, iDragPos.iY - iTile / 2, iDragPos.iX + iTile / 2, iDragPos.iY + iTile / 2);
 			gc.SetBrushStyle(CGraphicsContext::ENullBrush);
-			const TBool wrap = Wrap(*iApps[iDragApp]);
-			if (wrap)
-				gc.BitBltMasked(box.iTl, &iTileBmp, TRect(TPoint(0, 0), TSize(iTile, iTile)), &iMaskBmp, ETrue);
-			DrawIcon(gc, *iApps[iDragApp], box, wrap ? 62 : 100);
+			DrawEntry(gc, *AppAt(iDragApp), box);
 			DrawSquircleRing(gc, box);
 			}
 		}
@@ -1819,12 +2825,8 @@ public:
 			if (c.iBr.iY + iXSize <= iStatusH || c.iTl.iY - iXSize >= iH - iBottomH)
 				continue;
 			const CEtCard* card = iCards[i];
-			gc.SetBrushStyle(CGraphicsContext::ESolidBrush);
-			gc.SetBrushColor(Rgb(KColCard));
-			gc.SetPenStyle(CGraphicsContext::ESolidPen);
-			gc.SetPenColor(Rgb(KColRim));
-			gc.SetPenSize(TSize(1, 1));
-			gc.DrawRoundRect(c, TSize(Sc(2), Sc(2)));		// cards: radius 8 (chapter 05)
+			iShapes->Fill(gc, c, Sc(4), Rgb(KColCard));			// cards: radius 8 (chapter 05)
+			iShapes->Outline(gc, c, Sc(4), 1, Rgb(KColRim));
 			gc.SetBrushStyle(CGraphicsContext::ENullBrush);
 			gc.SetPenStyle(CGraphicsContext::ENullPen);
 			// the preview: the app's last frame (dimmed to 50 % in edit mode), else its icon
@@ -1836,12 +2838,8 @@ public:
 				DrawIcon(gc, *card->iApp, pv, 45);
 			if (i == iSel)
 				{
-				gc.SetPenStyle(CGraphicsContext::ESolidPen);
-				gc.SetPenColor(Rgb(KColAccent));
-				gc.SetPenSize(TSize(2, 2));
+				iShapes->Outline(gc, c, Sc(4), Sc(2), Rgb(KColAccent));
 				gc.SetBrushStyle(CGraphicsContext::ENullBrush);
-				gc.DrawRoundRect(c, TSize(Sc(2), Sc(2)));
-				gc.SetPenStyle(CGraphicsContext::ENullPen);
 				}
 			// the label: regular, white (guide 20)
 			gc.UseFont(iF[EFLabel]);
@@ -1863,13 +2861,9 @@ public:
 					continue;
 				gc.SetBrushStyle(CGraphicsContext::ENullBrush);
 				gc.BitBltMasked(x.iTl, &iXBmp, TRect(TPoint(0, 0), x.Size()), &iXMask, ETrue);
-				gc.SetPenStyle(CGraphicsContext::ESolidPen);
-				gc.SetPenColor(Rgb(KColFg));
-				gc.SetPenSize(TSize(Sc(3), Sc(3)));
 				const TInt m = x.Width() * 3 / 10;
-				gc.DrawLine(TPoint(x.iTl.iX + m, x.iTl.iY + m), TPoint(x.iBr.iX - m, x.iBr.iY - m));
-				gc.DrawLine(TPoint(x.iBr.iX - m, x.iTl.iY + m), TPoint(x.iTl.iX + m, x.iBr.iY - m));
-				gc.SetPenStyle(CGraphicsContext::ENullPen);
+				iShapes->Line(gc, TPoint(x.iTl.iX + m, x.iTl.iY + m), TPoint(x.iBr.iX - m, x.iBr.iY - m), Sc(3), Rgb(KColFg));
+				iShapes->Line(gc, TPoint(x.iBr.iX - m, x.iTl.iY + m), TPoint(x.iTl.iX + m, x.iBr.iY - m), Sc(3), Rgb(KColFg));
 				}
 		}
 	// Events: header = the day (large, light) and the date (light, about 0.85 x), then a section header and the rows
@@ -1880,7 +2874,8 @@ public:
 		TBuf<32> day, date;
 		TRAP_IGNORE(now.FormatL(day, _L("%E")));
 		TRAP_IGNORE(now.FormatL(date, _L("%D%M%Y%/0%1%/1%2%/2%3")));
-		const TRect dr(iMargin, iStatusH + Sc(8), iW - iMargin, iStatusH + Sc(8) + iF[EFDay]->HeightInPixels());
+		const TInt y0 = iStatusH + Sc(8) + iPull - iScroll;
+		const TRect dr(iMargin, y0, iW - iMargin, y0 + iF[EFDay]->HeightInPixels());
 		gc.UseFont(iF[EFDay]);
 		gc.SetPenStyle(CGraphicsContext::ESolidPen);
 		gc.SetPenColor(Rgb(KColFg));
@@ -1889,59 +2884,10 @@ public:
 		gc.UseFont(iF[EFDate]);
 		gc.SetPenColor(Rgb(KColFg2));
 		gc.DrawText(date, dt, Baseline(iF[EFDate], dt), CGraphicsContext::ELeft);
-		if (EventCount() == 0)
-			{
-			gc.DiscardFont();
-			return;			// no empty section and no filler text (guide 16-os-rules 13): the day and the date only
-			}
-		// section header: a small bold secondary label, right-aligned, with a hairline to its left
-		const TRect sh(iMargin, dt.iBr.iY + Sc(8), iW - iMargin, dt.iBr.iY + Sc(8) + iF[EFXsB]->HeightInPixels());
-		gc.UseFont(iF[EFXsB]);
-		gc.DrawText(_L("Notifications"), sh, Baseline(iF[EFXsB], sh), CGraphicsContext::ERight);
-		const TInt lw = iF[EFXsB]->TextWidthInPixels(_L("Notifications"));
-		gc.SetPenColor(Rgb(KColRim));
-		gc.SetPenSize(TSize(1, 1));
-		gc.DrawLine(TPoint(sh.iTl.iX, sh.iTl.iY + sh.Height() / 2), TPoint(sh.iBr.iX - lw - Sc(8), sh.iTl.iY + sh.Height() / 2));
 		gc.DiscardFont();
-		TInt row = 0;
-		for (TInt k = 0; k < 2; k++)
-			{
-			const TInt n = k == 0 ? iMissed : iUnread;
-			if (n <= 0)
-				continue;
-			const TRect r = EventRect(row++);
-			// rows: a lit 44 dp squircle with the app's icon, title 16 bold, summary 14 regular
-			const TPoint tp(r.iTl.iX, r.iTl.iY + (r.Height() - iEvSize) / 2);
-			gc.SetBrushStyle(CGraphicsContext::ENullBrush);
-			const CEtApp* app = FindApp(k == 0 ? KLogsAppUid : KMessagesAppUid);
-			const TBool wrap = !app || Wrap(*app);
-			if (wrap)
-				gc.BitBltMasked(tp, &iEvTile, TRect(TPoint(0, 0), TSize(iEvSize, iEvSize)), &iEvMask, ETrue);
-			if (app)
-				DrawIcon(gc, *app, TRect(tp, TSize(iEvSize, iEvSize)), wrap ? 62 : 100);
-			TBuf<48> title, sub;
-			if (k == 0)
-				{
-				title.Copy(_L("Missed calls"));
-				sub.Format(_L("%d new"), n);
-				}
-			else
-				{
-				title.Copy(_L("Messages"));
-				sub.Format(_L("%d unread"), n);
-				}
-			const TInt tx = tp.iX + iEvSize + iMargin;
-			const TRect tr(tx, r.iTl.iY, r.iBr.iX, r.iTl.iY + r.Height() / 2 + Sc(2));
-			const TRect sr(tx, r.iTl.iY + r.Height() / 2, r.iBr.iX, r.iBr.iY);
-			gc.UseFont(iF[EFTitle]);
-			gc.SetPenStyle(CGraphicsContext::ESolidPen);
-			gc.SetPenColor(Rgb(KColFg));
-			gc.DrawText(title, tr, tr.Height() - Sc(3), CGraphicsContext::ELeft);
-			gc.UseFont(iF[EFSum]);
-			gc.SetPenColor(Rgb(KColFg2));
-			gc.DrawText(sub, sr, iF[EFSum]->AscentInPixels() + Sc(1), CGraphicsContext::ELeft);
-			gc.DiscardFont();
-			}
+		DrawWeather(gc);
+		// no empty section and no filler text (guide 16-os-rules 13): without events the day and the date only
+		iEv->Draw(gc, iScroll - iPull, TRect(0, iStatusH, iW, iH), iEditEv);
 		}
 	void Draw(const TRect&) const
 		{
@@ -1957,25 +2903,46 @@ public:
 			NotePageDrawn();
 			gc.SetClippingRect(TRect(0, iStatusH, iW, iH - iBottomH));
 			if (iPage == EPageApps)
+				{
+				if (iSearching)
+					gc.SetClippingRect(TRect(0, FieldRect().iBr.iY, iW, iH - iBottomH));
 				DrawApps(gc);
+				gc.SetClippingRect(TRect(0, iStatusH, iW, iH - iBottomH));
+				DrawField(gc);
+				}
 			else if (iPage == EPageOpen)
 				DrawOpen(gc);
 			else
+				{
 				DrawEvents(gc);
+				if (iPlacing || iPull)
+					DrawField(gc);
+				}
 			gc.CancelClippingRect();
 			}
-		// status bar (always black, always visible)
+		// status bar (always visible; black, green during a call)
+		const TBool call = iCallBar && iCallBar->There();
 		gc.SetBrushStyle(CGraphicsContext::ESolidBrush);
-		gc.SetBrushColor(Rgb(KColBg));
+		gc.SetBrushColor(Rgb(call ? KColCall : KColBg));
 		gc.SetPenStyle(CGraphicsContext::ENullPen);
 		gc.DrawRect(TRect(0, 0, iW, iStatusH));
-		gc.DrawRect(TRect(0, iH - ((iEdit || iEditApps) ? iEditBandH : iBottomH), iW, iH));
+		gc.SetBrushColor(Rgb(KColBg));
+		gc.DrawRect(TRect(0, iH - ((iEdit || iEditApps || iEditEv) ? iEditBandH : iBottomH), iW, iH));
 		const CFont* f = iF[EFLabel];
 		gc.UseFont(f);
 		gc.SetPenStyle(CGraphicsContext::ESolidPen);
 		gc.SetPenColor(Rgb(KColFg2));
+		gc.SetBrushStyle(CGraphicsContext::ENullBrush);		// the bar's colour stays under the text
 		const TInt sb = (iStatusH + f->AscentInPixels() - f->DescentInPixels()) / 2;
-		gc.DrawText(iNetName.Length() ? TPtrC(iNetName) : TPtrC(_L("Etesian")), TRect(iMargin, 0, iW / 2, iStatusH), sb, CGraphicsContext::ELeft);
+		TBuf<40> left(_L("Etesian"));
+		if (call)
+			{
+			gc.SetPenColor(Rgb(KColFg));
+			iCallBar->Text(left);
+			}
+		else if (iNetName.Length())
+			left = iNetName.Left(left.MaxLength());
+		gc.DrawText(left, TRect(iMargin, 0, iW / 2, iStatusH), sb, CGraphicsContext::ELeft);
 		TTime now;
 		now.HomeTime();
 		TBuf<16> ts;
@@ -1985,11 +2952,23 @@ public:
 		const TInt tw = f->TextWidthInPixels(ts);
 		gc.DiscardFont();
 		DrawIndicators(gc, iW - iMargin - tw - Sc(10));
-		if (iStatusMenu)
-			DrawStatusMenu(gc);
-		if (iEditApps)
+		if (iMenu && iMenu->Visible())
+			iMenu->Draw(gc);
+		if (iSheet->Visible() && !iEditApps && !iEditEv)
 			{
-			DrawLitButton(gc, DoneRect(), _L("Done"));
+			iSheet->Draw(gc);
+			return;
+			}
+		if (iEditApps || iEditEv)
+			{
+			DrawLitButton(gc, iEditApps ? EditRect(0) : DoneRect(), _L("Done"));
+			if (iEditApps)
+				{
+				DrawLitButton(gc, EditRect(1), _L("New folder"));
+				DrawLitButton(gc, EditRect(2), _L("Order"));
+				}
+			if (iSheet->Visible())
+				iSheet->Draw(gc);
 			return;
 			}
 		if (iEdit && iPage == EPageOpen)
@@ -2007,10 +2986,8 @@ public:
 		const TInt dr = Sc(3), gap = Sc(14), cy = iH - iBottomH / 2;
 		for (TInt d = 0; d < 3; d++)
 			{
-			gc.SetBrushStyle(CGraphicsContext::ESolidBrush);
-			gc.SetBrushColor(d == iPage ? Rgb(KColFg) : Rgb(0x505050));
 			const TInt cx = iW / 2 + (d - 1) * gap;
-			gc.DrawEllipse(TRect(cx - dr, cy - dr, cx + dr, cy + dr));
+			iShapes->Fill(gc, TRect(cx - dr, cy - dr, cx + dr, cy + dr), dr, d == iPage ? Rgb(KColFg) : Rgb(0x505050));
 			}
 		}
 
@@ -2019,14 +2996,64 @@ public:
 		{
 		if (aType == EEventKey && iStripOn && iAnimTimer->IsActive())
 			return EKeyWasConsumed;		// the slide runs to its end first
+		if (iSheet->Visible())
+			{
+			if (aType == EEventKey)
+				{
+				iSheet->Key(aKey.iCode);
+				DrawNow();
+				}
+			return EKeyWasConsumed;
+			}
+		if (FieldThere() && (iNaming || iPlacing))
+			{
+			if (aType != EEventKey || (aKey.iCode != EKeyEscape && aKey.iCode != EKeyEnter && aKey.iCode != EKeyDevice3))
+				return iField->OfferKeyEventL(aKey, aType);
+			CloseName(aKey.iCode != EKeyEscape);
+			DrawNow();
+			return EKeyWasConsumed;
+			}
+		if (FieldThere())
+			{
+			if (aType == EEventKey && aKey.iCode == EKeyEscape)
+				{
+				CloseSearch();
+				DrawNow();
+				return EKeyWasConsumed;
+				}
+			if (aType == EEventKey && (aKey.iCode == EKeyEnter || aKey.iCode == EKeyDevice3))
+				{
+				Launch(iSel < 0 ? 0 : iSel);
+				return EKeyWasConsumed;
+				}
+			const TBool grid = aKey.iCode == EKeyUpArrow || aKey.iCode == EKeyDownArrow || (iSel >= 0 && (aKey.iCode == EKeyLeftArrow || aKey.iCode == EKeyRightArrow));
+			if (!grid)
+				return iField->OfferKeyEventL(aKey, aType);
+			}
 		if (aType != EEventKey)
 			return EKeyWasNotConsumed;
+		if (iPage == EPageApps && !iEditApps && !iSearching && !iMenu->Visible() && aKey.iCode > ' ' && aKey.iCode < ENonCharacterKeyBase && aKey.iCode != EKeyDelete
+			&& !(aKey.iModifiers & (EModifierCtrl | EModifierFunc)))
+			{
+			OpenSearchL();
+			iField->OfferKeyEventL(aKey, aType);
+			DrawNow();
+			return EKeyWasConsumed;
+			}
 		if (iPage == EPageEvents)
 			{
 			if (aKey.iCode == EKeyRightArrow)
 				SetPage(EPageApps);
-			else if (aKey.iCode == EKeyEnter || aKey.iCode == EKeyDevice3)
-				OpenEvent(0);
+			else if (aKey.iCode == EKeyDownArrow || aKey.iCode == EKeyUpArrow)
+				{
+				iScroll = Max(0, Min(MaxScroll(), iScroll + (aKey.iCode == EKeyDownArrow ? Sc(62) : -Sc(62))));
+				DrawNow();
+				}
+			else if (aKey.iCode == EKeyBackspace && !iEv->IsEmpty())
+				{
+				iEditEv = !iEditEv;
+				DrawNow();
+				}
 			else
 				return EKeyWasNotConsumed;
 			return EKeyWasConsumed;
@@ -2037,6 +3064,14 @@ public:
 			return EKeyWasConsumed;
 			}
 		const TInt cols = Cols();
+		if (iPage == EPageApps && iOpen && aKey.iCode == EKeyEscape)
+			{
+			const TInt at = FolderIndex();
+			OpenFolder(0);
+			iSel = at;
+			DrawNow();
+			return EKeyWasConsumed;
+			}
 		if (Items() == 0)
 			{
 			if (aKey.iCode == EKeyLeftArrow) AnimatePage(-1);
@@ -2050,14 +3085,19 @@ public:
 			switch (aKey.iCode)
 				{
 				case EKeyLeftArrow:
-					if (iSel % cols == 0) { AnimatePage(-1); return EKeyWasConsumed; }
+					if (Column(iSel) == 0) { AnimatePage(-1); return EKeyWasConsumed; }
 					iSel--;
 					break;
 				case EKeyRightArrow:
-					if (iSel % cols == cols - 1 || iSel == Items() - 1) { AnimatePage(1); return EKeyWasConsumed; }
+					if (Column(iSel) == cols - 1 || iSel == Items() - 1) { AnimatePage(1); return EKeyWasConsumed; }
 					iSel++;
 					break;
-				case EKeyUpArrow: if (iSel >= cols) iSel -= cols; break;
+				case EKeyUpArrow:
+					if (iPage == EPageApps && iSel >= iGrid.Count() && iSel - iGrid.Count() < cols)
+						iSel = FolderIndex();
+					else if (iSel >= cols)
+						iSel -= cols;
+					break;
 				case EKeyDownArrow: if (iSel + cols < Items()) iSel += cols; else iSel = Items() - 1; break;
 				case EKeyBackspace:
 				case EKeyDelete:
@@ -2079,16 +3119,6 @@ public:
 		DrawNow();
 		return EKeyWasConsumed;
 		}
-	void OpenEvent(TInt aIndex)
-		{
-		TInt row = 0;
-		for (TInt k = 0; k < 2; k++)
-			if ((k == 0 ? iMissed : iUnread) > 0)
-				{
-				if (row++ == aIndex)
-					LaunchUid(k == 0 ? KLogsAppUid : KMessagesAppUid);
-				}
-		}
 	static TInt HoldTick(TAny* aThis)
 		{
 		CEtHomeContainer* self = static_cast<CEtHomeContainer*>(aThis);
@@ -2099,7 +3129,7 @@ public:
 			self->iHeld = ETrue;		// the finger lifting is not a tap
 			self->DrawNow();
 			}
-		else if (self->iPage == EPageApps && !self->iEditApps && !self->iDragging && !self->iSwiping && self->iDownHit >= 0)
+		else if (self->iPage == EPageApps && self->iDragApp < 0 && !self->iDragging && !self->iSwiping && self->iDownHit >= 0)
 			{
 			self->iEditApps = ETrue;		// the guide: a long press on the grid starts edit mode; the icon under the finger can be dragged
 			self->iDragApp = self->iDownHit;
@@ -2108,10 +3138,49 @@ public:
 			RDebug::Printf("PH: [etesianhome] apps edit mode");
 			self->DrawNow();
 			}
+		else if (self->iPage == EPageEvents && !self->iEditEv && !self->iDragging && !self->iSwiping)
+			{
+			self->iEditEv = ETrue;			// a cross on every row
+			self->iHeld = ETrue;
+			self->DrawNow();
+			}
 		return 0;
 		}
 	void HandlePointerEventL(const TPointerEvent& aE)
 		{
+		if (iMenu->Visible())
+			{
+			if (iMenu->Pointer(aE))
+				DrawNow();
+			return;
+			}
+		if (iSheet->Visible())
+			{
+			if (iSheet->Pointer(aE))
+				DrawNow();
+			return;
+			}
+		if (aE.iType == TPointerEvent::EButton1Down)
+			iFieldDown = FieldThere() && FieldRect().Contains(aE.iPosition);
+		if (iFieldDown)
+			{
+			if (aE.iType == TPointerEvent::EButton1Up)
+				iFieldDown = EFalse;
+			if (FieldThere() && FieldEndRect().Contains(aE.iPosition))
+				{
+				if (aE.iType == TPointerEvent::EButton1Up)
+					{
+					if (iNaming || iPlacing)
+						CloseName(ETrue);
+					else
+						CloseSearch();
+					DrawNow();
+					}
+				}
+			else if (FieldThere())
+				iField->HandlePointerEventL(aE);
+			return;
+			}
 		const TAdvancedPointerEvent* adv = aE.AdvancedPointerEvent();
 		if (adv && adv->PointerNumber() > 0 && adv->PointerNumber() < 2 + 0 && iPage == EPageOpen)
 			{
@@ -2152,10 +3221,15 @@ public:
 				iSwiping = EFalse;
 				iHeld = EFalse;
 				iDownHit = iPage == EPageEvents ? -1 : HitTest(aE.iPosition);
-				if ((iPage == EPageOpen && !iEdit) || (iPage == EPageApps && !iEditApps))
+				if ((iPage == EPageOpen && !iEdit) || (iPage == EPageApps && !iEditApps && !iSearching) || (iPage == EPageEvents && !iEditEv && !iEv->IsEmpty()))
 					{
 					iHoldTimer->Cancel();
 					iHoldTimer->Start(700000, 700000, TCallBack(HoldTick, this));		// a long press = edit mode
+					}
+				else if (iPage == EPageApps && iEditApps && iDownHit >= 0 && !iNaming)
+					{
+					iHoldTimer->Cancel();
+					iHoldTimer->Start(300000, 300000, TCallBack(HoldTick, this));		// in it, a short one takes the icon up again
 					}
 				break;
 			case TPointerEvent::EDrag:
@@ -2182,6 +3256,17 @@ public:
 					{
 					iDragging = ETrue;
 					iHoldTimer->Cancel();
+					if (((iPage == EPageApps && !iEditApps && !iSearching) || (iPage == EPageEvents && !iEditEv && !Bar())) && iDownScroll == 0)
+						{
+						const TInt pull = Min(Sc(KPullDp + 24), Max(0, dy - Sc(8)) * 45 / 100);		// heavy, so that no ordinary scroll opens the search
+						if (pull != iPull)
+							{
+							iPull = pull;
+							DrawNow();
+							}
+						if (pull)
+							break;
+						}
 					TInt s = iDownScroll - dy;
 					if (s > MaxScroll()) s = MaxScroll();
 					if (s < 0) s = 0;
@@ -2200,13 +3285,27 @@ public:
 					{
 					const TInt tgt = HitTest(aE.iPosition);
 					if (tgt >= 0 && tgt != iDragApp)
-						{
-						CEtApp* a = iApps[iDragApp];
-						iApps.Remove(iDragApp);
-						iApps.Insert(a, tgt);
-						SaveOrder();
-						}
+						Drop(iDragApp, tgt);
 					iDragApp = -1;
+					iDragging = iSwiping = iHeld = EFalse;
+					DrawNow();
+					break;
+					}
+				if (iPull)
+					{
+					const TBool open = iPull >= Sc(KPullDp);
+					iPull = 0;
+					if (open && iPage == EPageEvents)
+						{
+						iEv->Refresh();
+						iWeather->Refresh(ETrue);
+						RDebug::Printf("PH: [etesianhome] events: refreshed by hand");
+						}
+					else if (open)
+						{
+						OpenSearchL();
+						AskKeyboard();
+						}
 					iDragging = iSwiping = iHeld = EFalse;
 					DrawNow();
 					break;
@@ -2229,35 +3328,28 @@ public:
 		{
 		if (aP.iY < iStatusH)
 			{
-			iStatusMenu = !iStatusMenu;
+			// during a call the left half goes back to it
+			if (iCallBar && iCallBar->There() && aP.iX < iW / 2)
+				{
+				LaunchUid(TUid::Uid(CEtCallBar::KPhone));
+				return;
+				}
+			ShowMenu();
 			DrawNow();
 			return;
 			}
 		if (iEditApps)
 			{
-			if (DoneRect().Contains(aP))
-				{
+			if (EditRect(0).Contains(aP))
 				iEditApps = EFalse;
-				DrawNow();
-				}
-			return;		// in edit mode an icon does not launch
-			}
-		if (iStatusMenu)
-			{
-			iStatusMenu = EFalse;
-			for (TInt i = 1; i < MenuRows(); i++)
-				if (MenuRow(i).Contains(aP))
-					{
-					if (i == 3)
-						{
-						if (iStatusAct)
-							iStatusAct->StatusLock();
-						}
-					else
-						LaunchUid(i == 1 ? 0x100058ecu : 0xE7016B52u);
-					}
+			else if (EditRect(1).Contains(aP))
+				MakeFolder();
+			else if (EditRect(2).Contains(aP))
+				ShowOrders();
+			else if (AppAt(HitTest(aP)) && HitTest(aP) == iDownHit)
+				ShowEditSheet(*AppAt(iDownHit));
 			DrawNow();
-			return;
+			return;		// in edit mode an icon does not launch
 			}
 		if (iEdit && iPage == EPageOpen)
 			{
@@ -2276,12 +3368,32 @@ public:
 			}
 		if (iPage == EPageEvents)
 			{
-			for (TInt i = 0; i < EventCount(); i++)
-				if (EventRect(i).Contains(aP))
-					OpenEvent(i);
+			if (iEditEv && DoneRect().Contains(aP))
+				{
+				iEditEv = EFalse;
+				DrawNow();
+				}
+			else if (!iEditEv && WeatherRect().Contains(TPoint(aP.iX, aP.iY + iScroll)))
+				{
+				TRAP_IGNORE(AskPlaceL());
+				DrawNow();
+				}
+			else if (iEv->Tap(TPoint(aP.iX, aP.iY + iScroll), iEditEv))
+				{
+				if (iEv->IsEmpty())
+					iEditEv = EFalse;
+				if (iScroll > MaxScroll())
+					iScroll = MaxScroll();
+				DrawNow();
+				}
 			return;
 			}
 		const TInt hit = HitTest(aP);
+		if (hit < 0 && iPage == EPageApps && iOpen)
+			{
+			OpenFolder(0);		// beside everything: it closes
+			DrawNow();
+			}
 		if (hit < 0 || hit != iDownHit)
 			return;
 		iSel = hit;
@@ -2309,6 +3421,28 @@ public:
 			self->RefreshEvents();
 		self->DrawNow();
 		return 0;
+		}
+	void NetworkKindChanged(TInt aAct) { if (aAct != iAct) { iAct = aAct; DrawNow(); } }
+	static TPtrC NetworkKind(TInt aAct)
+		{
+		switch (aAct)
+			{
+			case 0: case 1: case 8:
+				return TPtrC(_L("G"));
+			case 3:
+				return TPtrC(_L("E"));
+			case 2: case 4: case 5: case 6:
+				return TPtrC(_L("3G"));
+			case 7: case 9: case 10: case 13:
+				return TPtrC(_L("4G"));
+			default:
+				return TPtrC();
+			}
+		}
+	void CallBarChanged()
+		{
+		if (iShown)
+			Window().Invalidate(TRect(0, 0, iW, iStatusH));
 		}
 	void SignalChanged(TInt aBars) { if (aBars != iBars) { iBars = aBars; DrawNow(); } }
 	void NetworkNameChanged(const TDesC& aName)
@@ -2342,6 +3476,9 @@ public:
 		SetRect(aRect);
 		iThumbs.ResetAndDestroy();
 		Layout(aRect);
+		LayEvents();
+		MoveMenu();
+		MoveSheet();
 		DrawNow();
 		RDebug::Printf("PH: [etesianhome] layout %dx%d: %d columns, cards %d per row", iW, iH, iCols, iCardCols);
 		}
@@ -2349,11 +3486,34 @@ public:
 private:
 	RApaLsSession iLs;
 	RPointerArray<CEtApp> iApps;
+	RPointerArray<CEtApp> iOrdered, iGrid, iMembers;		// not owned: iApps in the chosen order; what the page shows of it; what is in the open folder
+	TEtFieldGround iFieldGround;
+	TInt iOpen = 0, iNaming = 0;		// the open folder; the one whose name is in the field
+	TUid iEdited = KNullUid;			// what the sheet is about
+	enum { KSearchLength = 32, KPullDp = 30, ESheetOrder = 1, ESheetFolder, ESheetMember, ESheetPlace, ESheetEvent };
+	TInt iOrder = 0, iPull = 0;
+	TBool iSearching = EFalse, iFieldDown = EFalse;
+	TBuf<KSearchLength> iQuery;
+	CEikEdwin* iField = NULL;
+	CEtSheet* iSheet = NULL;
+	CEtNews* iNews = NULL;
 	RPointerArray<CEtCard> iCards;
 	RPointerArray<CEtThumb> iThumbs;
 	CPheLiveViews* iLive = NULL;
 	TBool iShown = EFalse, iLiveDraw = EFalse;
 	CFbsBitmap iTileBmp, iMaskBmp;		// the lit app squircle
+	CEtStatusMenu* iMenu = NULL;
+	CEtMusic* iMusic = NULL;
+	CEtWeather* iWeather = NULL;
+	CEtAnswer* iAnswer = NULL;
+	TAsk iAsk[EAsks];			// the rows of the sheet of an event
+	CEtEvent::TKind iAskKind = CEtEvent::EMissed;
+	TInt iAskId = 0;
+	TBuf<CEtAnswer::KNumber> iAskNumber, iReplyTo;		// iReplyTo: the field holds an answer to it
+	TBuf<64> iAskName;
+	TBool iPlacing = EFalse;			// the field asks for the weather's place
+	CEtEvents* iEv = NULL;
+	CEtShapes* iShapes = NULL;		// smooth rounded boxes, rings and lines
 	CFbsBitmap iEvTile, iEvMask;		// the 44 dp one of the Events rows
 	CFbsBitmap iBtnBmp, iBtnMask;		// the lit Done / Close all button
 	CFbsBitmap iXBmp, iXMask;			// the red close squircle
@@ -2381,21 +3541,23 @@ private:
 	TBool iOwnFonts = EFalse;
 	TInt iLastState = -2, iCols = 4, iLabelH = 0, iUnit = 0, iW = 0, iH = 0, iStatusH = 0, iTile = 0, iCellW = 0, iCellH = 0, iBottomH = 0, iEditBandH = 0, iMargin = 0;
 	TInt iCardCols = 2, iCardW = 0, iCardH = 0, iGap = 0, iClosingWg = 0, iPrevW = 0, iPrevH = 0, iXSize = 0, iBtnW = 0, iBtnH = 0, iEvSize = 0;
-	TInt iPage = EPageApps, iMissed = 0, iUnread = 0;
+	TInt iPage = EPageApps;
 	TInt iScroll = 0, iSel = -1, iDownScroll = 0, iDownHit = -1;
 	TPoint iDownPos;
 	TBool iDragging = EFalse, iSwiping = EFalse, iMenuLong = EFalse, iEdit = EFalse, iHeld = EFalse;
 	TInt iCardLeft = 0;
 	TInt iCardLevel = 0;		// the Open apps zoom level set by a pinch or the keys 1..4 (0 = the default for the orientation)
 	TBuf<CTelephony::KNetworkLongNameSize> iNetName;	// the registered network's name (CTelephony), empty = none
+	TInt iAct = -1;				// the network's kind, <AcT>; negative = none
 	TInt iBatt = -1, iBars = -1;		// battery level 0..7 (HWRM power state), signal bars (CTelephony); -1 = unknown
 	MEtStatusActions* iStatusAct = NULL;
 	mutable TBool iShapeRead, iShapeAll;
 	TInt iLastBoxPct = 100;
-	TBool iCharging = EFalse, iStatusMenu = EFalse, iEditApps = EFalse;
+	TBool iCharging = EFalse, iEditEv = EFalse, iEditApps = EFalse;
 	TInt iDragApp = -1;
 	TPoint iDragPos;
 	CEtSignal* iSignal = NULL;
+	CEtCallBar* iCallBar = NULL;
 	};
 
 // ---- edge gestures (guide 20-phone.md section 1 and 23-phone-behaviour.md "Edge swipes over an app") ----
@@ -2527,12 +3689,11 @@ private:
 	// out in its own mode, so the strips follow the mode that is in effect (else a top swipe on a landscape app hits strips made for portrait)
 	void SyncMode()
 		{
-		const TInt mode = iDev->CurrentScreenMode();
+		const TInt mode = NativeMode(*iDev);
 		if (mode != iMode)
 			{
 			iMode = mode;
-			iDev->SetAppScreenMode(mode);
-			iDev->SetScreenModeEnforcement(ESizeEnforcementNone);
+			UseNativeMode(*iDev);
 			RDebug::Printf("PH: [etesianedges] screen mode %d", mode);
 			}
 		}
@@ -2964,6 +4125,9 @@ public:
 	virtual void LockRefresh() = 0;
 	virtual TInt LockCardCount() = 0;
 	virtual void LockCard(TInt aI, TDes& aTitle, TDes& aSub) = 0;
+	virtual void LockCardIcon(CBitmapContext& aGc, TInt aI, const TRect& aR) = 0;
+	virtual void LockNext(TDes& aText) = 0;			// the next alarm or appointment, or nothing
+	virtual CEtMusic* LockMusic() = 0;
 	};
 
 // the lock screen's wallpaper: the user's own picture (C:\data\etesian\wallpaper.jpg or .png) if there is one, else the package's default
@@ -3062,6 +4226,7 @@ public:
 	~CEtLock()
 		{
 		Cancel();
+		delete iWallFit;
 		delete iWall;
 		delete iPoll;
 		iKl.Close();
@@ -3079,7 +4244,13 @@ public:
 	void Lock()
 		{
 		iKl.EnableKeyLock();
-		RDebug::Printf("PH: [etesianlock] locked from the status menu");
+		RDebug::Printf("PH: [etesianlock] locked by the user");
+		}
+	TBool Shown() const { return iShown; }
+	void Renew()
+		{
+		iDrawn = EFalse;
+		Redraw();
 		}
 private:
 	CEtLock(MEtLockSource& aSrc) : CActive(EPriorityStandard), iSrc(aSrc) {}
@@ -3135,12 +4306,11 @@ private:
 	// front keeps the screen in landscape under the key guard; laid out in the portrait mode it was made in, the layer showed turned and cut)
 	void SyncMode()
 		{
-		const TInt mode = iDev->CurrentScreenMode();
+		const TInt mode = NativeMode(*iDev);
 		if (mode != iMode)
 			{
 			iMode = mode;
-			iDev->SetAppScreenMode(mode);
-			iDev->SetScreenModeEnforcement(ESizeEnforcementNone);
+			UseNativeMode(*iDev);
 			RDebug::Printf("PH: [etesianlock] screen mode %d", mode);
 			}
 		}
@@ -3200,8 +4370,12 @@ private:
 			// the layer stays up until the swipe, also when the system lifted the lock (the power key wakes the phone and lifts it); locking again here
 			// would blank the display again. The picture is renewed every fifth tick (a window the server redrew would stay the background colour).
 			if (++self->iTick % 5 == 0)
+				{
 				self->iDrawn = EFalse;
-			if (self->iDev->CurrentScreenMode() != self->iMode)
+				if (self->iSrc.LockMusic())
+					self->iSrc.LockMusic()->Check(self->iWs);
+				}
+			if (NativeMode(*self->iDev) != self->iMode)
 				{
 				self->Geometry();				// the mode changed under the layer (an application turned the screen): lay out again
 				self->iLastMin = -1;
@@ -3215,6 +4389,8 @@ private:
 		{
 		iShown = ETrue;
 		iSrc.LockRefresh();
+		if (iSrc.LockMusic())
+			iSrc.LockMusic()->Check(iWs);
 		Geometry();			// the screen mode can differ from the one the layer was made in (the lock turns the phone to portrait)
 		iLastMin = -1;
 		iDrawn = EFalse;
@@ -3266,7 +4442,16 @@ private:
 				const TInt ch = (TInt)((TInt64)bs.iWidth * iScreen.iHeight / iScreen.iWidth);
 				src = TRect(TPoint(0, (bs.iHeight - ch) / 2), TSize(bs.iWidth, ch));
 				}
-			gc->DrawBitmap(TRect(TPoint(0, 0), iScreen), wp, src);
+			if (!iWallFit || iWallFit->SizeInPixels() != iScreen)
+				{
+				delete iWallFit;
+				iWallFit = NULL;
+				TRAP_IGNORE(iWallFit = EtScale::NewL(*wp, src, iScreen));
+				}
+			if (iWallFit)
+				gc->BitBlt(TPoint(0, 0), iWallFit);
+			else
+				gc->DrawBitmap(TRect(TPoint(0, 0), iScreen), wp, src);
 			}
 		const TInt w = iScreen.iWidth, h = iScreen.iHeight;
 		const TInt mar = Sc(16);
@@ -3304,23 +4489,44 @@ private:
 			gc->SetPenColor(TRgb(0xC8, 0xC8, 0xC8));
 			const TRect r(0, y, w - mar, y + iF[1]->HeightInPixels());
 			gc->DrawText(ds, r, iF[1]->AscentInPixels(), CGraphicsContext::ERight);
-			y = r.iBr.iY + Sc(16);
+			y = r.iBr.iY;
 			gc->DiscardFont();
+			}
+		// what comes next, small, under the date (as on the N9)
+		TBuf<80> next;
+		iSrc.LockNext(next);
+		if (next.Length() && iF[3])
+			{
+			gc->UseFont(iF[3]);
+			gc->SetPenColor(TRgb(0xC8, 0xC8, 0xC8));
+			const TRect r(mar, y + Sc(4), w - mar, y + Sc(4) + iF[3]->HeightInPixels());
+			gc->DrawText(next.Left(iF[3]->TextCount(next, r.Width())), r, iF[3]->AscentInPixels(), CGraphicsContext::ERight);
+			y = r.iBr.iY;
+			gc->DiscardFont();
+			}
+		y += Sc(16);
+		// the music that plays, in a card of its own above the others
+		iMusicBox = TRect();
+		CEtMusic* const music = iSrc.LockMusic();
+		if (music && music->There() && iF[2] && iF[3])
+			{
+			const TRect card(Sc(11), y, w - Sc(11), y + Sc(68));
+			iShapes.Fill(*gc, card, Sc(8), TRgb(0x08, 0x0A, 0x0C));
+			iMusicBox = TRect(card.iTl.iX + Sc(16), card.iTl.iY, card.iBr.iX - Sc(8), card.iBr.iY);
+			music->Draw(*gc, iMusicBox, Sc(256), Sc(44), *iF[2], *iF[3]);
+			y = card.iBr.iY + Sc(8);
 			}
 		// the newest three notification cards (guide 23: #B30C0F12 over black, 8 dp radius, 16 x 12 dp padding, a 44 dp lit squircle, the message 18 regular
 		// white, the sender 14 regular at 80 % white)
 		const TInt n = iSrc.LockCardCount() > 3 ? 3 : iSrc.LockCardCount();
-		for (TInt i = 0; i < n; i++)
+		for (TInt i = 0; i < n && y + Sc(68) <= h - Sc(40); i++)			// a lying screen has room for fewer
 			{
 			TBuf<48> title, sub;
 			iSrc.LockCard(i, title, sub);
 			const TRect card(Sc(11), y, w - Sc(11), y + Sc(68));
-			gc->SetPenStyle(CGraphicsContext::ENullPen);
-			gc->SetBrushStyle(CGraphicsContext::ESolidBrush);
-			gc->SetBrushColor(TRgb(0x08, 0x0A, 0x0C));
-			gc->DrawRoundRect(card, TSize(Sc(8), Sc(8)));
+			iShapes.Fill(*gc, card, Sc(8), TRgb(0x08, 0x0A, 0x0C));
 			const TRect ic(card.iTl.iX + Sc(16), card.iTl.iY + Sc(12), card.iTl.iX + Sc(16) + Sc(44), card.iTl.iY + Sc(12) + Sc(44));
-			DrawLitSquircle(*gc, ic);
+			iSrc.LockCardIcon(*gc, i, ic);
 			gc->SetBrushStyle(CGraphicsContext::ENullBrush);
 			const TInt tx = ic.iBr.iX + Sc(12);
 			if (iF[2])
@@ -3353,31 +4559,6 @@ private:
 		delete gc;
 		iWs.Flush();
 		}
-	// a lit squircle (n = 2.8, a lighter top half over a darker bottom): the card's icon tile
-	void DrawLitSquircle(CWindowGc& aGc, const TRect& aR) const
-		{
-		const TInt N = 48;
-		TPoint pts[N + 1];
-		const TReal hw = aR.Width() / 2.0, hh = aR.Height() / 2.0;
-		for (TInt i = 0; i <= N; i++)
-			{
-			TReal a = 6.283185307 * i / N, c = 0, sn = 0, pc = 0, ps = 0;
-			Math::Cos(c, a);
-			Math::Sin(sn, a);
-			TReal ac = c < 0 ? -c : c, as = sn < 0 ? -sn : sn;
-			Math::Pow(pc, ac, 2.0 / 2.8);
-			Math::Pow(ps, as, 2.0 / 2.8);
-			pts[i] = TPoint(aR.iTl.iX + (TInt)(hw + hw * (c < 0 ? -pc : pc)), aR.iTl.iY + (TInt)(hh + hh * (sn < 0 ? -ps : ps)));
-			}
-		aGc.SetPenStyle(CGraphicsContext::ENullPen);
-		aGc.SetBrushStyle(CGraphicsContext::ESolidBrush);
-		aGc.SetBrushColor(TRgb(0x0B, 0x3F, 0x9E));
-		aGc.DrawPolygon(pts, N + 1);
-		aGc.SetClippingRect(TRect(aR.iTl, TSize(aR.Width(), aR.Height() / 2)));
-		aGc.SetBrushColor(TRgb(0x2A, 0x86, 0xD8));
-		aGc.DrawPolygon(pts, N + 1);
-		aGc.CancelClippingRect();
-		}
 	void RunL()
 		{
 		TWsEvent e;
@@ -3404,13 +4585,21 @@ private:
 				const TBool flick = far > Sc(8) && far * 1000 / ms > Sc(1000);
 				if (pastThird || flick)
 					Unlock();
+				else if (iMusicBox.Contains(iDown))
+					{
+					CEtMusic* const music = iSrc.LockMusic();
+					const TInt b = music ? music->At(iDown, iMusicBox, Sc(256)) : (TInt)CEtMusic::ENone;
+					if (b != CEtMusic::ENone && b == music->At(pe.iParentPosition, iMusicBox, Sc(256)))
+						music->Tap(b);
+					}
 				}
 			}
 		Listen();
 		}
+public:
 	void Unlock()
 		{
-		RDebug::Printf("PH: [etesianlock] swipe: unlock");
+		RDebug::Printf("PH: [etesianlock] unlock");
 		iKl.DisableKeyLock();
 		Hide();
 		}
@@ -3418,69 +4607,39 @@ private:
 	MEtLockSource& iSrc;
 	RWsSession iWs;
 	CWsScreenDevice* iDev = NULL;
+	CEtShapes iShapes;
 	TInt iMode = 0;				// the screen mode the layer is laid out in (the group's mode when made)
 	RWindowGroup iGroup;
 	RWindow iWin;
 	RAknKeylock2 iKl;
 	CPeriodic* iPoll = NULL;
 	CEtWallpaper* iWall = NULL;
+	CFbsBitmap* iWallFit = NULL;		// it, in the screen's size
 	CFont* iF[4] = { NULL, NULL, NULL, NULL };
 	TSize iScreen;
 	TPoint iDown;
+	TRect iMusicBox;				// the music's card, empty when nothing plays
 	TBool iShown = EFalse, iDrawn = EFalse, iDispOff = EFalse;
 	TInt iLastMin = -1, iTick = 0;
 	TTime iDownTime;
 	};
 
-class CEtHomeAppUi : public CAknAppUi, public MEtEdgeActions, public MEtLockSource, public MEtStatusActions
+class CEtHomeAppUi : public CAknAppUi, public MEtEdgeActions, public MEtLockSource, public MEtStatusActions, private MEtBanner, private MEtPower
 	{
 public:
-	// the largest screen mode with the orientation of the current one. On an image whose Symbian clients run in a smaller (legacy) mode that the
-	// compositor doubles, Home draws in the native mode itself: sharp icons and text at the panel's resolution. Where there is one mode, nothing changes.
-	TRect NativeRect()
-		{
-		CWsScreenDevice* sd = iCoeEnv->ScreenDevice();
-		return TRect(TPoint(0, 0), sd->SizeInPixels());
-		}
-	void UseNativeMode()
-		{
-		CWsScreenDevice* sd = iCoeEnv->ScreenDevice();
-		const TSize cur = sd->SizeInPixels();
-		const TBool port = cur.iWidth < cur.iHeight;
-		TInt best = -1;
-		TInt bestArea = cur.iWidth * cur.iHeight;
-		const TInt n = sd->NumScreenModes();
-		for (TInt i = 0; i < n; i++)
-			{
-			TPixelsAndRotation pr;
-			sd->GetScreenModeSizeAndRotation(i, pr);
-			RDebug::Printf("PH: [etesianhome] screen mode %d: %dx%d", i, pr.iPixelSize.iWidth, pr.iPixelSize.iHeight);
-			if ((pr.iPixelSize.iWidth < pr.iPixelSize.iHeight) == port && pr.iPixelSize.iWidth * pr.iPixelSize.iHeight > bestArea)
-				{
-				best = i;
-				bestArea = pr.iPixelSize.iWidth * pr.iPixelSize.iHeight;
-				}
-			}
-		if (best >= 0)
-			{
-			sd->SetAppScreenMode(best);
-			sd->SetScreenModeEnforcement(ESizeEnforcementNone);
-			const TSize now = sd->SizeInPixels();
-			RDebug::Printf("PH: [etesianhome] native screen mode %d: %dx%d (was %dx%d)", best, now.iWidth, now.iHeight, cur.iWidth, cur.iHeight);
-			}
-		}
+	// the whole screen in the mode this program is in; Home does not take Avkon's rectangle, which belongs to the applications' screen mode
+	TRect NativeRect() const { return TRect(TPoint(0, 0), iCoeEnv->ScreenDevice()->SizeInPixels()); }
 	void ConstructL()
 		{
 		BaseConstructL(EAknEnableSkin);
-		// (UseNativeMode() is not called: with the native screen mode now loaded by the window server (wsini modes 1 and 2) switching the
-		// application's mode after CONE created its window group left Home blank; native Home needs the mode chosen before that group exists)
+		UseNativeMode(*iCoeEnv->ScreenDevice());
 		// the shell draws its own bars: no Avkon status pane, no softkey bar
 		if (StatusPane())
 			StatusPane()->MakeVisible(EFalse);
 		if (Cba())
 			Cba()->MakeVisible(EFalse);
 		iView = new (ELeave) CEtHomeContainer;
-		iView->ConstructL(ApplicationRect());
+		iView->ConstructL(NativeRect());
 		AddToStackL(iView);
 		// The Menu key. Symbian^3's cap server captures it at priority 0 and toggles between the idle application and its
 		// application menu (matrixmenu): with Home as the idle application, a press while Home is in front opens that menu. Home
@@ -3495,11 +4654,22 @@ public:
 		const TUint32 KPSIdlePhase1OkKey = 0x43;
 		TInt ir = RProperty::Set(KPSUidStartupCat, KPSIdlePhase1OkKey, 101);
 		RDebug::Printf("PH: [etesianhome] idle phase 1 ok published: %d", ir);
+		// the Events page lists new messages and missed calls: the system's notes about them stay away (read by the notifier's server)
+		ir = RProperty::Define(KEtesianHomeUid, 0x4E4F5445, RProperty::EInt, TSecurityPolicy(TSecurityPolicy::EAlwaysPass), TSecurityPolicy(ECapabilityWriteDeviceData));
+		if (ir == KErrNone || ir == KErrAlreadyExists)
+			ir = RProperty::Set(KEtesianHomeUid, 0x4E4F5445, 1);
+		RDebug::Printf("PH: [etesianhome] notifications are shown here: %d", ir);
 		// the edge gestures (on by default, the N9's own behaviour): they act while Home is in the background
 		TRAPD(ee, iEdges = CEtEdges::NewL(*this, iCoeEnv->RootWin().Identifier()));
 		RDebug::Printf("PH: [etesianhome] edge gestures: %d", ee);
 		TRAPD(le, iLock = CEtLock::NewL(*this));
 		RDebug::Printf("PH: [etesianhome] lock screen layer: %d", le);
+		TRAPD(be, iBanner = CEtBanner::NewL(*this));
+		RDebug::Printf("PH: [etesianhome] banner: %d", be);
+		TRAPD(ve, iVolumeBar = CEtVolume::NewL(*this));
+		RDebug::Printf("PH: [etesianhome] volume bar: %d", ve);
+		TRAPD(pe, iPower = CEtPower::NewL(*this, *this, KEtesianHomeUid));
+		RDebug::Printf("PH: [etesianhome] power menu: %d", pe);
 		iView->SetStatusActions(this);
 		}
 	// ---- MEtEdgeActions: what the edge swipes do
@@ -3551,9 +4721,35 @@ public:
 			}
 		}
 	void StatusLock() { if (iLock) iLock->Lock(); }
+	void PowerLock() { StatusLock(); }
+	void PowerCall()
+		{
+		if (iLock && iLock->Shown())
+			iLock->Unlock();
+		if (iView)
+			iView->LaunchUid(TUint32(KEtesianPhoneUid));
+		}
+	void NewEvent(CEtEvent::TKind aKind, const TDesC& aTitle, const TDesC& aText, TInt aIcon)
+		{
+		if (iLock && iLock->Shown())
+			iLock->Renew();						// a card of the lock screen tells it
+		else if (iBanner)
+			iBanner->Show(aKind, aTitle, aText, aIcon);
+		}
+	void BannerTouched(CEtEvent::TKind aKind) { if (iView) iView->EventsOpen(aKind); }
+	void BannerIcon(CBitmapContext& aGc, CEtEvent::TKind aKind, const TRect& aR) { if (iView) iView->EventsIcon(aGc, aKind, aR); }
+	TInt BannerMode(CWsScreenDevice& aDevice)
+		{
+		UseNativeMode(aDevice);
+		return aDevice.CurrentScreenMode();
+		}
 	void LockRefresh() { if (iView) iView->RefreshEvents(); }
 	TInt LockCardCount() { return iView ? iView->LockCardCount() : 0; }
 	void LockCard(TInt aI, TDes& aTitle, TDes& aSub) { if (iView) iView->LockCard(aI, aTitle, aSub); }
+	void LockCardIcon(CBitmapContext& aGc, TInt aI, const TRect& aR) { if (iView) iView->LockCardIcon(aGc, aI, aR); }
+	void LockNext(TDes& aText) { aText.Zero(); if (iView) iView->LockNext(aText); }
+	CEtMusic* LockMusic() { return iView ? iView->Music() : NULL; }
+	void MusicChanged() { if (iLock && iLock->Shown()) iLock->Renew(); }
 	void HandleForegroundEventL(TBool aForeground)
 		{
 		CAknAppUi::HandleForegroundEventL(aForeground);
@@ -3590,6 +4786,9 @@ public:
 		}
 	~CEtHomeAppUi()
 		{
+		delete iBanner;
+		delete iVolumeBar;
+		delete iPower;
 		delete iLock;
 		delete iEdges;
 		if (iMenuKey >= 0)
@@ -3604,7 +4803,10 @@ public:
 		if (aType == KEikDynamicLayoutVariantSwitch && iEdges)
 			iEdges->Relayout();
 		if (aType == KEikDynamicLayoutVariantSwitch && iView)
-			iView->Relayout(ApplicationRect());
+			{
+			UseNativeMode(*iCoeEnv->ScreenDevice());
+			iView->Relayout(NativeRect());
+			}
 		else if (aType == KAknsMessageSkinChange && iView)
 			iView->SkinChanged();		// another theme: the app icons come from the active skin
 		}
@@ -3613,6 +4815,9 @@ private:
 	TInt iMenuKey = -1;
 	CEtEdges* iEdges = NULL;
 	CEtLock* iLock = NULL;
+	CEtBanner* iBanner = NULL;
+	CEtVolume* iVolumeBar = NULL;
+	CEtPower* iPower = NULL;
 	};
 
 class CEtHomeDocument : public CAknDocument
