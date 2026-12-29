@@ -13,7 +13,7 @@ RESOURCE TBUF r_default_document_name { buf = ""; }
 
 RESOURCE EIK_APP_INFO
 	{
-	cba = R_AVKON_SOFTKEYS_EXIT;
+	cba = R_AVKON_SOFTKEYS_EMPTY;
 	}
 
 RESOURCE LOCALISABLE_APP_INFO r_etesianshell_localisable_app_info

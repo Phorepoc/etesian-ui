@@ -25,6 +25,8 @@
 #include <bitdev.h>
 #include <gdi.h>
 #include <w32std.h>
+#include "../etesianhome/etshapes.h"
+#include "../etesianhome/etnative.h"
 
 const TUid KEtesianShellUid = { 0xE7016B52 };
 const TUid KDevMenuRepo = { 0xE7015A01 };
@@ -214,11 +216,18 @@ class CEtShellContainer : public CCoeControl
 public:
 	void ConstructL(const TRect& aRect)
 		{
+		iShapes = new (ELeave) CEtShapes;
 		CreateWindowL();
 		SetRect(aRect);
 		Window().SetPointerGrab(ETrue);
 		ReadCurrent();
 		ActivateL();
+		}
+	~CEtShellContainer() { delete iShapes; }
+	void Relayout(const TRect& aRect)
+		{
+		SetRect(aRect);
+		DrawNow();
 		}
 	void ReadCurrent()
 		{
@@ -278,6 +287,9 @@ public:
 			case EKeyDevice3:
 				Activate(iSel);
 				return EKeyWasConsumed;
+			case EKeyEscape:
+				Leave();
+				return EKeyWasConsumed;
 			default:
 				return EKeyWasNotConsumed;
 			}
@@ -288,6 +300,11 @@ public:
 		{
 		if (aE.iType == TPointerEvent::EButton1Up)
 			{
+			if (BackRect().Contains(aE.iPosition))
+				{
+				Leave();
+				return;
+				}
 			TInt row = RowAt(aE.iPosition);
 			if (row >= 0)
 				{
@@ -393,6 +410,8 @@ public:
 		const TInt top = Sc(56), rh = Rect().Width() > Rect().Height() ? Sc(27) : Sc(44), gap = Sc(3);
 		return TRect(Sc(11), top + aRow * (rh + gap), Rect().Width() - Sc(11), top + aRow * (rh + gap) + rh);
 		}
+	TRect BackRect() const { return TRect(TPoint(Sc(11), Rect().Height() - Sc(36)), TSize(Sc(32), Sc(32))); }
+	void Leave() { iEikonEnv->EikAppUi()->HandleCommandL(EEikCmdExit); }
 	TInt RowAt(const TPoint& aP) const
 		{
 		for (TInt i = 0; i < ERowCount; i++)
@@ -419,6 +438,7 @@ public:
 		TRAP_IGNORE(MakeLitL(iBtn, iBtnMask, r.Width(), r.Height(), r.Height() * 21 / 100, 2, 0x1C1C1C, 0x101010, 0x080808, 0x393839, 0x393839));
 		TRAP_IGNORE(MakeLitL(iBtnAct, iBtnActMask, r.Width(), r.Height(), r.Height() * 21 / 100, 2, 0x2A5BA8, 0x1F4684, 0x143262, 0x6C9CE0, 0x143262));
 		TRAP_IGNORE(MakeRingL(iRing, iRingMask, r.Width(), r.Height(), 2.0, 0x4591FF));
+		TRAP_IGNORE(MakeLitL(iBack, iBackMask, BackRect().Width(), BackRect().Height(), 0, ETrue, 0x2A2A2A, KNoMid, 0x080808, 0x505050, 0x393839));
 		}
 	void Draw(const TRect&) const
 		{
@@ -492,10 +512,14 @@ public:
 			msg.Format(_L("Not saved (error %d)"), iResult);
 		else
 			msg.Copy(_L("Pick a row. Takes effect at the next start."));
-		const TRect mr(Sc(11), RowRect(ERowRestart).iBr.iY + Sc(2), w, RowRect(ERowRestart).iBr.iY + Sc(2) + small->HeightInPixels() + Sc(4));
+		const TRect b = BackRect(), mr(b.iBr.iX + Sc(11), b.iTl.iY, w - Sc(11), b.iBr.iY);
 		gc.UseFont(small);
 		gc.DrawText(msg, mr, (mr.Height() + small->AscentInPixels() - small->DescentInPixels()) / 2, CGraphicsContext::ELeft);
 		gc.DiscardFont();
+		gc.BitBltMasked(b.iTl, &iBack, TRect(TPoint(0, 0), b.Size()), &iBackMask, ETrue);
+		const TPoint mid(b.iTl.iX + b.Width() * 4 / 10, b.iTl.iY + b.Height() / 2);
+		iShapes->Line(gc, TPoint(b.iTl.iX + b.Width() * 6 / 10, b.iTl.iY + b.Height() / 4), mid, Sc(2), TRgb(255, 255, 255));
+		iShapes->Line(gc, mid, TPoint(b.iTl.iX + b.Width() * 6 / 10, b.iTl.iY + b.Height() * 3 / 4), Sc(2), TRgb(255, 255, 255));
 		iCoeEnv->ScreenDevice()->ReleaseFont(title);
 		iCoeEnv->ScreenDevice()->ReleaseFont(body);
 		iCoeEnv->ScreenDevice()->ReleaseFont(btn);
@@ -503,7 +527,8 @@ public:
 		}
 	void SetDone() { iDone = ETrue; }
 private:
-	CFbsBitmap iBtn, iBtnMask, iBtnAct, iBtnActMask, iRing, iRingMask;
+	CFbsBitmap iBtn, iBtnMask, iBtnAct, iBtnActMask, iRing, iRingMask, iBack, iBackMask;
+	CEtShapes* iShapes = NULL;
 	TBuf<32> iCurrent;
 	TInt iSel = 0;
 	TInt iResult = 0;
@@ -516,9 +541,21 @@ public:
 	void ConstructL()
 		{
 		BaseConstructL(EAknEnableSkin);
+		Native();
+		if (StatusPane())
+			StatusPane()->MakeVisible(EFalse);
 		iView = new (ELeave) CEtShellContainer;
-		iView->ConstructL(ClientRect());
+		iView->ConstructL(NativeRect());
 		AddToStackL(iView);
+		}
+	void HandleResourceChangeL(TInt aType)
+		{
+		CAknAppUi::HandleResourceChangeL(aType);
+		if (aType == KEikDynamicLayoutVariantSwitch && iView)
+			{
+			Native();
+			iView->Relayout(NativeRect());
+			}
 		}
 	~CEtShellAppUi()
 		{
@@ -532,6 +569,14 @@ public:
 			Exit();
 		}
 private:
+	// this program also runs under the other shell: nothing is changed where the display has one size only
+	void Native()
+		{
+		CWsScreenDevice& dev = *iCoeEnv->ScreenDevice();
+		if (NativeMode(dev) != dev.CurrentScreenMode())
+			UseNativeMode(dev);
+		}
+	TRect NativeRect() const { return TRect(TPoint(0, 0), iCoeEnv->ScreenDevice()->SizeInPixels()); }
 	CEtShellContainer* iView = NULL;
 	};
 
