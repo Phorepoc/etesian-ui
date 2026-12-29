@@ -3476,6 +3476,26 @@ public:
 				break;
 			}
 		}
+	// two touches on empty space one after the other lock the phone, where the settings say so (CenRep E7015A01 key 23)
+	void EmptyTap(const TPoint& aP)
+		{
+		const TUint now = User::NTickCount();
+		const TPoint d = aP - iEmptyAt;
+		const TBool second = iEmptyTime && now - iEmptyTime < 450 && Max(d.iX < 0 ? -d.iX : d.iX, d.iY < 0 ? -d.iY : d.iY) < Sc(32);
+		iEmptyAt = aP;
+		iEmptyTime = second ? 0 : now;
+		if (!second)
+			return;
+		TInt on = 0;
+		CRepository* r = NULL;
+		TRAPD(e, r = CRepository::NewL(TUid::Uid(0xE7015A01)));
+		if (e == KErrNone && r && r->Get(23, on) != KErrNone)
+			on = 0;
+		delete r;
+		RDebug::Printf("PH: [etesianhome] double tap on empty space: %d", on);
+		if (on)
+			MenuLock();
+		}
 	void HandleTap(const TPoint& aP)
 		{
 		if (aP.iY < iStatusH)
@@ -3538,6 +3558,8 @@ public:
 					iScroll = MaxScroll();
 				DrawNow();
 				}
+			else if (!iEditEv)
+				EmptyTap(aP);
 			return;
 			}
 		const TInt hit = HitTest(aP);
@@ -3546,6 +3568,8 @@ public:
 			OpenFolder(0);		// beside everything: it closes
 			DrawNow();
 			}
+		else if (hit < 0 && iDownHit < 0)
+			EmptyTap(aP);
 		if (hit < 0 || hit != iDownHit)
 			return;
 		iSel = hit;
@@ -3703,6 +3727,8 @@ private:
 	TInt iPage = EPageApps;
 	TInt iScroll = 0, iSel = -1, iDownScroll = 0, iDownHit = -1;
 	TPoint iDownPos;
+	TPoint iEmptyAt;			// the last touch on empty space, and when (0 = none)
+	TUint iEmptyTime = 0;
 	TBool iDragging = EFalse, iSwiping = EFalse, iMenuLong = EFalse, iEdit = EFalse, iHeld = EFalse;
 	TInt iCardLeft = 0;
 	TInt iCardLevel = 0;		// the Open apps zoom level set by a pinch or the keys 1..4 (0 = the default for the orientation)
