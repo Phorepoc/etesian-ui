@@ -29,6 +29,11 @@ GLYPHS = {
     "pause": [("fill", "M6,19h4V5H6v14zM14,5v14h4V5h-4z")],
     "next": [("fill", "M6,18l8.5,-6L6,6v12zM16,6v12h2V6h-2z")],
     "music": [("fill", "M12,3v10.55c-0.59,-0.34 -1.27,-0.55 -2,-0.55 -2.21,0 -4,1.79 -4,4c0,2.21 1.79,4 4,4 2.21,0 4,-1.79 4,-4V7h4V3h-6z")],
+    # mobile data: up and down
+    "data": [("stroke", "M8,20V6M3.5,10.5L8,6l4.5,4.5M16,4v14M11.5,13.5L16,18l4.5,-4.5")],
+    # a phone and the small screen in its lower corner
+    "hand": [("stroke", "M7.5,2.5h9a1.5,1.5 0,0 1,1.5 1.5v16a1.5,1.5 0,0 1,-1.5 1.5h-9a1.5,1.5 0,0 1,-1.5 -1.5v-16a1.5,1.5 0,0 1,1.5 -1.5z"),
+             ("fill", "M10.5,11h5.5v8.5h-5.5z")],
     # a screen and the arrow round its corner
     "rotate": [("stroke", "M4.5,9.5h7a1.5,1.5 0,0 1,1.5 1.5v9a1.5,1.5 0,0 1,-1.5 1.5h-7a1.5,1.5 0,0 1,-1.5 -1.5v-9a1.5,1.5 0,0 1,1.5 -1.5z"
                           "M11.5,4.5A8,8 0,0 1,19.5,12.5"),

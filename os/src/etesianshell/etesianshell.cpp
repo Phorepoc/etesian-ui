@@ -28,6 +28,7 @@
 #include <w32std.h>
 #include "../etesianhome/etshapes.h"
 #include "../etesianhome/etnative.h"
+#include "../etesianhome/ethand.h"
 
 const TUid KEtesianShellUid = { 0xE7016B52 };
 const TUid KDevMenuRepo = { 0xE7015A01 };
@@ -35,7 +36,7 @@ const TUint32 KKeyShellId = 10, KKeyShellTries = 11, KKeyShellNote = 12, KKeyOri
 // the additions (guide 01-principles 11): edge gestures are the N9's own, on by default (key 20: absent or 1 = on, 0 = off); "Back by swiping in" is
 // Disabled by default (key 21: 0 off, 1 left, 2 right). pheshellsel does not read them: Etesian Home does, whenever it goes to the background.
 const TUint32 KKeyEdgeGestures = 20, KKeyBackSwipe = 21, KKeySquircles = 22, KKeyDoubleTap = 23, KKeyWidgets = 24, KKeyStandby = 25;		// 23: two touches on empty space lock the phone, off by default
-enum { ERowEtesian = 0, ERowS3, ERowEdge, ERowBack, ERowSquircle, ERowTap, ERowWidgets, ERowStandby, ERowScreen, ERowRestart, ERowCount };
+enum { ERowEtesian = 0, ERowS3, ERowEdge, ERowBack, ERowSquircle, ERowTap, ERowWidgets, ERowStandby, ERowHand, ERowScreen, ERowRestart, ERowCount };		// ERowHand: only on displays that can do it
 // the theme hook (core's pheshelltheme.h, the same code pheshellsel's guard uses): Etesian's own theme is active while the Etesian shell is chosen;
 // the theme that was active before is kept (developer-menu repository keys 15 / 16) and put back when S^3 is chosen again or the guard falls back
 _LIT(KEtesianThemeName, "Etesian");
@@ -190,8 +191,8 @@ public:
 			return EKeyWasNotConsumed;
 		switch (aKey.iCode)
 			{
-			case EKeyUpArrow: if (iSel > 0) iSel--; break;
-			case EKeyDownArrow: if (iSel < ERowCount - 1) iSel++; break;
+			case EKeyUpArrow: if (iSel > 0) iSel -= iSel - 1 == ERowHand && !iHand ? 2 : 1; break;
+			case EKeyDownArrow: if (iSel < ERowCount - 1) iSel += iSel + 1 == ERowHand && !iHand ? 2 : 1; break;
 			case EKeyEnter:
 			case EKeyDevice3:
 				Activate(iSel);
@@ -234,6 +235,11 @@ public:
 			case ERowTap: SetKey(KKeyDoubleTap, DoubleTap() ? 0 : 1); break;
 			case ERowWidgets: SetKey(KKeyWidgets, Widgets() ? 0 : 1); break;
 			case ERowStandby: SetKey(KKeyStandby, StandbyScreen() ? 0 : 1); break;
+			case ERowHand:
+				SetKey(TEtHand::KKey, TEtHand::NextSize(TEtHand::Size()));
+				if (TEtHand::Now() > 0)
+					TEtHand::Set(TEtHand::Size());		// seen at once
+				break;
 			case ERowScreen: CycleOrientation(); break;
 			default: Restart(); break;
 			}
@@ -322,8 +328,11 @@ public:
 	TInt Sc(TInt aDp) const { const TInt u = Rect().Width() < Rect().Height() ? Rect().Width() : Rect().Height(); return (aDp * u + 160) / 320; }
 	TRect RowRect(TInt aRow) const
 		{
-		const TInt top = Sc(56), gap = Sc(3), rh = Min(Sc(44), (BackRect().iTl.iY - Sc(2) - top) / ERowCount - gap);
-		return TRect(Sc(11), top + aRow * (rh + gap), Rect().Width() - Sc(11), top + aRow * (rh + gap) + rh);
+		if (aRow == ERowHand && !iHand)
+			return TRect();
+		const TInt rows = iHand ? ERowCount : ERowCount - 1, at = iHand || aRow < ERowHand ? aRow : aRow - 1;
+		const TInt top = Sc(56), gap = Sc(3), rh = Min(Sc(44), (BackRect().iTl.iY - Sc(2) - top) / rows - gap);
+		return TRect(Sc(11), top + at * (rh + gap), Rect().Width() - Sc(11), top + at * (rh + gap) + rh);
 		}
 	TRect BackRect() const { return TRect(TPoint(Sc(11), Rect().Height() - Sc(36)), TSize(Sc(32), Sc(32))); }
 	void Leave() { iEikonEnv->EikAppUi()->HandleCommandL(EEikCmdExit); }
@@ -405,6 +414,8 @@ public:
 		for (TInt i = 0; i < ERowCount; i++)
 			{
 			const TRect r = RowRect(i);
+			if (r.IsEmpty())
+				continue;
 			gc.SetBrushStyle(CGraphicsContext::ENullBrush);
 			const TBool primary = i == ERowRestart;
 			gc.BitBltMasked(r.iTl, primary ? &iBtnAct : &iBtn, TRect(TPoint(0, 0), r.Size()), primary ? &iBtnActMask : &iBtnMask, ETrue);
@@ -430,6 +441,8 @@ public:
 				orient.Format(_L("Widgets view: %S"), Widgets() ? &KOn : &KOff);
 			else if (i == ERowStandby)
 				orient.Format(_L("Standby screen while charging: %S"), StandbyScreen() ? &KOn : &KOff);
+			else if (i == ERowHand)
+				orient.Format(_L("Single hand mode, size: %d %%"), TEtHand::Size());
 			else if (i == ERowBack)
 				{
 				const TInt b = BackSwipe();
@@ -471,6 +484,7 @@ private:
 	CEtShapes* iShapes = NULL;
 	TBuf<32> iCurrent;
 	TInt iSel = 0;
+	TBool iHand = TEtHand::Now() >= 0;		// this display can show the small picture of single hand mode
 	TInt iResult = 0;
 	TBool iDone = EFalse;
 	};

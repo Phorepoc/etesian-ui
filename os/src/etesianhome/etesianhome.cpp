@@ -77,6 +77,7 @@
 #include "etsheet.h"
 #include "etbanner.h"
 #include "etstandby.h"
+#include "ethand.h"
 
 const TUint32 KEtesianPhoneUid = 0xE7016B53;		// the dialler of this package
 const TUid KEtesianHomeUid = { 0xE7016B50 };
@@ -1579,6 +1580,12 @@ public:
 	TBool FieldThere() const { return Bar() && iField && iPage == (iPlacing ? EPageEvents : EPageApps) && !iStripOn && !iMenu->Visible() && !iSheet->Visible(); }
 	TInt CountComponentControls() const { return FieldThere() ? 1 : 0; }
 	CCoeControl* ComponentControl(TInt) const { return iField; }
+	// its text cursor is the window server's and would blink through whatever covers the field
+	void FieldFocus()
+		{
+		if (iField)
+			iField->SetFocus(FieldThere());
+		}
 	void OpenSearchL()
 		{
 		if (Bar())
@@ -2209,6 +2216,7 @@ public:
 			{
 			iMenu->Hide();
 			ShowApplications();
+			FieldFocus();
 			}
 		return !wasLong;
 		}
@@ -2219,6 +2227,7 @@ public:
 		self->iMenuLong = ETrue;
 		self->iMenu->Hide();
 		self->ShowOpenApps();
+		self->FieldFocus();
 		TApaTask me(CEikonEnv::Static()->WsSession());
 		me.SetWgId(self->iCoeEnv->RootWin().Identifier());
 		me.BringToForeground();
@@ -3201,6 +3210,7 @@ public:
 		iDragApp = -1;
 		iMusic->Check(iCoeEnv->WsSession());
 		iMenu->Show(TRect(0, iStatusH, iW, iH), iUnit * 256 / 320, faces, iBatt, iCharging);
+		FieldFocus();
 		}
 	void LaunchUid(TUint32 aUid)
 		{
@@ -3492,6 +3502,7 @@ public:
 			if (aType == EEventKey && aKey.iCode == EKeyEscape)
 				{
 				iMenu->Hide();
+				FieldFocus();
 				DrawNow();
 				}
 			return EKeyWasConsumed;
@@ -3682,6 +3693,8 @@ public:
 			{
 			if (iMenu->Pointer(aE))
 				DrawNow();
+			if (!iMenu->Visible())
+				FieldFocus();
 			return;
 			}
 		if (iSheet->Visible())
@@ -5118,6 +5131,8 @@ private:
 	void Show()
 		{
 		iShown = ETrue;
+		if (TEtHand::Now() > 0)
+			TEtHand::Set(0);			// a locked phone shows its whole screen
 		iWantStandby = StandbySetting();
 		iSrc.LockRefresh();
 		if (iSrc.LockMusic())

@@ -2,11 +2,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // etstatus.h -- the status menu: a tap on the status bar lets it down over the page. From the top: the profile (Silent, Beep, Ringing, where Ringing is
-// also the ringing volume), the volume, what the phone is connected with, the brightness of the display, and two buttons. The rows and their measures are
+// also the ringing volume), the volume, what the phone is connected with, a strip of switches, the brightness of the display, and two buttons. The rows and their measures are
 // those of the Etesian launcher's status menu, in dp of a 320 dp wide screen; a lying screen has two columns.
 //
-// A row's state stands under its name. A touch switches Bluetooth, flight mode and the turning of the screen; the internet connection and the battery
-// open the Control Panel. A row is only there when the device has the thing.
+// A row's state stands under its name. A touch switches Bluetooth; the internet connection and the battery open the Control Panel. The strip switches mobile
+// data (asks first, off, on), flight mode, the turning of the screen and single hand mode. A row or switch is only there when the device has the thing.
 #ifndef ETSTATUS_H
 #define ETSTATUS_H
 
@@ -22,9 +22,12 @@
 #include <mproengengine.h>
 #include <mproengprofile.h>
 #include <mproengtonesettings.h>
+#include <cmmanager.h>
+#include <cmgenconnsettings.h>
 #include "pheorient.h"
 #include "etshapes.h"
 #include "etmusic.h"
+#include "ethand.h"
 
 class MEtStatusMenu
 	{
@@ -141,6 +144,9 @@ public:
 		for (TInt r = EInternet; r <= EBattery; r++)
 			if (!iBox[r].IsEmpty())
 				Row(aGc, r);
+		for (TInt s = EData; s <= EHand; s++)
+			if (!iBox[s].IsEmpty())
+				Switch(aGc, s);
 		if (!iBox[EMusic].IsEmpty())
 			iMusic.Draw(aGc, iBox[EMusic], iUnit, Dp(40), *iFace[EName], *iFace[EState]);
 		if (!iBox[EBrightness].IsEmpty())
@@ -153,8 +159,8 @@ public:
 		}
 
 private:
-	enum TItem { ESilent, EBeep, ERinging, EVolume, EInternet, EBluetooth, EFlight, ERotate, EBattery, EMusic, EBrightness, ESettings, ELock, EItems, ENothing = -1 };
-	enum { EGlyphs = EBattery - EInternet + 1 };
+	enum TItem { ESilent, EBeep, ERinging, EVolume, EInternet, EBluetooth, EBattery, EData, EFlight, ERotate, EHand, EMusic, EBrightness, ESettings, ELock, EItems, ENothing = -1 };
+	enum { EGlyphs = EHand - EInternet + 1 };
 	enum { EGeneralId = 0, ESilentId = 1, EMeetingId = 2, EOfflineId = 5 };		// the profile engine's own
 	enum { KRingingSteps = 10, KVolumeSteps = 15 };
 
@@ -187,7 +193,7 @@ private:
 		y1 = y2 = Max(y1, y2) + Dp(12);
 		// a lying screen has no height to give away: the music takes the place of the battery, whose level is in the status bar as well
 		const TBool music = iMusic.There();
-		for (TInt r = EInternet; r <= EMusic; r++)
+		for (TInt r = EInternet; r <= EMusic; r = r == EBattery ? (TInt)EMusic : r + 1)
 			if (r == EMusic ? music : iThere[r - EInternet] && !(r == EBattery && music && wide))
 				{
 				TInt& y = wide && y2 < y1 ? y2 : y1;
@@ -205,7 +211,20 @@ private:
 			iBox[EBrightness] = TRect(TPoint(x1, y + label), TSize(aUnder.Width() - 2 * mar, bar));
 			y += label + bar;
 			}
-		y += Dp(14);
+		TInt switches = 0;
+		for (TInt s = EData; s <= EHand; s++)
+			switches += iThere[s - EInternet] ? 1 : 0;
+		if (switches)
+			{
+			// side by side over the whole width, the outer ones flush with the rows above
+			y += Dp(wide ? 4 : 10);
+			const TInt all = aUnder.Width() - 2 * mar, w = Min(all / switches, Dp(92));
+			for (TInt s = EData, n = 0; s <= EHand; s++)
+				if (iThere[s - EInternet])
+					iBox[s] = TRect(TPoint(x1 + n++ * (all - w) / Max(1, switches - 1), y), TSize(w, Dp(58)));
+			y += Dp(58);
+			}
+		y += Dp(wide ? 8 : 14);
 		const TInt bw = (aUnder.Width() - 2 * mar - gap) / 2, bh = Dp(40);
 		iBox[ESettings] = TRect(TPoint(x1, y), TSize(bw, bh));
 		iBox[ELock] = TRect(TPoint(x1 + bw + gap, y), TSize(bw, bh));
@@ -219,7 +238,7 @@ private:
 		const TInt size = Dp(24);
 		if (iGlyphSize == size)
 			return;
-		static const TText* const KNames[EGlyphs] = { _S("internet"), _S("bluetooth"), _S("flight"), _S("rotate"), _S("battery") };
+		static const TText* const KNames[EGlyphs] = { _S("internet"), _S("bluetooth"), _S("battery"), _S("data"), _S("flight"), _S("rotate"), _S("hand") };
 		for (TInt i = 0; i < EGlyphs; i++)
 			{
 			delete iGlyph[i];
@@ -261,6 +280,11 @@ private:
 		TInt pref = 0;
 		iThere[ERotate - EInternet] = RProperty::Get(KPheUikPSCategory, KPheUikPreferredOrientation, pref) == KErrNone;
 		iOrientation = PheStoredOrientation();
+		iData = -1;
+		TRAP_IGNORE(iData = DataL());
+		iThere[EData - EInternet] = iData >= 0;
+		iHand = TEtHand::Now();
+		iThere[EHand - EInternet] = iHand >= 0;
 		iThere[EBattery - EInternet] = iBattery >= 0;
 		}
 	static TUid KVolumeCategory() { return TUid::Uid(0xE70157A1); }		// the volume keys' service
@@ -288,6 +312,28 @@ private:
 			iNetwork.Copy(st.Int() == KErrNone && name.Length() ? TPtrC(name.Left(iNetwork.MaxLength())) : TPtrC(_L("Connected")));
 			}
 		mon.Close();
+		}
+	// the system's own setting, obeyed for every program: programs may use mobile data at once, have to ask, or not at all
+	static TInt DataL()
+		{
+		RCmManager m;
+		m.OpenLC();
+		TCmGenConnSettings s;
+		m.ReadGenConnSettingsL(s);
+		CleanupStack::PopAndDestroy();
+		return s.iCellularDataUsageHome;
+		}
+	static void SetDataL(TInt aUsage)
+		{
+		RCmManager m;
+		m.OpenLC();
+		TCmGenConnSettings s;
+		m.ReadGenConnSettingsL(s);
+		s.iCellularDataUsageHome = (TCmCellularDataUsage)aUsage;
+		// abroad it costs: there it always asks first
+		s.iCellularDataUsageVisitor = aUsage == ECmCellularDataUsageDisabled ? ECmCellularDataUsageDisabled : ECmCellularDataUsageConfirm;
+		m.WriteGenConnSettingsL(s);
+		CleanupStack::PopAndDestroy();
 		}
 	void ReadRingingL()
 		{
@@ -376,6 +422,16 @@ private:
 			if (r == KErrNone)
 				iBtOn = !iBtOn;
 			break;
+		case EData:
+			{
+			const TInt next = iData == ECmCellularDataUsageConfirm ? ECmCellularDataUsageDisabled
+				: (iData == ECmCellularDataUsageDisabled ? ECmCellularDataUsageAutomatic : ECmCellularDataUsageConfirm);
+			TRAP(r, SetDataL(next));
+			if (r == KErrNone)
+				iData = next;
+			RDebug::Printf("PH: [etesianhome] mobile data %d: %d", next, r);
+			break;
+			}
 		case EFlight:
 			{
 			// the Offline profile: the system switches the radios with it; the profile from before comes back afterwards
@@ -404,6 +460,11 @@ private:
 				}
 			break;
 			}
+		case EHand:
+			r = TEtHand::Set(iHand > 0 ? 0 : TEtHand::Size());
+			iHand = TEtHand::Now();
+			Hide();
+			break;
 		case EInternet:
 		case EBattery:
 		case ESettings:
@@ -488,16 +549,6 @@ private:
 			state.Set(iBtOn ? _L("On") : _L("Off"));
 			on = iBtOn;
 			break;
-		case EFlight:
-			name.Set(_L("Flight mode"));
-			on = iProfile == EOfflineId;
-			state.Set(on ? _L("On") : _L("Off"));
-			break;
-		case ERotate:
-			name.Set(_L("Screen"));
-			state.Set(iOrientation == EPheOrientAuto ? _L("Turns by itself") : (iOrientation == EPheOrientPortrait ? _L("Upright") : _L("On its side")));
-			on = iOrientation == EPheOrientAuto;
-			break;
 		default:
 			name.Set(_L("Battery"));
 			level.Format(_L("%d %%"), (iBattery + 1) * 100 / 8);
@@ -508,19 +559,53 @@ private:
 			break;
 			}
 		const TRect r = iBox[aItem];
-		const TInt tile = Dp(40), g = aItem - EInternet;
+		const TInt tile = Dp(40);
 		const TRect t(TPoint(r.iTl.iX, r.iTl.iY + (r.Height() - tile) / 2), TSize(tile, tile));
-		iShapes.Squircle(aGc, t, 0, on ? TRgb(0x4A, 0x9B, 0xFF) : TRgb(0x3A, 0x3A, 0x3A));
+		Tile(aGc, t, aItem, on);
+		const TInt x = t.iBr.iX + Dp(12), hn = iFace[EName]->HeightInPixels(), hs = iFace[EState]->HeightInPixels(), gap = Dp(2);
+		const TInt y = r.iTl.iY + (r.Height() - hn - gap - hs) / 2;
+		Text(aGc, *iFace[EName], name, TRect(x, y, r.iBr.iX, y + hn), TRgb(0xFF, 0xFF, 0xFF), CGraphicsContext::ELeft);
+		Text(aGc, *iFace[EState], state, TRect(x, y + hn + gap, r.iBr.iX, y + hn + gap + hs), TRgb(0xA0, 0xA0, 0xA0), CGraphicsContext::ELeft);
+		}
+	// one of the strip: the tile and a word under it, blue while it is on
+	void Switch(CBitmapContext& aGc, TInt aItem) const
+		{
+		TPtrC word;
+		TBool on = EFalse;
+		switch (aItem)
+			{
+		case EData:
+			on = iData == ECmCellularDataUsageAutomatic;
+			word.Set(on ? _L("Data on") : (iData == ECmCellularDataUsageDisabled ? _L("Data off") : _L("Data asks")));
+			break;
+		case EFlight:
+			on = iProfile == EOfflineId;
+			word.Set(_L("Flight mode"));
+			break;
+		case ERotate:
+			on = iOrientation == EPheOrientAuto;
+			word.Set(on ? _L("Turns") : (iOrientation == EPheOrientPortrait ? _L("Upright") : _L("Sideways")));
+			break;
+		default:
+			on = iHand > 0;
+			word.Set(_L("Single hand"));
+			break;
+			}
+		const TRect r = iBox[aItem];
+		const TInt tile = Dp(40);
+		Tile(aGc, TRect(TPoint(r.iTl.iX + (r.Width() - tile) / 2, r.iTl.iY), TSize(tile, tile)), aItem, on);
+		Text(aGc, *iFace[ELabel], word, TRect(r.iTl.iX, r.iTl.iY + tile + Dp(2), r.iBr.iX, r.iBr.iY), on ? TRgb(0xFF, 0xFF, 0xFF) : TRgb(0xA0, 0xA0, 0xA0), CGraphicsContext::ECenter);
+		}
+	void Tile(CBitmapContext& aGc, const TRect& t, TInt aItem, TBool aOn) const
+		{
+		const TInt g = aItem - EInternet, tile = t.Width();
+		iShapes.Squircle(aGc, t, 0, aOn ? TRgb(0x4A, 0x9B, 0xFF) : TRgb(0x3A, 0x3A, 0x3A));
 		if (iGlyph[g] && iGlyphMask[g])
 			{
 			const TSize s = iGlyph[g]->SizeInPixels();
 			aGc.SetBrushStyle(CGraphicsContext::ENullBrush);
 			aGc.BitBltMasked(TPoint(t.iTl.iX + (tile - s.iWidth) / 2, t.iTl.iY + (tile - s.iHeight) / 2), iGlyph[g], TRect(TPoint(0, 0), s), iGlyphMask[g], EFalse);
 			}
-		const TInt x = t.iBr.iX + Dp(12), hn = iFace[EName]->HeightInPixels(), hs = iFace[EState]->HeightInPixels(), gap = Dp(2);
-		const TInt y = r.iTl.iY + (r.Height() - hn - gap - hs) / 2;
-		Text(aGc, *iFace[EName], name, TRect(x, y, r.iBr.iX, y + hn), TRgb(0xFF, 0xFF, 0xFF), CGraphicsContext::ELeft);
-		Text(aGc, *iFace[EState], state, TRect(x, y + hn + gap, r.iBr.iX, y + hn + gap + hs), TRgb(0xA0, 0xA0, 0xA0), CGraphicsContext::ELeft);
 		}
 
 	MEtStatusMenu& iOwner;
@@ -535,7 +620,7 @@ private:
 	MProEngEngine* iProfiles = NULL;
 	CBTEngSettings* iBt = NULL;
 	TInt iProfile = EGeneralId, iBefore = EGeneralId, iRinging = 7;
-	TInt iVolume = -1, iBrightness = -1, iBattery = -1, iOrientation = 0;
+	TInt iVolume = -1, iBrightness = -1, iBattery = -1, iOrientation = 0, iHand = -1, iData = -1;
 	TBool iBtOn = EFalse, iOnline = EFalse, iCharging = EFalse;
 	TBool iThere[EGlyphs] = {};
 	TBuf<40> iNetwork;

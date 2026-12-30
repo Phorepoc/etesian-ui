@@ -8,7 +8,7 @@ TARGET			etesianhome.exe
 TARGETTYPE		exe
 UID				0x100039CE 0xE7016B50
 
-CAPABILITY		ReadDeviceData WriteDeviceData NetworkServices LocalServices ReadUserData WriteUserData UserEnvironment SwEvent
+CAPABILITY		ReadDeviceData WriteDeviceData NetworkServices NetworkControl LocalServices ReadUserData WriteUserData UserEnvironment SwEvent
 VENDORID		0
 EPOCHEAPSIZE	0x10000 0x1000000
 
@@ -32,6 +32,6 @@ MW_LAYER_SYSTEMINCLUDE
 LIBRARY			euser.lib apparc.lib apgrfx.lib cone.lib eikcore.lib eikcoctl.lib avkon.lib
 LIBRARY			efsrv.lib bafl.lib fbscli.lib gdi.lib ws32.lib bitgdi.lib aknskins.lib aknicon.lib centralrepository.lib msgs.lib etel3rdparty.lib phoneclient.lib aknnotify.lib hal.lib imageconversion.lib phegroupview.lib
 LIBRARY			etext.lib form.lib uiklaf.lib fepbase.lib akncapserverclient.lib mpxplaybackutility.lib mpxcommon.lib charconv.lib smcm.lib gsmu.lib sendas2.lib
-LIBRARY			profileengine.lib btengsettings.lib connmon.lib logcli.lib logwrap.lib calinterimapi.lib alarmclient.lib alarmshared.lib
+LIBRARY			cmmanager.lib profileengine.lib btengsettings.lib connmon.lib logcli.lib logwrap.lib calinterimapi.lib alarmclient.lib alarmshared.lib
 
 EPOCSTACKSIZE	0x8000
