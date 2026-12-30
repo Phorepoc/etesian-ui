@@ -111,7 +111,7 @@ static inline void MakeLitL(CFbsBitmap& aBmp, CFbsBitmap& aMask, TInt aW, TInt a
 		for (TInt x = 0; x < aW; x++)
 			{
 			m[y * strideM + x] = (TUint8)EtCover(outer, aW, aH, x, y);
-			*(TUint32*)(t + y * strideT + x * 4) = EtMix(col, rim, EtCover(inner, aW, aH, x, y));
+			*(TUint32*)(t + y * strideT + x * 4) = 0xFF000000 | EtMix(col, rim, EtCover(inner, aW, aH, x, y));		// opaque: a film behind the window must not shine through
 			}
 		}
 	aMask.UnlockHeap();

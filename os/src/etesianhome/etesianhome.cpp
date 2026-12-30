@@ -2249,7 +2249,7 @@ public:
 				{
 				TUint32* row = (TUint32*)(p + y * stride);
 				for (TInt x = 0; x < aW; x++)
-					row[x] = (row[x] >> 1) & 0x7F7F7F7F;
+					row[x] = 0xFF000000 | ((row[x] >> 1) & 0x7F7F7F);
 				}
 			dst->UnlockHeap();
 			}

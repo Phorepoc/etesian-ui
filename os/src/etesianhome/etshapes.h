@@ -119,7 +119,7 @@ private:
 		for (TInt y = 0; y < s.iHeight; y++)
 			for (TInt x = 0; x < s.iWidth; x++)
 				{
-				((TUint32*)(b + y * strideB))[x] = aColour;
+				((TUint32*)(b + y * strideB))[x] = 0xFF000000 | aColour;
 				if (outer)
 					{
 					a[y * strideM + x] = (TUint8)(EtCover(outer, aA, aB, x, y) - (aWidth ? EtCover(inner, aA, aB, x, y) : 0));

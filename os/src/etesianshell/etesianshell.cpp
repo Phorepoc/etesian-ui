@@ -114,7 +114,7 @@ static void MakeRingL(CFbsBitmap& aBmp, CFbsBitmap& aMask, TInt aW, TInt aH, TRe
 		for (TInt x = 0; x < aW; x++)
 			{
 			m[y * strideM + x] = (TUint8)(EtCover(outer, aW, aH, x, y) - EtCover(inner, aW, aH, x, y));
-			*(TUint32*)(t + y * strideT + x * 4) = aCol;
+			*(TUint32*)(t + y * strideT + x * 4) = 0xFF000000 | aCol;
 			}
 	aMask.UnlockHeap();
 	aBmp.UnlockHeap();
