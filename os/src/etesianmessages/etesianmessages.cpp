@@ -416,7 +416,7 @@ private:
 			Text(aGc, EFHead, iName.Length() ? TPtrC(iName) : TPtrC(iNumber), TRect(Sc(11), 0, k.iTl.iX - Sc(8), iHeadH), KRgbWhite);
 			Sign(aGc, k, EHandset, EtRgb(KEtAccent));
 			const TRect w = WriteRect();
-			iShapes->Fill(aGc, w, Sc(12), EtRgb(KEtField));
+			iShapes->Ends(aGc, w, Sc(22), 0, EtRgb(KEtField));
 			if (!FieldThere())
 				Text(aGc, EFBody, iWriting ? _L("") : _L("Write your message"), TRect(w.iTl.iX + Sc(14), w.iTl.iY, w.iBr.iX - Sc(14), w.iBr.iY), EtRgb(KEtFaint));
 			KeyGround(aGc, RightKey());
@@ -430,7 +430,7 @@ private:
 			if (iPage == ENew)
 				{
 				const TRect r = SearchRect();
-				iShapes->Fill(aGc, r, r.Height() / 2, EtRgb(KEtField));
+				iShapes->Ends(aGc, r, Sc(22), 0, EtRgb(KEtField));
 				if (!FieldThere())
 					Text(aGc, EFBody, iTo, TRect(r.iTl.iX + Sc(14), r.iTl.iY, r.iBr.iX - r.Height(), r.iBr.iY), KRgbWhite);
 				}

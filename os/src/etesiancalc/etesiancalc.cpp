@@ -265,7 +265,7 @@ private:
 			{
 			const TRect k = KeyRect(i);
 			if (i == iHeld)
-				iShapes->Fill(aGc, k, Sc(12), EtRgb(KEtField));
+				iShapes->Ends(aGc, k, k.Height() / 2, 0, EtRgb(KEtField));
 			const TUint c = At(i, Lying());
 			TBuf<2> s;
 			s.Append(c == '*' ? 0xD7 : c == '/' ? 0xF7 : c == '-' ? 0x2212 : c == 'n' ? 0xB1 : c == 'c' ? 'C' : c == '.' ? TUint(TLocale().DecimalSeparator()) : c);

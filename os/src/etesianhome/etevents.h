@@ -682,8 +682,8 @@ private:
 			if (aRow.iKind != CEtEvent::ECalendar)
 				{
 				const TRect c = ClearRect(r);
-				iShapes.Fill(aGc, c, c.Height() / 2, TRgb(0x2A, 0x2A, 0x2A));
-				iShapes.Outline(aGc, c, c.Height() / 2, Max(1, Dp(1)), TRgb(0x50, 0x50, 0x50));
+				iShapes.Ends(aGc, c, c.Height() / 2, 0, TRgb(0x2A, 0x2A, 0x2A));
+				iShapes.Ends(aGc, c, c.Height() / 2, Max(1, Dp(1)), TRgb(0x50, 0x50, 0x50));
 				Text(aGc, *iFace[EButton], _L("Clear"), c, white, CGraphicsContext::ECenter);
 				right = c.iTl.iX - Dp(10);
 				}
@@ -734,7 +734,7 @@ private:
 			{
 			const TInt h = Dp(20), w = Max(Dp(24), mw + 2 * Dp(7));
 			const TRect b(TPoint(r.iBr.iX - w, y + (ht - h) / 2), TSize(w, h));
-			iShapes.Fill(aGc, b, h / 2, accent);
+			iShapes.Ends(aGc, b, h / 2, 0, accent);
 			Text(aGc, *iFace[EHeader], meta, b, white, CGraphicsContext::ECenter);
 			Text(aGc, *iFace[ETitle], title, TRect(left, y, b.iTl.iX - Dp(6), y + ht), white);
 			}

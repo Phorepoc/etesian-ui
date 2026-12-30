@@ -29,8 +29,8 @@ protected:
 		{
 		const TRect r = WheelRect(aWheel);
 		const TInt cell = Cell(), mid = r.iTl.iY + cell, off = iTurning == aWheel ? iMoved : 0;
-		iShapes->Fill(aGc, r, Sc(12), EtRgb(KEtField));
-		iShapes->Fill(aGc, TRect(r.iTl.iX + Sc(4), mid, r.iBr.iX - Sc(4), mid + cell), Sc(10), EtRgb(aLit || iTurning == aWheel ? KEtHeld : KEtLine));
+		iShapes->Ends(aGc, r, Sc(22), 0, EtRgb(KEtField));
+		iShapes->Ends(aGc, TRect(r.iTl.iX + Sc(4), mid, r.iBr.iX - Sc(4), mid + cell), Sc(22), 0, EtRgb(aLit || iTurning == aWheel ? KEtHeld : KEtLine));
 		for (TInt i = -2; i <= 2; i++)
 			{
 			const TRect c(TPoint(r.iTl.iX, mid + i * cell + off), TSize(r.Width(), cell));

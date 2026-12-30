@@ -719,7 +719,7 @@ private:
 		{
 		if (iPage == ENotes)
 			{
-			iShapes->Fill(aGc, NotesRect(), Sc(12), EtRgb(KEtField));
+			iShapes->Ends(aGc, NotesRect(), Sc(22), 0, EtRgb(KEtField));
 			return;
 			}
 		if (iPage == EEntry)
@@ -754,7 +754,7 @@ private:
 			if (!r.Intersects(aStrip))
 				continue;
 			if (i == iSel || i == iHeld)
-				iShapes->Fill(aGc, TRect(r.iTl.iX + Sc(4), r.iTl.iY + Sc(2), r.iBr.iX - Sc(4), r.iBr.iY - Sc(2)), Sc(12), EtRgb(i == iHeld ? KEtHeld : KEtField));
+				iShapes->Ends(aGc, TRect(r.iTl.iX + Sc(4), r.iTl.iY + Sc(2), r.iBr.iX - Sc(4), r.iBr.iY - Sc(2)), Sc(22), 0, EtRgb(i == iHeld ? KEtHeld : KEtField));
 			TBuf<160> t;
 			if (iPage == ETodo)
 				{
@@ -804,9 +804,9 @@ private:
 			if (!There(p))
 				continue;
 			const TRect r = Part(p);
-			iShapes->Fill(aGc, r, Sc(12), EtRgb(p == iHeld ? KEtHeld : KEtField));
+			iShapes->Ends(aGc, r, Sc(22), 0, EtRgb(p == iHeld ? KEtHeld : KEtField));
 			if (p == iSel)
-				iShapes->Outline(aGc, r, Sc(12), Sc(2), EtRgb(KEtAccent));
+				iShapes->Ends(aGc, r, Sc(22), Sc(2), EtRgb(KEtAccent));
 			const TBool words = p <= EPlace;
 			const TInt x = r.iTl.iX + Sc(words ? 72 : 94);
 			static const TInt at[] = { ETitle, EPlace, EAllDay, ELength, EAlarm, ERepeat };

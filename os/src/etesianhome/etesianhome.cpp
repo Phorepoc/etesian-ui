@@ -1740,8 +1740,8 @@ public:
 		gc.SetBrushColor(TRgb(0, 0, 0));
 		// the grid scrolls away under the bar; on the Events page the bar stands in the place of the head
 		gc.DrawRect(TRect(0, iStatusH, iW, iPlacing ? Max(r.iBr.iY + Sc(4), EventsTop() - iScroll) : r.iBr.iY + Sc(4)));
-		iShapes->Fill(gc, r, r.Height() / 2, TRgb(0x26, 0x26, 0x26));
-		iShapes->Outline(gc, r, r.Height() / 2, Max(1, Sc(1)), TRgb(0x39, 0x38, 0x39));
+		iShapes->Ends(gc, r, r.Height() / 2, 0, TRgb(0x26, 0x26, 0x26));
+		iShapes->Ends(gc, r, r.Height() / 2, Max(1, Sc(1)), TRgb(0x39, 0x38, 0x39));
 		const TPoint c = e.Center();
 		const TInt d = Sc(5);
 		if (iReplyTo.Length())

@@ -299,7 +299,7 @@ private:
 			if (!r.Intersects(aStrip))
 				continue;
 			if (i == iSel || i == iHeld)
-				iShapes->Fill(aGc, TRect(r.iTl.iX + Sc(4), r.iTl.iY + Sc(2), r.iBr.iX - Sc(4), r.iBr.iY - Sc(2)), Sc(12), EtRgb(i == iHeld ? KEtHeld : KEtField));
+				iShapes->Ends(aGc, TRect(r.iTl.iX + Sc(4), r.iTl.iY + Sc(2), r.iBr.iX - Sc(4), r.iBr.iY - Sc(2)), Sc(22), 0, EtRgb(i == iHeld ? KEtHeld : KEtField));
 			const TTime there = i ? iWorld->There(iWorld->At(i - 1).iZone) : here;
 			TBuf<96> t;
 			TRAP_IGNORE(there.FormatL(t, _L("%-B%J%:1%T%+B")));
@@ -332,7 +332,7 @@ private:
 			if (r.iTl.iY >= aStrip.iBr.iY)
 				break;
 			if (i == iSel || i == iHeld)
-				iShapes->Fill(aGc, TRect(r.iTl.iX + Sc(4), r.iTl.iY + Sc(2), r.iBr.iX - Sc(4), r.iBr.iY - Sc(2)), Sc(12), EtRgb(i == iHeld ? KEtHeld : KEtField));
+				iShapes->Ends(aGc, TRect(r.iTl.iX + Sc(4), r.iTl.iY + Sc(2), r.iBr.iX - Sc(4), r.iBr.iY - Sc(2)), Sc(22), 0, EtRgb(i == iHeld ? KEtHeld : KEtField));
 			const TEtCity& c = iWorld->FoundAt(i);
 			Text(aGc, EFRow, c.iName, TRect(r.iTl.iX + Sc(14), r.iTl.iY + Sc(9), r.iBr.iX - Sc(14), r.iTl.iY + Sc(30)), KRgbWhite);
 			Text(aGc, EFSum, c.iLand, TRect(r.iTl.iX + Sc(14), r.iTl.iY + Sc(30), r.iBr.iX - Sc(14), r.iTl.iY + Sc(48)), EtRgb(KEtDim));
@@ -503,7 +503,7 @@ private:
 				continue;
 			const TEtAlarm& a = iAlarms->At(i);
 			if (i == iSel || i == iHeld)
-				iShapes->Fill(aGc, TRect(r.iTl.iX + Sc(4), r.iTl.iY + Sc(2), r.iBr.iX - Sc(4), r.iBr.iY - Sc(2)), Sc(12), EtRgb(i == iHeld ? KEtHeld : KEtField));
+				iShapes->Ends(aGc, TRect(r.iTl.iX + Sc(4), r.iTl.iY + Sc(2), r.iBr.iX - Sc(4), r.iBr.iY - Sc(2)), Sc(22), 0, EtRgb(i == iHeld ? KEtHeld : KEtField));
 			DrawSwitch(aGc, SwitchRect(r), a.iOn);
 			TBuf<96> t;
 			Clock(a.iMinute, t);
@@ -529,9 +529,9 @@ private:
 		for (TInt p = ERepeat; p <= ELabel; p++)
 			{
 			const TRect r = Part(p);
-			iShapes->Fill(aGc, r, Sc(12), EtRgb(p == iHeld ? KEtHeld : KEtField));
+			iShapes->Ends(aGc, r, Sc(22), 0, EtRgb(p == iHeld ? KEtHeld : KEtField));
 			if (p == iSel)
-				iShapes->Outline(aGc, r, Sc(12), Sc(2), EtRgb(KEtAccent));
+				iShapes->Ends(aGc, r, Sc(22), Sc(2), EtRgb(KEtAccent));
 			Text(aGc, EFSum, p == ERepeat ? _L("Repeat") : _L("Label"), TRect(r.iTl.iX + Sc(14), r.iTl.iY, r.iTl.iX + Sc(84), r.iBr.iY), EtRgb(KEtDim));
 			const TPtrC v = p == ERepeat ? Repeat(iNow.iRepeat) : iNow.iLabel.Length() ? TPtrC(iNow.iLabel) : TPtrC(_L("Alarm"));
 			if (p == ERepeat || !iField)
@@ -542,8 +542,8 @@ private:
 		{
 		const TRect r = Part(aPart);
 		const TInt cell = Cell(), mid = r.iTl.iY + cell, h = iNow.iMinute / 60, m = iNow.iMinute % 60, off = iTurning == aPart ? iMoved : 0;
-		iShapes->Fill(aGc, r, Sc(12), EtRgb(KEtField));
-		iShapes->Fill(aGc, TRect(r.iTl.iX + Sc(4), mid, r.iBr.iX - Sc(4), mid + cell), Sc(10), EtRgb(iSel == aPart || iTurning == aPart ? KEtHeld : KEtLine));
+		iShapes->Ends(aGc, r, Sc(22), 0, EtRgb(KEtField));
+		iShapes->Ends(aGc, TRect(r.iTl.iX + Sc(4), mid, r.iBr.iX - Sc(4), mid + cell), Sc(22), 0, EtRgb(iSel == aPart || iTurning == aPart ? KEtHeld : KEtLine));
 		const TBool half = TLocale().TimeFormat() == ETime12;
 		for (TInt i = -2; i <= 2; i++)
 			{

@@ -538,8 +538,8 @@ private:
 		}
 	void Button(CBitmapContext& aGc, const TRect& aR, const TDesC& aText) const
 		{
-		iShapes.Fill(aGc, aR, aR.Height() / 2, TRgb(0x2A, 0x2A, 0x2A));
-		iShapes.Outline(aGc, aR, aR.Height() / 2, Max(1, Dp(1)), TRgb(0x50, 0x50, 0x50));
+		iShapes.Ends(aGc, aR, aR.Height() / 2, 0, TRgb(0x2A, 0x2A, 0x2A));
+		iShapes.Ends(aGc, aR, aR.Height() / 2, Max(1, Dp(1)), TRgb(0x50, 0x50, 0x50));
 		Text(aGc, *iFace[EButton], aText, aR, TRgb(0xFF, 0xFF, 0xFF), CGraphicsContext::ECenter);
 		}
 	void Row(CBitmapContext& aGc, TInt aItem) const

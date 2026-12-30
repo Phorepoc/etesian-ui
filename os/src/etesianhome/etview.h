@@ -284,7 +284,7 @@ protected:
 	void Ground(CBitmapContext& aGc, TInt aRow, const TRect& aR) const
 		{
 		if (aRow == iSel || aRow == iHeld)
-			iShapes->Fill(aGc, TRect(Sc(4), aR.iTl.iY + Sc(2), iW - Sc(4), aR.iBr.iY - Sc(2)), Sc(12), EtRgb(aRow == iHeld ? KEtHeld : KEtField));
+			iShapes->Ends(aGc, TRect(Sc(4), aR.iTl.iY + Sc(2), iW - Sc(4), aR.iBr.iY - Sc(2)), Sc(22), 0, EtRgb(aRow == iHeld ? KEtHeld : KEtField));
 		}
 	// a rule with a word at its right end, above a group
 	void Rule(CBitmapContext& aGc, const TDesC& aText, TInt aY, TInt aH) const
@@ -297,7 +297,7 @@ protected:
 	void SearchField(CBitmapContext& aGc, TBool aOpen) const
 		{
 		const TRect r = SearchRect(), e = SearchEnd();
-		iShapes->Fill(aGc, r, r.Height() / 2, EtRgb(KEtField));
+		iShapes->Ends(aGc, r, Sc(22), 0, EtRgb(KEtField));
 		if (!aOpen)
 			Text(aGc, EFBody, _L("Search"), TRect(r.iTl.iX + Sc(14), r.iTl.iY, e.iTl.iX, r.iBr.iY), EtRgb(KEtFaint));
 		Sign(aGc, e, aOpen ? ECross : ESearch, EtRgb(KEtDim));
@@ -453,7 +453,7 @@ private:
 		if (iNote.Length())
 			{
 			const TRect r(b.iTl.iX + Sc(11), b.iBr.iY - Sc(40), b.iBr.iX - Sc(11), b.iBr.iY - Sc(6));
-			iShapes->Fill(gc, r, Sc(12), EtRgb(KEtLine));
+			iShapes->Ends(gc, r, Sc(22), 0, EtRgb(KEtLine));
 			Text(gc, EFBody, iNote, r, KRgbWhite, CGraphicsContext::ECenter);
 			}
 		self->TimeNote();

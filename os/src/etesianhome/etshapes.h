@@ -33,6 +33,10 @@ public:
 	void Fill(CBitmapContext& aGc, const TRect& aR, TInt aRadius, TRgb aColour) { Round(aGc, aR, aRadius, 0, aColour); }
 	void Outline(CBitmapContext& aGc, const TRect& aR, TInt aRadius, TInt aWidth, TRgb aColour) { Round(aGc, aR, aRadius, aWidth, aColour); }
 
+	// fields, buttons, counts and highlights (guide 05-shape): a squircle as tall as the shape, cut in half and pulled apart. A shape taller than twice aMost
+	// keeps the corners of one that tall. aWidth 0 = filled
+	void Ends(CBitmapContext& aGc, const TRect& aR, TInt aMost, TInt aWidth, TRgb aColour) { Round(aGc, aR, aMost, aWidth, aColour, ESquircle); }
+
 	// the superellipse of the design language, n = 2.8; aWidth 0 = filled
 	void Squircle(CBitmapContext& aGc, const TRect& aR, TInt aWidth, TRgb aColour)
 		{
@@ -158,11 +162,11 @@ private:
 		aGc.BitBltMasked(aAt, &aM.iBmp, aPart, &aM.iMask, ETrue);
 		}
 
-	void Round(CBitmapContext& aGc, const TRect& aR, TInt aRadius, TInt aWidth, TRgb aColour)
+	void Round(CBitmapContext& aGc, const TRect& aR, TInt aRadius, TInt aWidth, TRgb aColour, TKind aKind = ECorners)
 		{
 		const TInt w = aR.Width(), h = aR.Height();
 		const TInt r = Min(aRadius, Min(w, h) / 2);
-		const CMask* const m = r > 0 ? Mask(ECorners, r, 0, aWidth, aColour) : NULL;
+		const CMask* const m = r <= 0 ? NULL : aKind == ESquircle ? Mask(ESquircle, 2 * r, 2 * r, aWidth, aColour) : Mask(ECorners, r, 0, aWidth, aColour);
 		const TInt c = m ? r : 0;
 		aGc.SetPenStyle(CGraphicsContext::ENullPen);
 		aGc.SetBrushStyle(CGraphicsContext::ESolidBrush);

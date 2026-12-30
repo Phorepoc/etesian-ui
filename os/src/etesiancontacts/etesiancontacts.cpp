@@ -485,9 +485,9 @@ private:
 			{
 			const TRect r = SlotRect(i);
 			Text(aGc, EFSum, CEtBook::Label(i), TRect(r.iTl.iX + Sc(4), r.iTl.iY - Sc(18), r.iBr.iX, r.iTl.iY - Sc(1)), EtRgb(KEtFaint));
-			iShapes->Fill(aGc, r, Sc(12), EtRgb(KEtField));
+			iShapes->Ends(aGc, r, Sc(22), 0, EtRgb(KEtField));
 			if (i == iSlot)
-				iShapes->Outline(aGc, r, Sc(12), Max(1, Sc(1)), EtRgb(KEtAccent));
+				iShapes->Ends(aGc, r, Sc(22), Max(1, Sc(1)), EtRgb(KEtAccent));
 			if (i != iSlot || !FieldThere())
 				Text(aGc, EFBody, (*iTexts)[i], TRect(r.iTl.iX + Sc(14), r.iTl.iY, r.iBr.iX - Sc(14), r.iBr.iY), KRgbWhite);
 			}
@@ -495,7 +495,7 @@ private:
 	void DrawWriter(CBitmapContext& aGc) const
 		{
 		const TRect r = WriteRect();
-		iShapes->Fill(aGc, r, Sc(12), EtRgb(KEtField));
+		iShapes->Ends(aGc, r, Sc(22), 0, EtRgb(KEtField));
 		Text(aGc, EFSum, iNumber, TRect(r.iTl.iX + Sc(4), r.iBr.iY + Sc(4), r.iBr.iX, r.iBr.iY + Sc(24)), EtRgb(KEtFaint));
 		}
 	// the signs, lines with round ends
