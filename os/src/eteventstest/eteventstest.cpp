@@ -7,6 +7,7 @@
 #include <e32debug.h>
 #include <f32file.h>
 #include <logcli.h>
+#include <logview.h>
 #include <logwrap.h>
 #include <logwraplimits.h>
 #include <logwrap.rsg>
@@ -298,6 +299,47 @@ static void PeopleL(TInt aCount)
 	CleanupStack::PopAndDestroy(db);
 	}
 
+// "log": what the log engine finds with each filter ("logadd" stores one missed call before that)
+static void AskLogL(CLogClient& aLogs, TBool aType, TBool aDirection)
+	{
+	CLogViewEvent* const v = CLogViewEvent::NewL(aLogs);
+	CleanupStack::PushL(v);
+	CLogFilter* const f = CLogFilter::NewL();
+	CleanupStack::PushL(f);
+	TBuf<KLogMaxDirectionLength> missed;
+	const TInt got = aLogs.GetString(missed, R_LOG_DIR_MISSED);
+	if (aType)
+		f->SetEventType(KLogCallEventTypeUid);
+	if (aDirection)
+		f->SetDirection(missed);
+	CWaitFor* const w = new (ELeave) CWaitFor;
+	CleanupStack::PushL(w);
+	TBool some = v->SetFilterL(*f, w->iStatus);
+	RDebug::Print(_L("PH: [eteventstest] log: type %d, direction %d (%S, %d): any %d, count %d"), aType, aDirection, &missed, got, some, some ? v->CountL() : 0);
+	for (TInt i = 0; some && i < 4; i++)
+		{
+		w->WaitL();
+		const CLogEvent& e = v->Event();
+		TPtrC dir(e.Direction());
+		TPtrC number(e.Number());
+		RDebug::Print(_L("PH: [eteventstest] log:   id %d, type %x, %S, %S"), e.Id(), e.EventType().iUid, &dir, &number);
+		some = v->NextL(w->iStatus);
+		}
+	v->Cancel();
+	CleanupStack::PopAndDestroy(3, v);
+	}
+
+static void LogL(RFs& aFs, TBool aAdd)
+	{
+	CLogClient* const logs = CLogClient::NewL(aFs);
+	CleanupStack::PushL(logs);
+	if (aAdd)
+		CallL(*logs, _L("Anna Example"), _L("+495550101"));
+	for (TInt i = 0; i < 4; i++)
+		AskLogL(*logs, i & 1, i & 2);
+	CleanupStack::PopAndDestroy(logs);
+	}
+
 static void MainL()
 	{
 	CActiveScheduler* const as = new (ELeave) CActiveScheduler;
@@ -340,6 +382,12 @@ static void MainL()
 			r = ls.StartDocument(_L("C:\\Data\\Sounds\\track1.mp3"), id);
 		ls.Close();
 		RDebug::Printf("PH: [eteventstest] track opened: %d", r);
+		CleanupStack::PopAndDestroy(2, as);
+		return;
+		}
+	if (arg.FindF(_L("log")) >= 0)
+		{
+		LogL(fs, arg.FindF(_L("logadd")) >= 0);
 		CleanupStack::PopAndDestroy(2, as);
 		return;
 		}
