@@ -5600,9 +5600,28 @@ public:
 	void LockNext(TDes& aText) { aText.Zero(); if (iView) iView->LockNext(aText); }
 	CEtMusic* LockMusic() { return iView ? iView->Music() : NULL; }
 	void MusicChanged() { if (iLock && iLock->Shown()) iLock->Renew(); }
+	// The other half of the idle application's contract: is the home screen in front (KPSUidAiInformation / KActiveIdleState)? The
+	// stock idle application publishes it (aistate.cpp). The Phone application looks up contacts only after it has seen the home
+	// screen in front once: without this, calls show the number and never the name.
+	void PublishIdleState(TBool aForeground)
+		{
+		const TUid KPSUidAiInformation = { 0x101FD657 };
+		const TUint KActiveIdleState = 2;
+		enum { EBackground = 0, EForeground = 1, ENumberEntry = 2 };
+		TInt now = EBackground;
+		TInt r = RProperty::Get(KPSUidAiInformation, KActiveIdleState, now);
+		if (r == KErrNotFound)
+			RProperty::Define(KPSUidAiInformation, KActiveIdleState, RProperty::EInt, TSecurityPolicy(TSecurityPolicy::EAlwaysPass), TSecurityPolicy(ECapabilityWriteDeviceData));
+		else if (r == KErrNone && !aForeground && now == ENumberEntry)
+			return;									// the Phone application takes over a number being typed: its state stays
+		r = RProperty::Set(KPSUidAiInformation, KActiveIdleState, aForeground ? EForeground : EBackground);
+		if (r != KErrNone)
+			RDebug::Printf("PH: [etesianhome] idle state %d: %d", aForeground, r);
+		}
 	void HandleForegroundEventL(TBool aForeground)
 		{
 		CAknAppUi::HandleForegroundEventL(aForeground);
+		PublishIdleState(aForeground);
 		if (iView)
 			{
 			iView->WatchPreviews(!aForeground);
@@ -5636,6 +5655,7 @@ public:
 		if (type == EEventUser && *(TApaSystemEvent*)aEvent.EventData() == EApaSystemEventShutdown)
 			{
 			RDebug::Printf("PH: [etesianhome] asked to end");
+			PublishIdleState(EFalse);
 			RProcess().Terminate(KErrNone);
 			}
 		CAknAppUi::HandleWsEventL(aEvent, aDestination);
