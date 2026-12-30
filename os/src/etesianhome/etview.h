@@ -55,6 +55,7 @@ public:
 	~CEtView()
 		{
 		delete iGlideTimer;
+		delete iNoteTimer;
 		delete iLongTimer;
 		delete iRoll;
 		delete iField;
@@ -118,6 +119,7 @@ protected:
 		iRoll = new (ELeave) CEtRoll;
 		iGlideTimer = CEtFrames::NewL(CActive::EPriorityStandard);
 		iLongTimer = CPeriodic::NewL(CActive::EPriorityStandard);
+		iNoteTimer = CPeriodic::NewL(CActive::EPriorityStandard);
 		iSheet = new (ELeave) CEtSheet(*this, *iShapes);
 		CreateWindowL();
 		Window().SetPointerGrab(ETrue);
@@ -454,9 +456,29 @@ private:
 			iShapes->Fill(gc, r, Sc(12), EtRgb(KEtLine));
 			Text(gc, EFBody, iNote, r, KRgbWhite, CGraphicsContext::ECenter);
 			}
+		self->TimeNote();
 		gc.CancelClippingRect();
 		if (iSheet->Visible())
 			iSheet->Draw(gc);
+		}
+	// a note that has just been shown for the first time stays five seconds
+	void TimeNote()
+		{
+		if (iNote == iNoted)
+			return;
+		iNoted = iNote;
+		iNoteTimer->Cancel();
+		if (iNote.Length())
+			iNoteTimer->Start(5000000, 5000000, TCallBack(NoteGone, this));
+		}
+	static TInt NoteGone(TAny* aSelf)
+		{
+		CEtView* const v = (CEtView*)aSelf;
+		v->iNoteTimer->Cancel();
+		v->iNote.Zero();
+		v->iNoted.Zero();
+		v->DrawBand();
+		return EFalse;
 		}
 	TInt CountComponentControls() const { return FieldThere() ? 1 : 0; }
 	CCoeControl* ComponentControl(TInt) const { return iField; }
@@ -643,12 +665,14 @@ protected:
 	TInt iW = 0, iH = 0, iUnit = 0, iHeadH = 0, iToolH = 0, iPlate = 0, iBigPlate = 0, iTb = 0;
 	TInt iScroll = 0, iSel = -1, iHeld = -1;
 	TPoint iDown;
-	TBuf<64> iNote;			// what became of something; gone with the next touch
+	TBuf<64> iNote;			// what became of something; gone with the next touch, or after a few seconds
+	TBuf<64> iNoted;		// the one the time runs for
 
 private:
 	TEtFieldGround iGround;
 	CEtFrames* iGlideTimer = NULL;
 	CPeriodic* iLongTimer = NULL;
+	CPeriodic* iNoteTimer = NULL;
 	TEtGlide iGlide;
 	CFbsBitmap iPlateBmp, iPlateMask, iBigBmp, iBigMask, iKeyBmp, iKeyMask, iGoBmp, iGoMask;
 	TInt iFrom = 0;
