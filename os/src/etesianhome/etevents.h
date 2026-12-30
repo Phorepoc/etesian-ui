@@ -640,7 +640,7 @@ private:
 		aGc.SetBrushStyle(CGraphicsContext::ENullBrush);
 		aGc.SetPenStyle(CGraphicsContext::ESolidPen);
 		aGc.SetPenColor(aColour);
-		aGc.DrawText(t, aR, Base(aFont, aR.Height()), aAlign);
+		EtDrawText(aGc, aFont, t, aR, Base(aFont, aR.Height()), aAlign);
 		aGc.DiscardFont();
 		aGc.SetPenStyle(CGraphicsContext::ENullPen);
 		}

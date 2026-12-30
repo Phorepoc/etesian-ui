@@ -16,6 +16,14 @@
 #include "etfont.h"
 #include "etlit.h"
 
+// text on its line aBase below the top of a box. DrawText cuts at the box, and a box of the font's height is too low for the letters that reach furthest (the
+// foot of a g, an accent on a capital): the box grows by what the font needs, the line stays. For a brush that paints nothing
+static inline void EtDrawText(CBitmapContext& aGc, const CFont& aFont, const TDesC& aText, const TRect& aR, TInt aBase, CGraphicsContext::TTextAlign aAlign)
+	{
+	const TInt up = Max(0, aFont.FontMaxAscent() + 1 - aBase), down = Max(0, aBase + aFont.FontMaxDescent() + 1 - aR.Height());
+	aGc.DrawText(aText, TRect(aR.iTl.iX, aR.iTl.iY - up, aR.iBr.iX, aR.iBr.iY + down), aBase + up, aAlign);
+	}
+
 class CEtShapes : public CBase
 	{
 public:

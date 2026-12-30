@@ -232,7 +232,7 @@ private:
 		aGc.SetPenStyle(CGraphicsContext::ESolidPen);
 		aGc.SetPenColor(aColour);
 		aGc.UseFont(aFont);
-		aGc.DrawText(aText, aR, Baseline(aFont, aR), aAlign);
+		EtDrawText(aGc, *aFont, aText, aR, Baseline(aFont, aR), aAlign);
 		aGc.DiscardFont();
 		aGc.SetPenStyle(CGraphicsContext::ENullPen);
 		}

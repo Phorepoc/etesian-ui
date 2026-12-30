@@ -281,7 +281,7 @@ private:
 		aGc.SetBrushStyle(CGraphicsContext::ENullBrush);
 		aGc.SetPenStyle(CGraphicsContext::ESolidPen);
 		aGc.SetPenColor(Colour(aColour));
-		aGc.DrawText(t, aR, (aR.Height() - aFont->HeightInPixels()) / 2 + aFont->AscentInPixels(), aAlign);
+		EtDrawText(aGc, *aFont, t, aR, (aR.Height() - aFont->HeightInPixels()) / 2 + aFont->AscentInPixels(), aAlign);
 		aGc.DiscardFont();
 		aGc.SetPenStyle(CGraphicsContext::ENullPen);
 		}

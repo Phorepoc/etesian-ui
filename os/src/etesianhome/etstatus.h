@@ -159,6 +159,16 @@ public:
 		}
 
 private:
+	// the battery in percent: what the fuel gauge says, where the kernel has one; elsewhere only the eight steps of the battery sign are known
+	TInt Percent() const
+		{
+		enum { KPowerBattery = 0x5048 };		// phhal.h EPhHalPowerBattery: percent, charging, millivolts, external power
+		TInt gauge[4] = { -1, 0, 0, 0 };
+		TPckg<TInt[4]> answer(gauge);
+		if (UserSvr::HalFunction(EHalGroupPower, KPowerBattery, &answer, NULL) == KErrNone && gauge[0] >= 0 && gauge[0] <= 100)
+			return gauge[0];
+		return (iBattery + 1) * 100 / 8;
+		}
 	enum TItem { ESilent, EBeep, ERinging, EVolume, EInternet, EBluetooth, EBattery, EData, EFlight, ERotate, EHand, EMusic, EBrightness, ESettings, ELock, EItems, ENothing = -1 };
 	enum { EGlyphs = EHand - EInternet + 1 };
 	enum { EGeneralId = 0, ESilentId = 1, EMeetingId = 2, EOfflineId = 5 };		// the profile engine's own
@@ -498,7 +508,7 @@ private:
 		aGc.SetBrushStyle(CGraphicsContext::ENullBrush);
 		aGc.SetPenStyle(CGraphicsContext::ESolidPen);
 		aGc.SetPenColor(aColour);
-		aGc.DrawText(t, aR, Base(aFont, aR.Height()), aAlign);
+		EtDrawText(aGc, aFont, t, aR, Base(aFont, aR.Height()), aAlign);
 		aGc.DiscardFont();
 		aGc.SetPenStyle(CGraphicsContext::ENullPen);
 		}
@@ -551,9 +561,9 @@ private:
 			break;
 		default:
 			name.Set(_L("Battery"));
-			level.Format(_L("%d %%"), (iBattery + 1) * 100 / 8);
+			level.Format(_L("%d %%"), Percent());
 			if (iCharging)
-				level.Copy(_L("Charging"));
+				level.Append(_L(", charging"));
 			state.Set(level);
 			on = ETrue;
 			break;

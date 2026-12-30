@@ -268,7 +268,7 @@ protected:
 		aGc.SetPenStyle(CGraphicsContext::ESolidPen);
 		aGc.SetPenColor(aColour);
 		aGc.UseFont(iF[aFont]);
-		aGc.DrawText(t, aR, Baseline(iF[aFont], aR), aAlign);
+		EtDrawText(aGc, *iF[aFont], t, aR, Baseline(iF[aFont], aR), aAlign);
 		aGc.DiscardFont();
 		aGc.SetPenStyle(CGraphicsContext::ENullPen);
 		}
