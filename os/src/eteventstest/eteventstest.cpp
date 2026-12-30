@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // eteventstest -- test utility, not in the package: fills what the Events page lists. Three missed calls (two of them of one caller), two unread text
-// messages, one of them long, and three calendar entries of today, one for the whole day. "eteventstest clear" sets the number of missed calls to 0.
+// messages, one of them long, and three calendar entries of today, one for the whole day. "eteventstest clear" sets the number of missed calls to 0. "new N" sets
+// it to N; "logadd", "log" and "logclear" store one missed call, list what the event log finds with each filter, and empty the event log.
 #include <e32base.h>
 #include <e32debug.h>
 #include <f32file.h>
@@ -358,6 +359,26 @@ static void LogL(RFs& aFs, TBool aAdd)
 	CleanupStack::PopAndDestroy(logs);
 	}
 
+static void LogClearL(RFs& aFs)
+	{
+	CLogClient* const logs = CLogClient::NewL(aFs);
+	CleanupStack::PushL(logs);
+	CWaitFor* const w = new (ELeave) CWaitFor;
+	CleanupStack::PushL(w);
+	TTime now;
+	now.UniversalTime();
+	logs->ClearLog(now + TTimeIntervalDays(1), w->iStatus);
+	w->WaitL();
+	CleanupStack::PopAndDestroy(2, logs);
+	}
+
+static void NewL(TInt aNew)
+	{
+	CRepository* const repo = CRepository::NewLC(KLogsRepository);
+	User::LeaveIfError(repo->Set(KNewMissedCalls, aNew));
+	CleanupStack::PopAndDestroy(repo);
+	}
+
 static void MainL()
 	{
 	CActiveScheduler* const as = new (ELeave) CActiveScheduler;
@@ -400,6 +421,24 @@ static void MainL()
 			r = ls.StartDocument(_L("C:\\Data\\Sounds\\track1.mp3"), id);
 		ls.Close();
 		RDebug::Printf("PH: [eteventstest] track opened: %d", r);
+		CleanupStack::PopAndDestroy(2, as);
+		return;
+		}
+	if (arg.FindF(_L("logclear")) >= 0)
+		{
+		TRAPD(r, LogClearL(fs));
+		RDebug::Printf("PH: [eteventstest] log cleared: %d", r);
+		CleanupStack::PopAndDestroy(2, as);
+		return;
+		}
+	if (arg.FindF(_L("new")) == 0)
+		{
+		TInt n = 0;
+		TLex l(arg.Mid(3));
+		l.SkipSpace();
+		l.Val(n);
+		TRAPD(r, NewL(n));
+		RDebug::Printf("PH: [eteventstest] missed calls set to %d: %d", n, r);
 		CleanupStack::PopAndDestroy(2, as);
 		return;
 		}
