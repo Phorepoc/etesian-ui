@@ -2295,20 +2295,84 @@ public:
 			RDebug::Printf("PH: [etesianhome] preview of %d: leave %d (heap %d, free %d)", fg, e, User::Heap().Size(), left);
 			}
 		}
+	// a picture of the screen in the size of a card: whole, with black beside it when it lies and the card stands
+	CFbsBitmap* CardL(const CFbsBitmap& aSrc, TBool aDim)
+		{
+		const TSize s = aSrc.SizeInPixels();
+		if ((s.iWidth > s.iHeight) == (iPrevW > iPrevH))
+			return ScaledL(aSrc, iPrevW, iPrevH, aDim);
+		const TInt w = Min(iPrevW, iPrevH * s.iWidth / s.iHeight), h = Min(iPrevH, iPrevW * s.iHeight / s.iWidth);
+		CFbsBitmap* const part = ScaledL(aSrc, w, h, aDim);
+		CleanupStack::PushL(part);
+		CFbsBitmap* const card = new (ELeave) CFbsBitmap;
+		CleanupStack::PushL(card);
+		User::LeaveIfError(card->Create(TSize(iPrevW, iPrevH), EColor16MU));
+		CFbsBitmapDevice* const dev = CFbsBitmapDevice::NewL(card);
+		CleanupStack::PushL(dev);
+		CFbsBitGc* gc = NULL;
+		User::LeaveIfError(dev->CreateContext(gc));
+		gc->SetBrushStyle(CGraphicsContext::ESolidBrush);
+		gc->SetBrushColor(KRgbBlack);
+		gc->Clear();
+		gc->BitBlt(TPoint((iPrevW - w) / 2, (iPrevH - h) / 2), part);
+		delete gc;
+		CleanupStack::PopAndDestroy(dev);
+		CleanupStack::Pop(card);
+		CleanupStack::PopAndDestroy(part);
+		return card;
+		}
+	// looked at in 40 x 40 places
+	static TBool OneColour(const CFbsBitmap& aBmp)
+		{
+		const TSize s = aBmp.SizeInPixels();
+		TRgb first, c;
+		aBmp.GetPixel(first, TPoint(0, 0));
+		for (TInt y = 0; y < 40; y++)
+			for (TInt x = 0; x < 40; x++)
+				{
+				aBmp.GetPixel(c, TPoint(x * s.iWidth / 40, y * s.iHeight / 40));
+				if (c.Red() != first.Red() || c.Green() != first.Green() || c.Blue() != first.Blue())
+					return EFalse;
+				}
+		return ETrue;
+		}
 	void DoCaptureL(TInt aWgId)
 		{
 		CWsScreenDevice* sd = iCoeEnv->ScreenDevice();
 		CFbsBitmap* full = new (ELeave) CFbsBitmap;
 		CleanupStack::PushL(full);
-		User::LeaveIfError(full->Create(sd->SizeInPixels(), sd->DisplayMode()));
+		// the size of the mode in effect: an application that lies turns the screen, this shell's own mode stays upright
+		TPixelsAndRotation now;
+		sd->GetScreenModeSizeAndRotation(sd->CurrentScreenMode(), now);
+		const TSize size = now.iPixelSize.iWidth > 0 && now.iPixelSize.iHeight > 0 ? now.iPixelSize : sd->SizeInPixels();
+		User::LeaveIfError(full->Create(size, EColor16MAP));
 		TInt r = sd->CopyScreenToBitmap(full);
+		// where a film or a 3D picture lies behind the window the copy is transparent, with any colour: black
+		full->LockHeap();
+		TUint32* const px = full->DataAddress();
+		for (TInt i = full->DataSize() / 4 - 1; i >= 0; i--)
+			if (px[i] >> 24 == 0)
+				px[i] = 0xFF000000;
+		full->UnlockHeap();
 		RDebug::Printf("PH: [etesianhome] preview of wg %d: copy %d (%dx%d)", aWgId, r, full->SizeInPixels().iWidth, full->SizeInPixels().iHeight);
 		User::LeaveIfError(r);
+		if (OneColour(*full))
+			{
+			// nothing but the film: the card shows the program's icon
+			for (TInt i = iThumbs.Count() - 1; i >= 0; i--)
+				if (iThumbs[i]->iWgId == aWgId)
+					{
+					delete iThumbs[i];
+					iThumbs.Remove(i);
+					}
+			CleanupStack::PopAndDestroy(full);
+			return;
+			}
 		CEtThumb* t = new (ELeave) CEtThumb;
 		CleanupStack::PushL(t);
 		t->iWgId = aWgId;
-		t->iBmp = ScaledL(*full, iPrevW, iPrevH, EFalse);
-		t->iDim = ScaledL(*full, iPrevW, iPrevH, ETrue);
+		t->iBmp = CardL(*full, EFalse);
+		t->iDim = CardL(*full, ETrue);
 		for (TInt i = 0; i < iThumbs.Count(); i++)
 			if (iThumbs[i]->iWgId == aWgId)
 				{
