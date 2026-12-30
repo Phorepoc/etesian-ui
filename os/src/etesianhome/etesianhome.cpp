@@ -5548,6 +5548,12 @@ public:
 				}
 			return;
 			}
+		// the installer asks before it replaces the program and waits ten seconds for the answer; the shell selector starts Home again
+		if (type == EEventUser && *(TApaSystemEvent*)aEvent.EventData() == EApaSystemEventShutdown)
+			{
+			RDebug::Printf("PH: [etesianhome] asked to end");
+			RProcess().Terminate(KErrNone);
+			}
 		CAknAppUi::HandleWsEventL(aEvent, aDestination);
 		}
 	~CEtHomeAppUi()
