@@ -323,9 +323,8 @@ static void AskLogL(CLogClient& aLogs, TBool aType, TBool aDirection)
 		TPtrC dir(e.Direction());
 		TPtrC number(e.Number());
 		RDebug::Print(_L("PH: [eteventstest] log:   id %d, type %x, %S, %S"), e.Id(), e.EventType().iUid, &dir, &number);
-		some = v->NextL(w->iStatus);
+		some = i < 3 && v->NextL(w->iStatus);
 		}
-	v->Cancel();
 	CleanupStack::PopAndDestroy(3, v);
 	}
 
@@ -335,8 +334,27 @@ static void LogL(RFs& aFs, TBool aAdd)
 	CleanupStack::PushL(logs);
 	if (aAdd)
 		CallL(*logs, _L("Anna Example"), _L("+495550101"));
+	// the standard types: the server finds them by their UID in a sorted table
+	static const TInt32 KTypes[] = { 0x1000550D, 0x1000550E, 0x1000550F, 0x10005510, 0x10005511, 0x10005512, 0x10005513, 0x1000595E, 0x10007ACA };
+	for (TUint i = 0; i < sizeof(KTypes) / sizeof(KTypes[0]); i++)
+		{
+		CLogEventType* const t = CLogEventType::NewL();
+		CleanupStack::PushL(t);
+		t->SetUid(TUid::Uid(KTypes[i]));
+		CWaitFor* const w = new (ELeave) CWaitFor;
+		CleanupStack::PushL(w);
+		logs->GetEventType(*t, w->iStatus);
+		TRAPD(r, w->WaitL());
+		TPtrC d(t->Description());
+		RDebug::Print(_L("PH: [eteventstest] log: event type %x: %d, %S"), KTypes[i], r, &d);
+		CleanupStack::PopAndDestroy(2, t);
+		}
 	for (TInt i = 0; i < 4; i++)
-		AskLogL(*logs, i & 1, i & 2);
+		{
+		TRAPD(r, AskLogL(*logs, i & 1, i & 2));
+		if (r != KErrNone)
+			RDebug::Printf("PH: [eteventstest] log: filter %d: %d", i, r);
+		}
 	CleanupStack::PopAndDestroy(logs);
 	}
 

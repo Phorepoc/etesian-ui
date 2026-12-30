@@ -96,7 +96,11 @@ public:
 		TRAPD(m, ReadMessagesL());
 		TRAPD(c, ReadCalendarL());
 		if (!IsActive())
-			TRAP_IGNORE(AskCallsL());
+			{
+			TRAPD(l, AskCallsL());
+			if (l != KErrNone)
+				RDebug::Printf("PH: [etesianhome] missed calls: %d", l);
+			}
 		Build();
 		RDebug::Printf("PH: [etesianhome] events: %d calls, %d messages, %d mails (%d), %d of the calendar (%d)", Of(CEtEvent::EMissed), Of(CEtEvent::EMessage), Of(CEtEvent::EMail), m,
 			Of(CEtEvent::ECalendar), c);
