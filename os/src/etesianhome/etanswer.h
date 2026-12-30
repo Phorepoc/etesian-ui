@@ -55,6 +55,8 @@ public:
 			aNumber = h->FromAddress().Left(aNumber.MaxLength());
 			CleanupStack::PopAndDestroy(5, store);
 			}
+		if (e->Entry().iMtm == KUidMsgTypeSMS && !aNumber.Length())
+			aNumber = e->Entry().iDetails.Left(aNumber.MaxLength());			// as Etesian Messages names such a conversation
 		CleanupStack::PopAndDestroy(2, s);
 		}
 

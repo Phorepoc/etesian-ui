@@ -82,7 +82,7 @@ const TUid KEtesianHomeUid = { 0xE7016B50 };
 const TUid KLogsAppUid = { 0x101F4CD5 };
 const TUid KMessagesAppUid = { 0x100058C5 };
 const TUid KCalendarAppUid = { 0x10005901 };
-const TUid KEtesianClockUid = { 0xE7016B59 }, KEtesianCalendarUid = { 0xE7016B5B }, KMusicPlayerUid = { 0x102072C3 };
+const TUid KEtesianClockUid = { 0xE7016B59 }, KEtesianCalendarUid = { 0xE7016B5B }, KEtesianMessagesUid = { 0xE7016B58 }, KMusicPlayerUid = { 0x102072C3 };
 const TUid KCRUidLogs = { 0x101F874E };
 const TUint32 KLogsNewMissedCalls = 6;
 // the stock task switcher's exclusions (tsfswengine): the hidden-apps property, and apps that are never shown
@@ -274,7 +274,7 @@ class MEtStatusActions
 	{
 public:
 	virtual void StatusLock() = 0;
-	virtual void NewEvent(CEtEvent::TKind aKind, const TDesC& aTitle, const TDesC& aText, TInt aIcon) = 0;
+	virtual void NewEvent(CEtEvent::TKind aKind, TInt aId, const TDesC& aTitle, const TDesC& aText, TInt aIcon) = 0;
 	virtual void MusicChanged() = 0;
 	};
 
@@ -2701,12 +2701,29 @@ public:
 	void TellNew()
 		{
 		CEtEvent::TKind kind = CEtEvent::EMessage;
+		TInt id = 0;
 		TBuf<80> title;
 		TBuf<160> text;
-		if (iEv->TakeNew(kind, title, text) && iStatusAct && !(iShown && iPage == EPageEvents))
-			iStatusAct->NewEvent(kind, title, text, iEvSize);
+		if (iEv->TakeNew(kind, id, title, text) && iStatusAct && !(iShown && iPage == EPageEvents))
+			iStatusAct->NewEvent(kind, id, title, text, iEvSize);
 		}
-	void EventsOpen(CEtEvent::TKind aKind) { LaunchUid(aKind == CEtEvent::EMissed ? KLogsAppUid : (aKind == CEtEvent::ECalendar ? KCalendarAppUid : KMessagesAppUid)); }
+	// a text message opens its conversation, where the shell's own program is there; it knows neither multimedia messages nor mail
+	void EventsOpen(CEtEvent::TKind aKind, TInt aId)
+		{
+		TBuf<CEtAnswer::KNumber> from;
+		if (aKind == CEtEvent::EMessage && aId)
+			{
+			TRAP_IGNORE(iAnswer->SenderL(aId, from));
+			}
+		TBuf8<3 * CEtAnswer::KNumber> tell;
+		CnvUtfConverter::ConvertFromUnicodeToUtf8(tell, from);
+		if (aKind == CEtEvent::EMessage && (!aId || from.Length()) && FindApp(KEtesianMessagesUid))
+			LaunchUid(KEtesianMessagesUid, tell);
+		else if (aKind == CEtEvent::ECalendar && FindApp(KEtesianCalendarUid))
+			LaunchUid(KEtesianCalendarUid);
+		else
+			LaunchUid(aKind == CEtEvent::EMissed ? KLogsAppUid : (aKind == CEtEvent::ECalendar ? KCalendarAppUid : KMessagesAppUid));
+		}
 	void EventsIcon(CBitmapContext& gc, CEtEvent::TKind aKind, const TRect& aR) const
 		{
 		// a lit 44 dp squircle with the application's icon
@@ -2948,7 +2965,8 @@ public:
 		OpenFolder(iOpen == a->iUid.iUid ? 0 : a->iUid.iUid);
 		DrawNow();
 		}
-	void LaunchUid(TUid uid)
+	// aTell: what the program is to show (CEtView::AskedL)
+	void LaunchUid(TUid uid, const TDesC8& aTell = TPtrC8())
 		{
 		Used(uid);
 		// already running: bring its task to the front; else start it
@@ -2956,6 +2974,8 @@ public:
 		TApaTask task = tl.FindApp(uid);
 		if (task.Exists())
 			{
+			if (aTell.Length())
+				task.SendMessage(uid, aTell);
 			task.BringToForeground();
 			RDebug::Printf("PH: [etesianhome] foreground %08x", uid.iUid);
 			return;
@@ -2967,6 +2987,8 @@ public:
 			CApaCommandLine* cmd = CApaCommandLine::NewLC();
 			cmd->SetExecutableNameL(info.iFullName);
 			cmd->SetCommandL(EApaCommandRun);
+			if (aTell.Length())
+				cmd->SetTailEndL(aTell);
 			r = iLs.StartApp(*cmd);
 			CleanupStack::PopAndDestroy(cmd);
 			}
@@ -5255,14 +5277,14 @@ public:
 		if (iView)
 			iView->LaunchUid(TUint32(KEtesianPhoneUid));
 		}
-	void NewEvent(CEtEvent::TKind aKind, const TDesC& aTitle, const TDesC& aText, TInt aIcon)
+	void NewEvent(CEtEvent::TKind aKind, TInt aId, const TDesC& aTitle, const TDesC& aText, TInt aIcon)
 		{
 		if (iLock && iLock->Shown())
 			iLock->Renew();						// a card of the lock screen tells it
 		else if (iBanner)
-			iBanner->Show(aKind, aTitle, aText, aIcon);
+			iBanner->Show(aKind, aId, aTitle, aText, aIcon);
 		}
-	void BannerTouched(CEtEvent::TKind aKind) { if (iView) iView->EventsOpen(aKind); }
+	void BannerTouched(CEtEvent::TKind aKind, TInt aId) { if (iView) iView->EventsOpen(aKind, aId); }
 	void BannerIcon(CBitmapContext& aGc, CEtEvent::TKind aKind, const TRect& aR) { if (iView) iView->EventsIcon(aGc, aKind, aR); }
 	TInt BannerMode(CWsScreenDevice& aDevice)
 		{

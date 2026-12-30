@@ -58,7 +58,7 @@ class MEtEventsOwner
 	{
 public:
 	virtual void EventsChanged() = 0;
-	virtual void EventsOpen(CEtEvent::TKind aKind) = 0;
+	virtual void EventsOpen(CEtEvent::TKind aKind, TInt aId) = 0;			// 0: several of them
 	virtual void EventsAsk(const CEtEvent& aEvent) = 0;		// a touch on an entry in edit mode
 	virtual void EventsIcon(CBitmapContext& aGc, CEtEvent::TKind aKind, const TRect& aR) const = 0;
 	};
@@ -154,7 +154,7 @@ public:
 
 	TBool Asking() const { return IsActive(); }			// the calls are on their way: EventsChanged follows
 	// what came since the last call of this. The first call only notes what is there
-	TBool TakeNew(CEtEvent::TKind& aKind, TDes& aTitle, TDes& aText)
+	TBool TakeNew(CEtEvent::TKind& aKind, TInt& aId, TDes& aTitle, TDes& aText)
 		{
 		TBool any = EFalse;
 		TTime newest(0);
@@ -177,6 +177,7 @@ public:
 			any = ETrue;
 			newest = e.iTime;
 			aKind = (CEtEvent::TKind)k;
+			aId = n == 1 ? e.iId : 0;
 			if (n == 1)
 				{
 				aTitle.Copy(e.iTitle.Left(aTitle.MaxLength()));
@@ -275,7 +276,7 @@ public:
 			default:
 				if (!aEdit)
 					{
-					iOwner.EventsOpen((CEtEvent::TKind)r.iKind);
+					iOwner.EventsOpen((CEtEvent::TKind)r.iKind, iItems[r.iItem]->iId);
 					return EFalse;
 					}
 				if (r.iKind == CEtEvent::ECalendar)

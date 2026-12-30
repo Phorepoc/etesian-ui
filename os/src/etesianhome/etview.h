@@ -62,6 +62,8 @@ public:
 		delete iShapes;
 		FreeFonts();
 		}
+	virtual void AskedL(const TDesC8&) {}					// something else is to be shown: what, is the program's own matter
+	virtual void Front(TBool) {}							// the program comes to the front or leaves it
 	void Relayout(const TRect& aRect)
 		{
 		SetRect(aRect);
@@ -674,6 +676,28 @@ public:
 		{
 		if (aCommand == EAknSoftkeyExit || aCommand == EEikCmdExit)
 			Exit();
+		}
+	// what the shell wants to see: with the start, or as a message when the program runs already
+	TBool ProcessCommandParametersL(CApaCommandLine& aLine)
+		{
+		const TBool r = CAknAppUi::ProcessCommandParametersL(aLine);
+		if (iView && aLine.TailEnd().Length())
+			iView->AskedL(aLine.TailEnd());
+		return r;
+		}
+	MCoeMessageObserver::TMessageResponse HandleMessageL(TUint32 aFrom, TUid aMessage, const TDesC8& aText)
+		{
+		if (aMessage.iUid != (TInt)V::KUid)
+			return CAknAppUi::HandleMessageL(aFrom, aMessage, aText);
+		if (iView)
+			iView->AskedL(aText);
+		return MCoeMessageObserver::EMessageHandled;
+		}
+	void HandleForegroundEventL(TBool aFront)
+		{
+		CAknAppUi::HandleForegroundEventL(aFront);
+		if (iView)
+			iView->Front(aFront);
 		}
 	void HandleResourceChangeL(TInt aType)
 		{

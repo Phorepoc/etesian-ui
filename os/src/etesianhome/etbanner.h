@@ -117,7 +117,7 @@ private:
 class MEtBanner
 	{
 public:
-	virtual void BannerTouched(CEtEvent::TKind aKind) = 0;
+	virtual void BannerTouched(CEtEvent::TKind aKind, TInt aId) = 0;
 	virtual void BannerIcon(CBitmapContext& aGc, CEtEvent::TKind aKind, const TRect& aR) = 0;
 	virtual TInt BannerMode(CWsScreenDevice& aDevice) = 0;			// the device takes the screen mode in effect; returns it
 	};
@@ -145,9 +145,10 @@ public:
 		iWs.Close();
 		}
 	// aIcon: the side of the picture BannerIcon draws, in pixels
-	void Show(CEtEvent::TKind aKind, const TDesC& aTitle, const TDesC& aText, TInt aIcon)
+	void Show(CEtEvent::TKind aKind, TInt aId, const TDesC& aTitle, const TDesC& aText, TInt aIcon)
 		{
 		iKind = aKind;
+		iId = aId;
 		iTitle = aTitle.Left(iTitle.MaxLength());
 		iText = aText.Left(iText.MaxLength());
 		iIcon = aIcon;
@@ -377,7 +378,7 @@ private:
 			iDown = EFalse;
 			Hide();
 			if (!iMoved)
-				iOwner.BannerTouched(iKind);
+				iOwner.BannerTouched(iKind, iId);
 			break;
 		default:
 			break;
@@ -397,6 +398,7 @@ private:
 	TState iState = EHidden;
 	TBool iDown = EFalse, iMoved = EFalse;
 	CEtEvent::TKind iKind = CEtEvent::EMessage;
+	TInt iId = 0;
 	TBuf<80> iTitle;
 	TBuf<160> iText;
 	};

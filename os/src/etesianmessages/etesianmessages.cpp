@@ -10,6 +10,7 @@
 #include <badesca.h>
 #include <baclipb.h>
 #include <txtetext.h>
+#include <utf.h>
 #include "ettalks.h"
 #include "../etesiancontacts/etbook.h"
 #include "../etesianhome/etview.h"
@@ -46,6 +47,20 @@ public:
 		if (iError != KErrNone)
 			RDebug::Printf("PH: [etesianmessages] the messages do not open: %d", iError);
 		ActivateL();
+		}
+	// the shell shows a conversation
+	void AskedL(const TDesC8& aNumber)
+		{
+		TBuf<48> number;
+		CnvUtfConverter::ConvertToUnicodeFromUtf8(number, aNumber.Left(48));
+		TBuf<64> name;
+		NameOf(number, name);
+		OpenTalkL(number, name);
+		}
+	void Front(TBool aFront)
+		{
+		iFront = aFront;
+		Seen();
 		}
 
 private:
@@ -115,9 +130,11 @@ private:
 		Seen();
 		RDebug::Printf("PH: [etesianmessages] conversation: %d messages", iBubbles.Count());
 		}
-	// what is shown counts as read
+	// what is shown counts as read, unless another program covers it
 	void Seen()
 		{
+		if (!iFront || !iTalks)
+			return;
 		const TInt at = iPage == ETalk ? iTalks->Find(iNumber) : KErrNotFound;
 		if (at >= 0 && iTalks->At(at).Unread())
 			TRAP_IGNORE(iTalks->ReadAllL(iTalks->At(at)));
@@ -128,6 +145,8 @@ private:
 			return;
 		const TBool end = iPage == ETalk && iScroll >= MaxScroll() - Sc(4);
 		const TInt n = iBubbles.Count();
+		if (iPage == ETalk && !iName.Length())			// opened before the names were there
+			NameOf(iNumber, iName);
 		MakePage();
 		iScroll = end || (iPage == ETalk && iBubbles.Count() > n) ? MaxScroll() : Max(0, Min(iScroll, MaxScroll()));
 		if (iPage == EList && iSel >= iTalks->Count())
@@ -140,6 +159,8 @@ private:
 		if (!iTalks || !iBook->Ready())
 			return;
 		iTalks->NamesChanged();
+		if (iPage == ETalk && !iName.Length())
+			NameOf(iNumber, iName);
 		if (iPage == ENew)
 			MakePage();
 		iRoll->Stale();
@@ -653,7 +674,7 @@ private:
 	TMsvId iPickedMsg = KMsvNullIndexEntryId;
 	RPointerArray<CBubble> iBubbles;
 	TInt iTalkH = 0, iGrow = 0;
-	TBool iWriting = EFalse;
+	TBool iWriting = EFalse, iFront = EFalse;
 	TBuf<KTo> iTo;
 	RArray<TOffer> iOffers;
 	};
