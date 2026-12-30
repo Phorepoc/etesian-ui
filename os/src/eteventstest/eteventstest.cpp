@@ -224,18 +224,21 @@ static void SlideL()
 	RDebug::Printf("PH: [eteventstest] slide: over");
 	}
 
-// Etesian from the next start on, which follows at once (the developer settings' keys 10 to 12: name, tries, note)
-static void ShellL()
+// the shell aName from the next start on, which follows at once (the developer settings' keys 10 to 12: name, tries, note)
+static void ShellL(const TDesC& aName)
 	{
 	CRepository* const repo = CRepository::NewLC(TUid::Uid(0xE7015A01));
-	TInt r = repo->Set(10, _L("etesian"));
+	TInt r = repo->Set(10, aName);
 	if (r == KErrNotFound)
-		r = repo->Create(10, _L("etesian"));
+		r = repo->Create(10, aName);
 	repo->Set(11, 0);
 	repo->Set(12, KNullDesC);
 	CleanupStack::PopAndDestroy(repo);
-	TRAPD(te, PheThemeEnterShellL(_L("Etesian")));
-	RDebug::Printf("PH: [eteventstest] theme: %d", te);
+	if (aName == _L("etesian"))
+		{
+		TRAPD(te, PheThemeEnterShellL(_L("Etesian")));
+		RDebug::Printf("PH: [eteventstest] theme: %d", te);
+		}
 	RDebug::Printf("PH: [eteventstest] shell chosen: %d", r);
 	User::After(1000000);
 	RStarterSession starter;
@@ -389,9 +392,15 @@ static void MainL()
 	CleanupClosePushL(fs);
 	TBuf<32> arg;
 	User::CommandLine(arg);
-	if (arg.FindF(_L("shell")) >= 0)
+	const TInt shell = arg.FindF(_L("shell"));
+	if (shell >= 0)
 		{
-		ShellL();
+		TPtrC name(arg.Mid(shell + 5));
+		while (name.Length() && name[0] == ' ')
+			name.Set(name.Mid(1));
+		if (!name.Length())
+			name.Set(_L("etesian"));
+		ShellL(name);
 		CleanupStack::PopAndDestroy(2, as);
 		return;
 		}
