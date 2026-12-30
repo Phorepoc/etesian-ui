@@ -55,7 +55,7 @@
 #include <aknedsts.h>
 #include <aknedstsobs.h>
 #include <imageconversion.h>
-#include <phorepoc/pheliveviews.h>
+#include "etlive.h"
 #include "../phedevmenu/pheshellapps.h"
 #include <utf.h>
 #include <apgnotif.h>
@@ -302,7 +302,7 @@ public:
 		delete iClock;
 		delete iWatch;
 		delete iPreviewTimer;
-		delete iLive;
+		iLive.Close();
 		delete iAnimTimer;
 		delete iNews;
 		delete iMenu;
@@ -351,7 +351,7 @@ public:
 		NextIcons(700);			// what is in the rasterizer's cache is there at once
 		iWatch = CPeriodic::NewL(CActive::EPriorityLow);
 		iPreviewTimer = CPeriodic::NewL(CActive::EPriorityLow);
-		iLive = CPheLiveViews::NewL(*this);
+		iLive.StartL(*this);
 		iShapes = new (ELeave) CEtShapes;
 		iMusic = new (ELeave) CEtMusic(*iShapes, TCallBack(MusicChanged, this));
 		iMenu = new (ELeave) CEtStatusMenu(*this, *iShapes, *iMusic);
@@ -2404,13 +2404,13 @@ public:
 		{
 		if (!iShown || iPage != EPageOpen)
 			{
-			iLive->Stop();
+			iLive.Stop();
 			return;
 			}
 		RArray<TInt> ids;
 		for (TInt i = 0; i < iCards.Count(); i++)
 			ids.Append(iCards[i]->iWgId);
-		iLive->Show(ids);
+		iLive.Show(ids);
 		ids.Close();
 		}
 	void LiveViewChanged(TInt aWgId, const TRect& aChanged)
@@ -2419,7 +2419,7 @@ public:
 		}
 	void LiveCardL(TInt aWgId, const TRect& aChanged)
 		{
-		const CFbsBitmap* pic = iLive->Picture(aWgId);
+		const CFbsBitmap* pic = iLive.Picture(aWgId);
 		if (!pic)
 			return;
 		const TSize full = pic->SizeInPixels();
@@ -2444,7 +2444,7 @@ public:
 			t->iLive = ETrue;
 			part = TRect(full);
 			}
-		CPheLiveViews::Scale(*t->iBmp, *pic, part);
+		iLive.Scale(*t->iBmp, *pic, part);
 		if (iEdit)
 			DimL(*t);
 		if (iStripOn || iAnimTimer->IsActive())
@@ -4161,7 +4161,7 @@ private:
 	CEtNews* iNews = NULL;
 	RPointerArray<CEtCard> iCards;
 	RPointerArray<CEtThumb> iThumbs;
-	CPheLiveViews* iLive = NULL;
+	TEtLive iLive;
 	TBool iShown = EFalse, iLiveDraw = EFalse;
 	CFbsBitmap iTileBmp, iMaskBmp;		// the lit app squircle
 	CEtStatusMenu* iMenu = NULL;
