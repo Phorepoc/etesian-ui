@@ -7,7 +7,8 @@ A second shell for the Symbian^3 UI in the [Etesian](https://github.com/etesian-
 - **Home** with three pages side by side: the events (missed calls, messages, the calendar, weather), the applications, and the open applications. A fourth page for widgets can be turned on. The applications can be searched, arranged and put into folders.
 - **Open applications** show themselves as they are at that moment: what moves in them moves in their cards too. That needs the ALFRED renderer; with the other one the cards are still pictures.
 - **Lock screen** with the time, notifications and the music that plays; a clock on the dimmed display while the phone is charging (off by default).
-- **Status menu**, volume bar, power menu with the emergency call, and a banner for what is new, from which a message can be answered.
+- **Status menu** with profile, volume, brightness and switches for Bluetooth, mobile data (on, off, or programs ask first), flight mode and the turning of the screen. A volume bar, a power menu with the emergency call, and a banner for what is new, from which a message can be answered.
+- **Single hand mode** makes the picture smaller and puts it in a corner within reach of the thumb. A tap beside it moves it to the nearest corner, two taps or locking the phone end it. The switch is only there on phones whose display can do this.
 - **Its own Phone, Contacts, Messages, Clock, Calculator and Calendar.** They work with the data of the standard applications, which stay installed; the standard Clock, Calculator and Calendar are not shown while Etesian is active. The Clock has alarms and a world clock, the Calendar month, week, coming days and to-dos.
 - It runs at the display's own resolution where the system is set to that, upright and on its side, and with keys as well as with a finger.
 
