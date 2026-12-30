@@ -40,6 +40,7 @@ public:
 	// aUnit: 1 dp in 1/256 pixel. The fonts belong to the caller
 	void Show(const TRect& aPage, TInt aUnit, const CFont& aTitle, const CFont& aRow)
 		{
+		iTouched = EFalse;
 		Move(aPage, aUnit, aTitle, aRow);
 		iFocus = iChosen;
 		iVisible = iCount > 0;
@@ -65,6 +66,7 @@ public:
 		switch (aE.iType)
 			{
 		case TPointerEvent::EButton1Down:
+			iTouched = ETrue;
 			iHeld = at;
 			iDownInside = iPanel.Contains(aE.iPosition);
 			return ETrue;
@@ -75,6 +77,8 @@ public:
 			return ETrue;
 		case TPointerEvent::EButton1Up:
 			{
+			if (!iTouched)			// the finger whose long press opened the sheet
+				return EFalse;
 			const TInt held = iHeld;
 			iHeld = KNone;
 			if (held != KNone && held == at)
@@ -197,7 +201,7 @@ private:
 	TInt iCount = 0, iChosen = KNone, iFocus = KNone, iHeld = KNone, iSheet = 0;
 	TInt iUnit = 256, iTitleH = 0, iRowH = 0;
 	TRect iPage, iPanel;
-	TBool iVisible = EFalse, iDownInside = EFalse;
+	TBool iVisible = EFalse, iDownInside = EFalse, iTouched = EFalse;
 	};
 
 #endif

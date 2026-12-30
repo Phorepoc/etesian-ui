@@ -553,7 +553,7 @@ private:
 			iDown = p;
 			iFrom = iScroll;
 			iCaught = iGlide.On();
-			iDragging = iLongDone = EFalse;
+			iDragging = iLongDone = iSideways = EFalse;
 			iGlide.Down();
 			iGlide.Move(p.iY);
 			if (iNote.Length())
@@ -580,7 +580,12 @@ private:
 			if (!b.Contains(iDown) || iLongDone)
 				break;
 			iGlide.Move(p.iY);
-			if (!iDragging && Abs(p.iY - iDown.iY) > Sc(8))
+			if (!iDragging && !iSideways && Abs(p.iX - iDown.iX) > Sc(16) && Abs(p.iX - iDown.iX) > Abs(p.iY - iDown.iY))
+				{
+				iSideways = ETrue;			// a stroke across the page: it stays where it is, however the finger ends up
+				Hold(-1);
+				}
+			if (!iDragging && !iSideways && Abs(p.iY - iDown.iY) > Sc(8) && Abs(p.iY - iDown.iY) >= Abs(p.iX - iDown.iX))
 				{
 				iDragging = ETrue;
 				Hold(-1);
@@ -647,7 +652,7 @@ private:
 	TEtGlide iGlide;
 	CFbsBitmap iPlateBmp, iPlateMask, iBigBmp, iBigMask, iKeyBmp, iKeyMask, iGoBmp, iGoMask;
 	TInt iFrom = 0;
-	TBool iDragging = EFalse, iCaught = EFalse, iInField = EFalse, iGrabbed = EFalse, iLongDone = EFalse;
+	TBool iDragging = EFalse, iCaught = EFalse, iInField = EFalse, iGrabbed = EFalse, iLongDone = EFalse, iSideways = EFalse;
 	mutable TBool iMoving = EFalse;
 	};
 
