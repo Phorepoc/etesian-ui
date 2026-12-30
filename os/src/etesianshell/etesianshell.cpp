@@ -7,6 +7,7 @@
 // A third control, "Restart now", restarts the phone through the starter (the same reset the Settings shell chooser offers).
 // If the write is refused the screen says so (the package then has to carry the choice as a CenRep SP package, as orbit-ui does).
 // Plain CONE/Avkon, one custom-drawn window; touch (tap a row) and keys (up/down, Enter/OK). Black, white type, accent ring: Etesian dark.
+#include <e32property.h>
 #include <e32debug.h>
 #include <e32math.h>
 #include <eikstart.h>
@@ -352,6 +353,26 @@ public:
 		TRAP_IGNORE(MakeRingL(iRing, iRingMask, r.Width(), r.Height(), 2.0, 0x4591FF));
 		TRAP_IGNORE(MakeLitL(iBack, iBackMask, BackRect().Width(), BackRect().Height(), 0, ETrue, 0x2A2A2A, KNoMid, 0x080808, 0x505050, 0x393839));
 		}
+	// the shell that runs, whatever is chosen for the next start
+	static TPtrC Running()
+		{
+		TFindProcess find(_L("etesianhome*"));
+		TFullName name;
+		while (find.Next(name) == KErrNone)
+			{
+			RProcess p;
+			if (p.Open(find) != KErrNone)
+				continue;
+			const TBool lives = p.ExitType() == EExitPending;
+			p.Close();
+			if (lives)
+				return _L("Etesian");
+			}
+		TInt launcher = 0;
+		if (RProperty::Get(KPheShellSelCategory, KPheShellSelKeyLauncherPid, launcher) == KErrNone && launcher)
+			return _L("another shell");
+		return _L("Symbian^3");
+		}
 	void Draw(const TRect&) const
 		{
 		CWindowGc& gc = SystemGc();
@@ -376,7 +397,8 @@ public:
 		gc.DrawText(_L("Shell for the next start"), tr, (tr.Height() + title->AscentInPixels() - title->DescentInPixels()) / 2, CGraphicsContext::ELeft);
 		gc.SetPenColor(Rgb(0xC8C8C8));
 		TBuf<64> cur;
-		cur.Format(_L("Now: %S"), &iCurrent);
+		cur.Copy(_L("Now: "));
+		cur.Append(Running());
 		const TRect cr(Sc(11), tr.iBr.iY, w, tr.iBr.iY + small->HeightInPixels() + Sc(4));
 		gc.UseFont(small);
 		gc.DrawText(cur, cr, (cr.Height() + small->AscentInPixels() - small->DescentInPixels()) / 2, CGraphicsContext::ELeft);
