@@ -2884,8 +2884,10 @@ public:
 			LaunchUid(KEtesianMessagesUid, tell);
 		else if (aKind == CEtEvent::ECalendar && FindApp(KEtesianCalendarUid))
 			LaunchUid(KEtesianCalendarUid);
+		else if (aKind == CEtEvent::EMissed)
+			LaunchUid(KLogsAppUid, _L8("missed"));			// (LogsUiCmdStarterConsts::KMissedView: the page of the missed calls)
 		else
-			LaunchUid(aKind == CEtEvent::EMissed ? KLogsAppUid : (aKind == CEtEvent::ECalendar ? KCalendarAppUid : KMessagesAppUid));
+			LaunchUid(aKind == CEtEvent::ECalendar ? KCalendarAppUid : KMessagesAppUid);
 		}
 	void EventsIcon(CBitmapContext& gc, CEtEvent::TKind aKind, const TRect& aR) const
 		{
