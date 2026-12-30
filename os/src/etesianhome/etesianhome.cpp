@@ -73,6 +73,7 @@
 #include "etvolume.h"
 #include "etpower.h"
 #include "etevents.h"
+#include "etwidgets.h"
 #include "etsheet.h"
 #include "etbanner.h"
 
@@ -81,6 +82,7 @@ const TUid KEtesianHomeUid = { 0xE7016B50 };
 const TUid KLogsAppUid = { 0x101F4CD5 };
 const TUid KMessagesAppUid = { 0x100058C5 };
 const TUid KCalendarAppUid = { 0x10005901 };
+const TUid KEtesianClockUid = { 0xE7016B59 }, KEtesianCalendarUid = { 0xE7016B5B }, KMusicPlayerUid = { 0x102072C3 };
 const TUid KCRUidLogs = { 0x101F874E };
 const TUint32 KLogsNewMissedCalls = 6;
 // the stock task switcher's exclusions (tsfswengine): the hidden-apps property, and apps that are never shown
@@ -163,11 +165,11 @@ public:
 
 _LIT(KMenuCharging, "  (charging)");
 _LIT(KMenuNone, "");
-enum TEtPage { EPageEvents = 0, EPageApps = 1, EPageOpen = 2 };
+enum TEtPage { EPageEvents = 0, EPageApps = 1, EPageOpen = 2, EPageWidgets = 3, EPageCount };		// Widgets is there when the settings say so
 const TInt KNoPage = -100;		// "no page": the settle springs back (a page of -1 is a real target: Events wraps to Open apps)
 static const TBool KShowPageDots = EFalse;		// a setting in the guide; off by default
 // the fonts of the Etesian type scale (guide 03)
-enum TEtFont { EFLabel, EFBody, EFTitle, EFSum, EFXs, EFXsB, EFBtn, EFDay, EFDate, EFCount };
+enum TEtFont { EFLabel, EFBody, EFTitle, EFSum, EFXs, EFXsB, EFBtn, EFDay, EFDate, EFBig, EFCount };
 
 // the signal strength and the network's name for the status bar: CTelephony, polled every 15 s; -1 / empty = no data (the
 // PC image has no modem: no bars are drawn and the bar keeps the product name). The S^3 home screen shows the operator
@@ -276,7 +278,7 @@ public:
 	virtual void MusicChanged() = 0;
 	};
 
-class CEtHomeContainer : public CCoeControl, public MEtSignalObserver, private MPheLiveViewObserver, private MEtStatusMenu, private MEtEventsOwner, private MEtSheet, private MEikEdwinObserver, private MEtNews, private MEtWeather, private MEtCallBar, private MEtRolled, private MApaAppListServObserver
+class CEtHomeContainer : public CCoeControl, public MEtSignalObserver, private MPheLiveViewObserver, private MEtStatusMenu, private MEtEventsOwner, private MEtWidgetsOwner, private MEtSheet, private MEikEdwinObserver, private MEtNews, private MEtWeather, private MEtCallBar, private MEtRolled, private MApaAppListServObserver
 	{
 public:
 	CEtHomeContainer() { for (TInt i = 0; i < EFCount; i++) iF[i] = NULL; }
@@ -293,6 +295,8 @@ public:
 		delete iAnimTimer;
 		delete iNews;
 		delete iMenu;
+		delete iWidgets;
+		FreeMost();
 		delete iMusic;
 		delete iWeather;
 		delete iAnswer;
@@ -341,7 +345,9 @@ public:
 		iWeather = CEtWeather::NewL(*this);
 		iAnswer = new (ELeave) CEtAnswer;
 		iEv = CEtEvents::NewL(*this, *iShapes);
+		iWidgets = new (ELeave) CEtWidgets(*this, *iShapes, *iEv, *iWeather, *iMusic);
 		LayEvents();
+		ReadPages();
 		iAnimTimer = CEtFrames::NewL(CActive::EPriorityHigh);
 		iIdle = CIdle::NewL(CActive::EPriorityIdle);
 		TRAP_IGNORE(Window().EnableAdvancedPointers());
@@ -409,6 +415,7 @@ public:
 		TRAP_IGNORE(MakeLitL(iBtnBmp, iBtnMask, iBtnW, iBtnH, iBtnH * 21 / 100, 2, 0x1C1C1C, 0x101010, 0x080808, 0x393839, 0x393839));
 		iXSize = iCardW * 28 / 100;
 		TRAP_IGNORE(MakeLitL(iXBmp, iXMask, iXSize, iXSize, 0, ETrue, 0xF78673, KNoMid, 0xEF2C10, 0xFFB5A8, 0xB01E0C));
+		TRAP_IGNORE(MakeLitL(iWxBmp, iWxMask, Sc(28), Sc(28), 0, ETrue, 0xF78673, KNoMid, 0xEF2C10, 0xFFB5A8, 0xB01E0C));
 		}
 	// Fira Sans (shipped in the package: \resource\fonts); when the face is not installed the font store hands back its default
 	CFont* MakeFont(const TDesC& aName, TInt aPx, TBool aBold)
@@ -432,6 +439,7 @@ public:
 		iF[EFBtn] = MakeFont(KFiraRegular, Sc(15), ETrue);		// button 15 bold
 		iF[EFDay] = MakeFont(KFiraLight, Sc(32), EFalse);		// events header: the day, large light
 		iF[EFDate] = MakeFont(KFiraLight, Sc(27), EFalse);		// the date, about 0.85 x the day
+		iF[EFBig] = MakeFont(KFiraLight, Sc(56), EFalse);		// widgets: the time
 		iOwnFonts = ETrue;
 		for (TInt i = 0; i < EFCount; i++)
 			if (!iF[i])
@@ -442,7 +450,7 @@ public:
 			iOwnFonts = ETrue;
 			ReleaseFonts();
 			for (TInt i = 0; i < EFCount; i++)
-				iF[i] = (CFont*)(i == EFBody || i == EFSum || i == EFDay || i == EFDate ? iEikonEnv->NormalFont() : (i == EFTitle || i == EFBtn ? iEikonEnv->TitleFont() : iEikonEnv->AnnotationFont()));
+				iF[i] = (CFont*)(i == EFBody || i == EFSum || i == EFDay || i == EFDate || i == EFBig ? iEikonEnv->NormalFont() : (i == EFTitle || i == EFBtn ? iEikonEnv->TitleFont() : iEikonEnv->AnnotationFont()));
 			}
 		TFontSpec s1 = iF[EFLabel]->FontSpecInTwips();
 		TFontSpec s2 = iF[EFBody]->FontSpecInTwips();
@@ -756,6 +764,7 @@ public:
 	// aKeep: applications that are there already keep their drawn icons, unless a new version came
 	void LoadAppsL(TBool aKeep = EFalse)
 		{
+		FreeMost();		// an icon may be another one afterwards
 		// the application list is scanned asynchronously after boot (and a package install registers late)
 		TInt r = KErrNotReady;
 		for (TInt i = 0; i < 40 && r != KErrNone; i++)
@@ -875,6 +884,8 @@ public:
 	TInt GridHeight() const { return iH - (iEditApps ? Max(iEditBandH, iBottomH) : iBottomH) - GridTop(); }
 	TInt MaxScroll() const
 		{
+		if (iPage == EPageWidgets)
+			return Max(0, iWidgets->Bottom() + Sc(8) - (iH - (iEditWi ? iEditBandH : iBottomH)));
 		const TInt m = iPage == EPageEvents ? iEv->Bottom() + Sc(8) - (iH - (iEditEv ? iEditBandH : iBottomH)) : Rows() * RowH() + (iPage == EPageApps ? FolderHeight() : 0) - GridHeight();
 		return m > 0 ? m : 0;
 		}
@@ -1439,6 +1450,17 @@ public:
 			}
 		if (aSheet == ESheetPlace)
 			iWeather->Choose(aRow);
+		if (aSheet == ESheetWidget && aRow >= 0 && aRow < CEtWidgets::EKinds)
+			{
+			iWidgets->Add(iKindAsked[aRow]);
+			RefreshWidgets();
+			iScroll = MaxScroll();
+			}
+		if (aSheet == ESheetSize && iWidgetAsked < iWidgets->Count())
+			{
+			iWidgets->SetSize(iWidgetAsked, aRow);
+			iScroll = Min(iScroll, MaxScroll());
+			}
 		if (aSheet == ESheetEvent && aRow >= 0 && aRow < EAsks)
 			AnswerEvent(iAsk[aRow]);
 		if (aSheet == ESheetMember)
@@ -1717,13 +1739,15 @@ public:
 		}
 	void SetPage(TInt aPage)
 		{
-		if (aPage < EPageEvents) aPage = EPageOpen;		// paging wraps (guide 20-phone, Home views)
-		if (aPage > EPageOpen) aPage = EPageEvents;
+		if (aPage < 0) aPage = iPages - 1;		// paging wraps (guide 20-phone, Home views)
+		if (aPage >= iPages) aPage = 0;
 		iPage = aPage;
 		iEdit = EFalse;
 		iEditApps = EFalse;
 		iEditEv = EFalse;
+		iEditWi = EFalse;
 		iDragApp = -1;
+		iDragWi = -1;
 		iPull = 0;
 		CloseSearch();
 		if (iNaming || iPlacing)
@@ -1739,13 +1763,15 @@ public:
 			RefreshOpen();
 		else if (iPage == EPageEvents)
 			RefreshEvents();
+		else if (iPage == EPageWidgets)
+			RefreshWidgets();
 		DrawNow();
 		SyncLive();
 		}
 	// ---- the strip
 	void FreeStrip()
 		{
-		for (TInt i = 0; i < 3; i++)
+		for (TInt i = 0; i < EPageCount; i++)
 			{
 			delete iPg[i];
 			iPg[i] = NULL;
@@ -1770,17 +1796,18 @@ public:
 			self->iPgOk[EPageOpen] = EFalse;
 			return;
 			}
-		for (TInt i = 0; i < 3; i++)
+		for (TInt i = 0; i < EPageCount; i++)
 			self->iPgOk[i] = EFalse;
 		if (self->iIdle && !self->iIdle->IsActive())
 			self->iIdle->Start(TCallBack(IdleBuild, self));
 		}
+	TInt PageAt(TInt aStep) const { return (iPage + aStep + iPages) % iPages; }		// the page to the right (1) or left (-1), wrapping
 	static TInt IdleBuild(TAny* aThis)
 		{
 		CEtHomeContainer* self = static_cast<CEtHomeContainer*>(aThis);
 		if (self->iStripOn || self->iAnimTimer->IsActive())
 			return EFalse;
-		const TInt order[3] = { self->iPage, (self->iPage + 1) % 3, (self->iPage + 2) % 3 };
+		const TInt order[3] = { self->iPage, self->PageAt(1), self->PageAt(-1) };
 		for (TInt k = 0; k < 3; k++)
 			if (!self->iPgOk[order[k]])
 				{
@@ -1793,6 +1820,13 @@ public:
 	// drawn over the strip by Draw(), they do not move)
 	void BuildPage(TInt aPage)
 		{
+		for (TInt i = 0; i < EPageCount; i++)		// a page that is not beside this one needs no picture
+			if (i != iPage && i != PageAt(1) && i != PageAt(-1))
+				{
+				delete iPg[i];
+				iPg[i] = NULL;
+				iPgOk[i] = EFalse;
+				}
 		CFbsBitmap* bm = new CFbsBitmap;
 		if (!bm)
 			return;
@@ -1818,11 +1852,15 @@ public:
 						RefreshOpen();
 					else if (aPage == EPageEvents)
 						RefreshEvents();
+					else if (aPage == EPageWidgets)
+						RefreshWidgets();
 					}
 				if (aPage == EPageApps)
 					DrawApps(*gc);
 				else if (aPage == EPageOpen)
 					DrawOpen(*gc);
+				else if (aPage == EPageWidgets)
+					DrawWidgets(*gc);
 				else
 					DrawEvents(*gc);
 				iPage = keepPage;
@@ -1841,9 +1879,9 @@ public:
 		if (iStripOn)
 			return;
 		const TInt t0 = User::NTickCount();
-		for (TInt i = 0; i < 3; i++)
-			if (!iPgOk[i])
-				BuildPage(i);
+		for (TInt i = -1; i <= 1; i++)
+			if (!iPgOk[PageAt(i)])
+				BuildPage(PageAt(i));
 		iStripOn = ETrue;
 		iStripX = 0;
 		iFrames = 0;
@@ -1853,15 +1891,15 @@ public:
 	void DrawStripPages(CWindowGc& gc) const
 		{
 		const TRect band(0, iStatusH, iW, iH - iBottomH);
+		const TInt pages[3] = { PageAt(-1), iPage, PageAt(1) };
 		gc.SetClippingRect(band);
-		if (!iPg[0] || !iPg[1] || !iPg[2])		// else the pages cover it
+		if (!iPg[pages[0]] || !iPg[pages[1]] || !iPg[pages[2]])		// else the pages cover it
 			{
 			gc.SetPenStyle(CGraphicsContext::ENullPen);
 			gc.SetBrushStyle(CGraphicsContext::ESolidBrush);
 			gc.SetBrushColor(Rgb(KColBg));
 			gc.DrawRect(band);
 			}
-		const TInt pages[3] = { (iPage + 2) % 3, iPage, (iPage + 1) % 3 };		// the left neighbour, this page, the right neighbour (wrapping)
 		for (TInt k = 0; k < 3; k++)
 			{
 			const TInt x = iStripX + (k - 1) * iW;
@@ -1903,7 +1941,7 @@ public:
 	TRect RollBand() const { return TRect(0, iSearching && iPage == EPageApps ? FieldRect().iBr.iY : iStatusH, iW, iH - iBottomH); }
 	TInt PaintTop() const { return iRollStrip ? iRollStrip->iTl.iY : iStatusH; }
 	TInt PaintBottom() const { return iRollStrip ? iRollStrip->iBr.iY : iH - iBottomH; }
-	TBool RollFits() const { return (!Bar() || (iSearching && iPage == EPageApps)) && !iPull && !iEdit && !iEditApps && !iEditEv && !iStripOn && !iMenu->Visible() && !iSheet->Visible(); }
+	TBool RollFits() const { return (!Bar() || (iSearching && iPage == EPageApps)) && !iPull && !iEdit && !iEditApps && !iEditEv && !iEditWi && !iStripOn && !iMenu->Visible() && !iSheet->Visible(); }
 	void DrawRolled(CFbsBitGc& aGc, const TRect& aStrip)
 		{
 		aGc.SetPenStyle(CGraphicsContext::ENullPen);
@@ -1915,6 +1953,8 @@ public:
 			DrawApps(aGc);
 		else if (iPage == EPageOpen)
 			DrawOpen(aGc);
+		else if (iPage == EPageWidgets)
+			DrawWidgets(aGc);
 		else
 			DrawEvents(aGc);
 		iRollStrip = NULL;
@@ -2186,6 +2226,8 @@ public:
 	void SetShown(TBool aOn)
 		{
 		iShown = aOn;
+		if (aOn)
+			ReadPages();
 		if (aOn && !iEditApps && !iSearching && (iOrder == EOpened || iOrder == EUsed))
 			{
 			MakeGrid();		// what was started since the page was last seen
@@ -2490,12 +2532,16 @@ public:
 	void RefreshEvents()
 		{
 		iEv->Refresh();
-		if (iPage == EPageEvents && iShown)
+		if ((iPage == EPageEvents || (iPage == EPageWidgets && iWidgets->Has(CEtWidgets::EWeather))) && iShown)
 			iWeather->Refresh();
 		}
 	// ---- the weather, in the right half of the head: the place over a line, under it the temperature and the sky
 	TInt WeatherHeight() const { return iF[EFXsB]->HeightInPixels() + Sc(6) + Sc(40); }
-	TRect WeatherRect() const { return TRect(TPoint(iW - iMargin - Sc(150), iStatusH + Sc(8)), TSize(Sc(150), WeatherHeight())); }
+	TRect WeatherRect() const
+		{
+		const TInt w = Min(Sc(150), iW - 2 * iMargin - Sc(10) - iF[EFDay]->TextWidthInPixels(_L("Wednesday")));		// beside the longest day
+		return TRect(TPoint(iW - iMargin - w, iStatusH + Sc(8)), TSize(w, WeatherHeight()));
+		}
 	void DrawWeather(CBitmapContext& gc) const
 		{
 		TRect r(WeatherRect());
@@ -2530,7 +2576,7 @@ public:
 		}
 	void WeatherChanged()
 		{
-		if (iPage == EPageEvents)
+		if (iPage == EPageEvents || iPage == EPageWidgets)
 			DrawNow();
 		}
 	void PlacesFound()
@@ -2642,7 +2688,7 @@ public:
 		}
 	void EventsChanged()
 		{
-		if (iPage == EPageEvents)
+		if (iPage == EPageEvents || iPage == EPageWidgets)
 			DrawNow();
 		TellNew();
 		}
@@ -2682,6 +2728,211 @@ public:
 		faces[CEtEvents::EHeader] = iF[EFXsB];
 		faces[CEtEvents::EButton] = iF[EFXsB];
 		iEv->Lay(iMargin, iW - 2 * iMargin, EventsTop(), iUnit * 256 / 320, faces);
+		const CFont* own[CEtWidgets::EFaces];
+		own[CEtWidgets::EBig] = iF[EFBig];
+		own[CEtWidgets::EDay] = iF[EFDay];
+		own[CEtWidgets::ETitle] = iF[EFTitle];
+		own[CEtWidgets::EText] = iF[EFSum];
+		own[CEtWidgets::EMeta] = iF[EFXs];
+		iWidgets->Lay(TSize(iW, iH), iStatusH + Sc(8), iUnit * 256 / 320, Sc(28), own);
+		}
+
+	// ---- Widgets: a page more, where the settings of the shell have it on (CenRep E7015A01 key 24)
+	void ReadPages()
+		{
+		TInt on = 0;
+		CRepository* r = NULL;
+		TRAPD(e, r = CRepository::NewL(TUid::Uid(0xE7015A01)));
+		if (e == KErrNone && r && r->Get(24, on) != KErrNone)
+			on = 0;
+		delete r;
+		const TInt pages = on ? EPageCount : EPageWidgets;
+		if (pages == iPages)
+			return;
+		if (iAnimTimer)
+			FinishAnimNow();
+		iPages = pages;
+		FreeStrip();
+		RDebug::Printf("PH: [etesianhome] %d pages", iPages);
+		if (iPage >= iPages)
+			SetPage(EPageApps);
+		}
+	void RefreshWidgets()
+		{
+		RefreshEvents();
+		if (iWidgets->Has(CEtWidgets::EMusic))
+			iMusic->Check(iCoeEnv->WsSession());
+		if (iWidgets->Has(CEtWidgets::EMostUsed))
+			FindMost();
+		}
+	void DrawWidgets(CBitmapContext& gc) const
+		{
+		iWidgets->Draw(gc, iScroll, PaintTop(), PaintBottom(), iEditWi, iDragWi, iDragPos - iDownPos);
+		if (iWidgets->Count() || iEditWi)
+			return;
+		const TRect r(0, iStatusH, iW, AddRect().iTl.iY - Sc(12));
+		gc.UseFont(iF[EFBody]);
+		gc.SetBrushStyle(CGraphicsContext::ENullBrush);
+		gc.SetPenStyle(CGraphicsContext::ESolidPen);
+		gc.SetPenColor(Rgb(KColFg2));
+		gc.DrawText(_L("No widgets"), r, r.Height() - iF[EFBody]->DescentInPixels(), CGraphicsContext::ECenter);
+		gc.DiscardFont();
+		gc.SetPenStyle(CGraphicsContext::ENullPen);
+		DrawLitButton(gc, AddRect(), _L("Add widget"));
+		}
+	TRect AddRect() const { return TRect(TPoint((iW - iBtnW) / 2, iStatusH + (iH - iStatusH) / 2), TSize(iBtnW, iBtnH)); }
+	void WidgetsTap(const TPoint& aP)
+		{
+		const TPoint p(aP.iX, aP.iY + iScroll);
+		if (iEditWi)
+			{
+			TInt hit = iWidgets->CrossAt(p);
+			if (DoneRect().Contains(aP))
+				{
+				iEditWi = EFalse;
+				iScroll = Min(iScroll, MaxScroll());
+				}
+			else if (CloseAllRect().Contains(aP) && iWidgets->Count() < CEtWidgets::EKinds)
+				ShowAddSheet();
+			else if (hit >= 0)
+				{
+				iWidgets->Remove(hit);
+				iScroll = Min(iScroll, MaxScroll());
+				}
+			else if ((hit = iWidgets->At(p)) >= 0)
+				{
+				iWidgetAsked = hit;
+				iSheet->Begin(ESheetSize, CEtWidgets::Name(iWidgets->Kind(hit)), iWidgets->SizeOf(hit));
+				for (TInt i = 0; CEtWidgets::Size(iWidgets->Kind(hit), i).iWidth; i++)
+					{
+					const TSize n(CEtWidgets::Size(iWidgets->Kind(hit), i));
+					TBuf<16> row;
+					row.Format(_L("%d \x00D7 %d"), n.iWidth, n.iHeight);
+					iSheet->Row(row);
+					}
+				iSheet->Show(TRect(0, iStatusH, iW, iH), iUnit * 256 / 320, *iF[EFSum], *iF[EFTitle]);
+				}
+			DrawNow();
+			return;
+			}
+		if (!iWidgets->Count() && AddRect().Contains(aP))
+			{
+			ShowAddSheet();
+			DrawNow();
+			}
+		else if (iWidgets->At(p) >= 0)
+			{
+			iWidgets->Tap(p);
+			DrawNow();
+			}
+		else
+			EmptyTap(aP);
+		}
+	void ShowAddSheet()
+		{
+		iSheet->Begin(ESheetWidget, _L("Add widget"));
+		TInt n = 0;
+		for (TInt k = 0; k < CEtWidgets::EKinds; k++)
+			if (!iWidgets->Has(k))
+				{
+				iKindAsked[n++] = k;
+				iSheet->Row(CEtWidgets::Name(k));
+				}
+		iSheet->Show(TRect(0, iStatusH, iW, iH), iUnit * 256 / 320, *iF[EFSum], *iF[EFTitle]);
+		}
+	// the applications that were started most often; the grid's first ones where there are not enough of them
+	void FindMost()
+		{
+		for (TInt i = 0; i < EMost; i++)
+			iMost[i] = KNullUid;
+		iMostCount = 0;
+		for (TInt pass = 0; pass < 2; pass++)
+			while (iMostCount < EMost)
+				{
+				const CEtApp* best = NULL;
+				for (TInt i = 0; i < iApps.Count(); i++)
+					{
+					const CEtApp* const a = iApps[i];
+					TBool in = a->iIsFolder || (!pass && !a->iUsed);
+					for (TInt k = 0; k < iMostCount && !in; k++)
+						in = iMost[k] == a->iUid;
+					if (!in && (!best || (!pass && a->iUsed > best->iUsed)))
+						best = a;
+					}
+				if (!best)
+					break;
+				iMost[iMostCount++] = best->iUid;
+				}
+		}
+	void FreeMost()
+		{
+		for (TInt i = 0; i < EMost; i++)
+			{
+			delete iMostBmp[i];
+			delete iMostMask[i];
+			iMostBmp[i] = iMostMask[i] = NULL;
+			iMostOf[i] = KNullUid;
+			}
+		}
+	void MostPictureL(TInt aI, const CEtApp& aApp, const TSize& aSize)
+		{
+		delete iMostBmp[aI];
+		delete iMostMask[aI];
+		iMostBmp[aI] = iMostMask[aI] = NULL;
+		iMostOf[aI] = aApp.iUid;
+		const TSize full(aApp.iBmp->SizeInPixels());
+		// as large as the grid shows it: the empty rim of the picture is cut off
+		const TInt rim = (full.iWidth - full.iWidth * 100 / Max(100, aApp.iScalePct)) / 2;
+		TRect part(TPoint(0, 0), full);
+		part.Shrink(rim, rim);
+		iMostBmp[aI] = EtScale::NewL(*aApp.iBmp, part, aSize);
+		CFbsBitmap* const wide = EtScale::NewL(*aApp.iMask, part, aSize);
+		CleanupStack::PushL(wide);
+		iMostMask[aI] = EtScale::CopyL(*wide, TRect(TPoint(0, 0), aSize), EGray256);
+		CleanupStack::PopAndDestroy(wide);
+		}
+	TInt WidgetApps(TInt aWanted) const { return Min(aWanted, iMostCount); }
+	TPtrC WidgetAppName(TInt aI) const
+		{
+		const CEtApp* const a = FindApp(iMost[aI]);
+		return a ? TPtrC(*a->iCaption) : TPtrC();
+		}
+	void WidgetAppIcon(CBitmapContext& aGc, TInt aI, const TRect& aR) const
+		{
+		const CEtApp* const a = FindApp(iMost[aI]);
+		if (!a)
+			return;
+		if (a->iBmp && a->iMask)
+			{
+			if (iMostOf[aI] != a->iUid || !iMostMask[aI] || iMostMask[aI]->SizeInPixels() != aR.Size())
+				{
+				TRAP_IGNORE(const_cast<CEtHomeContainer*>(this)->MostPictureL(aI, *a, aR.Size()));
+				}
+			if (iMostBmp[aI] && iMostMask[aI])
+				{
+				aGc.SetBrushStyle(CGraphicsContext::ENullBrush);
+				aGc.BitBltMasked(aR.iTl, iMostBmp[aI], TRect(TPoint(0, 0), aR.Size()), iMostMask[aI], ETrue);
+				return;
+				}
+			}
+		DrawIcon(aGc, *a, aR, 100);
+		}
+	void WidgetCross(CBitmapContext& aGc, const TRect& aR) const { DrawCross(aGc, aR, iWxBmp, iWxMask, Sc(2)); }
+	void WidgetOpen(TInt aKind, TInt aPart)
+		{
+		switch (aKind)
+			{
+			case CEtWidgets::EClock:
+			case CEtWidgets::EHands: LaunchUid(KEtesianClockUid); break;
+			case CEtWidgets::ECalendar: LaunchUid(KEtesianCalendarUid); break;
+			case CEtWidgets::EMusic: LaunchUid(KMusicPlayerUid); break;
+			case CEtWidgets::EMostUsed: LaunchUid(iMost[aPart]); break;
+			case CEtWidgets::EWeather:		// the place is asked on the Events page
+				SetPage(EPageEvents);
+				TRAP_IGNORE(AskPlaceL());
+				break;
+			default: break;
+			}
 		}
 
 	void Launch(TInt aIndex)
@@ -2817,6 +3068,8 @@ public:
 			self->MoveMenu();
 			self->DrawNow();
 			}
+		else if (self->iPage == EPageWidgets && self->iWidgets && self->iWidgets->Has(CEtWidgets::EMusic))
+			self->DrawNow();
 		if (self->iStatusAct)
 			self->iStatusAct->MusicChanged();
 		return 0;
@@ -2832,7 +3085,7 @@ public:
 		const CFont* faces[CEtStatusMenu::EFaces];
 		MenuFaces(faces);
 		ReadBattery();
-		iEdit = iEditApps = iEditEv = EFalse;		// the menu covers the page: its Done button would stay on top
+		iEdit = iEditApps = iEditEv = iEditWi = EFalse;		// the menu covers the page: its Done button would stay on top
 		iDragApp = -1;
 		iMusic->Check(iCoeEnv->WsSession());
 		iMenu->Show(TRect(0, iStatusH, iW, iH), iUnit * 256 / 320, faces, iBatt, iCharging);
@@ -2967,12 +3220,16 @@ public:
 				const TRect x = CloseRect(i);
 				if (x.iBr.iY <= iStatusH || x.iTl.iY >= iH - iBottomH)
 					continue;
-				gc.SetBrushStyle(CGraphicsContext::ENullBrush);
-				gc.BitBltMasked(x.iTl, &iXBmp, TRect(TPoint(0, 0), x.Size()), &iXMask, ETrue);
-				const TInt m = x.Width() * 3 / 10;
-				iShapes->Line(gc, TPoint(x.iTl.iX + m, x.iTl.iY + m), TPoint(x.iBr.iX - m, x.iBr.iY - m), Sc(3), Rgb(KColFg));
-				iShapes->Line(gc, TPoint(x.iBr.iX - m, x.iTl.iY + m), TPoint(x.iTl.iX + m, x.iBr.iY - m), Sc(3), Rgb(KColFg));
+				DrawCross(gc, x, iXBmp, iXMask, Sc(3));
 				}
+		}
+	void DrawCross(CBitmapContext& gc, const TRect& x, const CFbsBitmap& aBmp, const CFbsBitmap& aMask, TInt aLine) const
+		{
+		gc.SetBrushStyle(CGraphicsContext::ENullBrush);
+		gc.BitBltMasked(x.iTl, &aBmp, TRect(TPoint(0, 0), x.Size()), &aMask, ETrue);
+		const TInt m = x.Width() * 3 / 10;
+		iShapes->Line(gc, TPoint(x.iTl.iX + m, x.iTl.iY + m), TPoint(x.iBr.iX - m, x.iBr.iY - m), aLine, Rgb(KColFg));
+		iShapes->Line(gc, TPoint(x.iBr.iX - m, x.iTl.iY + m), TPoint(x.iTl.iX + m, x.iBr.iY - m), aLine, Rgb(KColFg));
 		}
 	// Events: header = the day (large, light) and the date (light, about 0.85 x), then a section header and the rows
 	void DrawEvents(CBitmapContext& gc) const
@@ -3030,6 +3287,8 @@ public:
 				}
 			else if (iPage == EPageOpen)
 				DrawOpen(gc);
+			else if (iPage == EPageWidgets)
+				DrawWidgets(gc);
 			else
 				{
 				DrawEvents(gc);
@@ -3045,7 +3304,7 @@ public:
 		gc.SetPenStyle(CGraphicsContext::ENullPen);
 		gc.DrawRect(TRect(0, 0, iW, iStatusH));
 		gc.SetBrushColor(Rgb(KColBg));
-		gc.DrawRect(TRect(0, iH - ((iEdit || iEditApps || iEditEv) ? iEditBandH : iBottomH), iW, iH));
+		gc.DrawRect(TRect(0, iH - ((iEdit || iEditApps || iEditEv || iEditWi) ? iEditBandH : iBottomH), iW, iH));
 		const CFont* f = iF[EFLabel];
 		gc.UseFont(f);
 		gc.SetPenStyle(CGraphicsContext::ESolidPen);
@@ -3072,12 +3331,12 @@ public:
 		DrawIndicators(gc, iW - iMargin - tw - Sc(10));
 		if (iMenu && iMenu->Visible())
 			iMenu->Draw(gc);
-		if (iSheet->Visible() && !iEditApps && !iEditEv)
+		if (iSheet->Visible() && !iEditApps && !iEditEv && !iEditWi)
 			{
 			iSheet->Draw(gc);
 			return;
 			}
-		if (iEditApps || iEditEv)
+		if (iEditApps || iEditEv || iEditWi)
 			{
 			DrawLitButton(gc, iEditApps ? EditRect(0) : DoneRect(), _L("Done"));
 			if (iEditApps)
@@ -3085,6 +3344,8 @@ public:
 				DrawLitButton(gc, EditRect(1), _L("New folder"));
 				DrawLitButton(gc, EditRect(2), _L("Order"));
 				}
+			if (iEditWi && iWidgets->Count() < CEtWidgets::EKinds)
+				DrawLitButton(gc, CloseAllRect(), _L("Add widget"));
 			if (iSheet->Visible())
 				iSheet->Draw(gc);
 			return;
@@ -3096,15 +3357,15 @@ public:
 			DrawLitButton(gc, CloseAllRect(), _L("Close all"));
 			return;
 			}
-		// page dots: Events | Applications | Open apps, the current one lit. Hidden by default (guide 23: "Page dots hidden by default");
+		// page dots: one for every page, the current one lit. Hidden by default (guide 23: "Page dots hidden by default");
 		// the swipe, Left/Right and the edge gestures page the views, and paging wraps
 		if (!KShowPageDots)
 			return;
 		gc.SetPenStyle(CGraphicsContext::ENullPen);
 		const TInt dr = Sc(3), gap = Sc(14), cy = iH - iBottomH / 2;
-		for (TInt d = 0; d < 3; d++)
+		for (TInt d = 0; d < iPages; d++)
 			{
-			const TInt cx = iW / 2 + (d - 1) * gap;
+			const TInt cx = iW / 2 + (2 * d - iPages + 1) * gap / 2;
 			iShapes->Fill(gc, TRect(cx - dr, cy - dr, cx + dr, cy + dr), dr, d == iPage ? Rgb(KColFg) : Rgb(0x505050));
 			}
 		}
@@ -3167,10 +3428,29 @@ public:
 			DrawNow();
 			return EKeyWasConsumed;
 			}
+		if (iPage == EPageWidgets)
+			{
+			switch (aKey.iCode)
+				{
+				case EKeyLeftArrow: AnimatePage(-1); break;
+				case EKeyRightArrow: AnimatePage(1); break;
+				case EKeyUpArrow: iScroll = Max(0, iScroll - Sc(62)); break;
+				case EKeyDownArrow: iScroll = Min(MaxScroll(), iScroll + Sc(62)); break;
+				case EKeyBackspace:
+					iEditWi = !iEditWi;
+					iScroll = Min(iScroll, MaxScroll());
+					break;
+				default: return EKeyWasNotConsumed;
+				}
+			DrawNow();
+			return EKeyWasConsumed;
+			}
 		if (iPage == EPageEvents)
 			{
 			if (aKey.iCode == EKeyRightArrow)
-				SetPage(EPageApps);
+				AnimatePage(1);
+			else if (aKey.iCode == EKeyLeftArrow)
+				AnimatePage(-1);
 			else if (aKey.iCode == EKeyDownArrow || aKey.iCode == EKeyUpArrow)
 				{
 				iScroll = Max(0, Min(MaxScroll(), iScroll + (aKey.iCode == EKeyDownArrow ? Sc(62) : -Sc(62))));
@@ -3270,6 +3550,14 @@ public:
 			self->iHeld = ETrue;
 			self->DrawNow();
 			}
+		else if (self->iPage == EPageWidgets && self->iDragWi < 0 && !self->iDragging && !self->iSwiping)
+			{
+			self->iEditWi = ETrue;			// the widget under the finger can be dragged at once
+			self->iDragWi = self->iDownHit;
+			self->iDragPos = self->iDownPos;
+			self->iHeld = ETrue;
+			self->DrawNow();
+			}
 		return 0;
 		}
 	void HandlePointerEventL(const TPointerEvent& aE)
@@ -3354,13 +3642,13 @@ public:
 				iDragging = EFalse;
 				iSwiping = EFalse;
 				iHeld = EFalse;
-				iDownHit = iPage == EPageEvents ? -1 : HitTest(aE.iPosition);
-				if ((iPage == EPageOpen && !iEdit) || (iPage == EPageApps && !iEditApps && !iSearching) || (iPage == EPageEvents && !iEditEv && !iEv->IsEmpty()))
+				iDownHit = iPage == EPageEvents ? -1 : (iPage == EPageWidgets ? iWidgets->At(aE.iPosition + TPoint(0, iScroll)) : HitTest(aE.iPosition));
+				if ((iPage == EPageOpen && !iEdit) || (iPage == EPageApps && !iEditApps && !iSearching) || (iPage == EPageEvents && !iEditEv && !iEv->IsEmpty()) || (iPage == EPageWidgets && !iEditWi))
 					{
 					iHoldTimer->Cancel();
 					iHoldTimer->Start(700000, 700000, TCallBack(HoldTick, this));		// a long press = edit mode
 					}
-				else if (iPage == EPageApps && iEditApps && iDownHit >= 0 && !iNaming)
+				else if (iDownHit >= 0 && ((iPage == EPageApps && iEditApps && !iNaming) || (iPage == EPageWidgets && iEditWi)))
 					{
 					iHoldTimer->Cancel();
 					iHoldTimer->Start(300000, 300000, TCallBack(HoldTick, this));		// in it, a short one takes the icon up again
@@ -3368,7 +3656,7 @@ public:
 				break;
 			case TPointerEvent::EDrag:
 				{
-				if (iEditApps && iDragApp >= 0)
+				if ((iEditApps && iDragApp >= 0) || (iEditWi && iDragWi >= 0))
 					{
 					iDragPos = aE.iPosition;
 					DrawNow();
@@ -3415,6 +3703,16 @@ public:
 					if (tgt >= 0 && tgt != iDragApp)
 						Drop(iDragApp, tgt);
 					iDragApp = -1;
+					iDragging = iSwiping = iHeld = EFalse;
+					DrawNow();
+					break;
+					}
+				if (iEditWi && iDragWi >= 0)
+					{
+					const TInt to = iWidgets->At(aE.iPosition + TPoint(0, iScroll));
+					if (to >= 0 && to != iDragWi)
+						iWidgets->Move(iDragWi, to);
+					iDragWi = -1;
 					iDragging = iSwiping = iHeld = EFalse;
 					DrawNow();
 					break;
@@ -3519,7 +3817,7 @@ public:
 			{
 			// a dot: x decides the page
 			const TInt gap = Sc(14);
-			SetPage(aP.iX < iW / 2 - gap / 2 ? EPageEvents : (aP.iX > iW / 2 + gap / 2 ? EPageOpen : EPageApps));
+			SetPage(Max(0, Min(iPages - 1, (aP.iX - iW / 2 + iPages * gap / 2) / gap)));
 			return;
 			}
 		if (iPage == EPageEvents)
@@ -3544,6 +3842,11 @@ public:
 				}
 			else if (!iEditEv)
 				EmptyTap(aP);
+			return;
+			}
+		if (iPage == EPageWidgets)
+			{
+			WidgetsTap(aP);
 			return;
 			}
 		const TInt hit = HitTest(aP);
@@ -3579,6 +3882,8 @@ public:
 			self->RefreshOpen();
 		else if (self->iPage == EPageEvents)
 			self->RefreshEvents();
+		else if (self->iPage == EPageWidgets && self->iDragWi < 0)
+			self->RefreshWidgets();
 		self->DrawNow();
 		return 0;
 		}
@@ -3653,7 +3958,7 @@ private:
 	TEtFieldGround iFieldGround;
 	TInt iOpen = 0, iNaming = 0;		// the open folder; the one whose name is in the field
 	TUid iEdited = KNullUid;			// what the sheet is about
-	enum { KSearchLength = 32, KPullDp = 30, ESheetOrder = 1, ESheetFolder, ESheetMember, ESheetPlace, ESheetEvent };
+	enum { KSearchLength = 32, KPullDp = 30, ESheetOrder = 1, ESheetFolder, ESheetMember, ESheetPlace, ESheetEvent, ESheetWidget, ESheetSize };
 	TInt iOrder = 0, iPull = 0;
 	TBool iSearching = EFalse, iFieldDown = EFalse;
 	TBuf<KSearchLength> iQuery;
@@ -3676,17 +3981,26 @@ private:
 	TBuf<64> iAskName;
 	TBool iPlacing = EFalse;			// the field asks for the weather's place
 	CEtEvents* iEv = NULL;
+	CEtWidgets* iWidgets = NULL;
+	enum { EMost = 8 };
+	TUid iMost[EMost] = {}, iMostOf[EMost] = {};		// the most used applications; whose pictures are in iMostBmp
+	CFbsBitmap* iMostBmp[EMost] = {};
+	CFbsBitmap* iMostMask[EMost] = {};
+	TInt iMostCount = 0, iDragWi = -1, iWidgetAsked = 0, iKindAsked[CEtWidgets::EKinds];
+	TBool iEditWi = EFalse;
 	CEtShapes* iShapes = NULL;		// smooth rounded boxes, rings and lines
 	CFbsBitmap iEvTile, iEvMask;		// the 44 dp one of the Events rows
 	CFbsBitmap iBtnBmp, iBtnMask;		// the lit Done / Close all button
 	CFbsBitmap iXBmp, iXMask;			// the red close squircle
+	CFbsBitmap iWxBmp, iWxMask;			// a widget's
 	CPeriodic* iClock = NULL;
 	CPeriodic* iWatch = NULL;
 	CPeriodic* iPreviewTimer = NULL;
-	// the strip: Events | Applications | Open apps are one horizontal surface. While a finger drags (or a settle runs) the three pages are
+	// the strip: Events | Applications | Open apps | Widgets are one horizontal surface. While a finger drags (or a settle runs) the page and the two beside it are
 	// pictures (iPg, one per page, window sized) and Draw() lays them side by side at the offset iStripX, wrapping at the ends
-	CFbsBitmap* iPg[3] = { NULL, NULL, NULL };
-	TBool iStripOn = EFalse, iPgOk[3];
+	CFbsBitmap* iPg[EPageCount] = {};
+	TBool iStripOn = EFalse, iPgOk[EPageCount];
+	TInt iPages = EPageWidgets;		// how many there are
 	CIdle* iIdle = NULL;
 	TInt iStripX = 0, iAnimFrom = 0, iAnimTo = 0, iAnimDur = 1, iAnimPage = -100;
 	TInt64 iAnimStart = 0;

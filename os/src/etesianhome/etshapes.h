@@ -52,7 +52,7 @@ private:
 		CFbsBitmap iBmp;
 		CFbsBitmap iMask;
 		};
-	enum { KMasks = 32 };
+	enum { KMasks = 64 };
 
 	static TReal Abs(TReal a) { return a < 0 ? -a : a; }
 	static TReal Root(TReal a) { TReal r = 0; return a > 0 && Math::Sqrt(r, a) == KErrNone ? r : 0; }

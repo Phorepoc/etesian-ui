@@ -115,6 +115,13 @@ public:
 		}
 	TInt Bottom() const { return iRows.Count() ? iRows[iRows.Count() - 1].iRect.iBr.iY : iTop; }
 	TBool IsEmpty() const { return iItems.Count() == 0; }
+	const CEtEvent* OfDay(TInt aI) const		// the calendar's, in the day's order
+		{
+		for (TInt i = 0; i < iItems.Count(); i++)
+			if (iItems[i]->iKind == CEtEvent::ECalendar && aI-- == 0)
+				return iItems[i];
+		return NULL;
+		}
 	TInt Of(TInt aKind) const
 		{
 		TInt n = 0;

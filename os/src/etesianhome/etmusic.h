@@ -95,6 +95,12 @@ public:
 		const TRect tile(TPoint(aR.iTl.iX, aR.iTl.iY + (aR.Height() - aTile) / 2), TSize(aTile, aTile));
 		iShapes.Squircle(aGc, tile, 0, TRgb(0xCC, 0x00, 0xCC));
 		Sign(aGc, EMusic, tile);
+		if (!There())		// a widget keeps its place then
+			{
+			const TInt h = aTitle.HeightInPixels(), y = aR.iTl.iY + (aR.Height() - h) / 2;
+			Text(aGc, aTitle, _L("Nothing is playing"), TRect(tile.iBr.iX + Dp(12, aUnit), y, aR.iBr.iX, y + h), TRgb(0x8C, 0x8C, 0x8C));
+			return;
+			}
 		for (TInt i = 0; i < EButtons; i++)
 			Sign(aGc, i == EPlayPause && iState != EPbStatePaused && iState != EPbStateStopped ? (TInt)EPause : i, Box(i, aR, aUnit));
 		const TRect all(tile.iBr.iX + Dp(12, aUnit), aR.iTl.iY, Box(EPrevious, aR, aUnit).iTl.iX - Dp(4, aUnit), aR.iBr.iY);

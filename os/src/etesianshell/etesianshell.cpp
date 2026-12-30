@@ -33,8 +33,8 @@ const TUid KDevMenuRepo = { 0xE7015A01 };
 const TUint32 KKeyShellId = 10, KKeyShellTries = 11, KKeyShellNote = 12, KKeyOrientation = 13;
 // the additions (guide 01-principles 11): edge gestures are the N9's own, on by default (key 20: absent or 1 = on, 0 = off); "Back by swiping in" is
 // Disabled by default (key 21: 0 off, 1 left, 2 right). pheshellsel does not read them: Etesian Home does, whenever it goes to the background.
-const TUint32 KKeyEdgeGestures = 20, KKeyBackSwipe = 21, KKeySquircles = 22, KKeyDoubleTap = 23;		// 23: two touches on empty space lock the phone, off by default
-enum { ERowEtesian = 0, ERowS3, ERowEdge, ERowBack, ERowSquircle, ERowTap, ERowScreen, ERowRestart, ERowCount };
+const TUint32 KKeyEdgeGestures = 20, KKeyBackSwipe = 21, KKeySquircles = 22, KKeyDoubleTap = 23, KKeyWidgets = 24;		// 23: two touches on empty space lock the phone, off by default
+enum { ERowEtesian = 0, ERowS3, ERowEdge, ERowBack, ERowSquircle, ERowTap, ERowWidgets, ERowScreen, ERowRestart, ERowCount };
 // the theme hook (core's pheshelltheme.h, the same code pheshellsel's guard uses): Etesian's own theme is active while the Etesian shell is chosen;
 // the theme that was active before is kept (developer-menu repository keys 15 / 16) and put back when S^3 is chosen again or the guard falls back
 _LIT(KEtesianThemeName, "Etesian");
@@ -231,6 +231,7 @@ public:
 			case ERowBack: SetKey(KKeyBackSwipe, (BackSwipe() + 1) % 3); break;
 			case ERowSquircle: SetKey(KKeySquircles, Squircles() ? 0 : 1); break;
 			case ERowTap: SetKey(KKeyDoubleTap, DoubleTap() ? 0 : 1); break;
+			case ERowWidgets: SetKey(KKeyWidgets, Widgets() ? 0 : 1); break;
 			case ERowScreen: CycleOrientation(); break;
 			default: Restart(); break;
 			}
@@ -265,6 +266,7 @@ public:
 		}
 	TBool Squircles() const { return GetKey(KKeySquircles, 0) != 0; }
 	TBool DoubleTap() const { return GetKey(KKeyDoubleTap, 0) != 0; }
+	TBool Widgets() const { return GetKey(KKeyWidgets, 0) != 0; }
 	TBool EdgeGestures() const { return GetKey(KKeyEdgeGestures, 1) != 0; }
 	TInt BackSwipe() const { const TInt v = GetKey(KKeyBackSwipe, 0); return v < 0 || v > 2 ? 0 : v; }
 	// the screen orientation the next start applies (core's pheshellsel): CenRep E7015A01 key 13, 0 Automatic | 1 Portrait | 2 Landscape
@@ -317,7 +319,7 @@ public:
 	TInt Sc(TInt aDp) const { const TInt u = Rect().Width() < Rect().Height() ? Rect().Width() : Rect().Height(); return (aDp * u + 160) / 320; }
 	TRect RowRect(TInt aRow) const
 		{
-		const TInt top = Sc(56), rh = Rect().Width() > Rect().Height() ? Sc(24) : Sc(44), gap = Sc(3);
+		const TInt top = Sc(56), gap = Sc(3), rh = Min(Sc(44), (BackRect().iTl.iY - Sc(2) - top) / ERowCount - gap);
 		return TRect(Sc(11), top + aRow * (rh + gap), Rect().Width() - Sc(11), top + aRow * (rh + gap) + rh);
 		}
 	TRect BackRect() const { return TRect(TPoint(Sc(11), Rect().Height() - Sc(36)), TSize(Sc(32), Sc(32))); }
@@ -402,6 +404,8 @@ public:
 				orient.Format(_L("Shape all icons as squircles: %S"), Squircles() ? &KOn : &KOff);
 			else if (i == ERowTap)
 				orient.Format(_L("Double tap locks the phone: %S"), DoubleTap() ? &KOn : &KOff);
+			else if (i == ERowWidgets)
+				orient.Format(_L("Widgets view: %S"), Widgets() ? &KOn : &KOff);
 			else if (i == ERowBack)
 				{
 				const TInt b = BackSwipe();
