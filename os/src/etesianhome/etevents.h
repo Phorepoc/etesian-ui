@@ -122,6 +122,7 @@ public:
 				return iItems[i];
 		return NULL;
 		}
+	TInt Count(TInt aKind) const { return Of(aKind); }
 	TInt Of(TInt aKind) const
 		{
 		TInt n = 0;

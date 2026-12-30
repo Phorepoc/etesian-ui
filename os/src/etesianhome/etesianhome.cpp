@@ -76,6 +76,7 @@
 #include "etwidgets.h"
 #include "etsheet.h"
 #include "etbanner.h"
+#include "etstandby.h"
 
 const TUint32 KEtesianPhoneUid = 0xE7016B53;		// the dialler of this package
 const TUid KEtesianHomeUid = { 0xE7016B50 };
@@ -2526,6 +2527,7 @@ public:
 
 	// ---- Events: what the notifier sources publish that an application may read
 	TInt LockCardCount() const { return iEv->CardCount(); }
+	TInt LockCount(TInt aKind) const { return iEv->Count(aKind); }
 	void LockCard(TInt aI, TDes& aTitle, TDes& aSub) const { iEv->Card(aI, aTitle, aSub); }
 	void LockCardIcon(CBitmapContext& gc, TInt aI, const TRect& aR) const { EventsIcon(gc, iEv->CardKind(aI), aR); }
 	void LockNext(TDes& aText) const { iEv->Next(aText); }
@@ -4632,6 +4634,7 @@ class MEtLockSource
 public:
 	virtual void LockRefresh() = 0;
 	virtual TInt LockCardCount() = 0;
+	virtual TInt LockCount(TInt aKind) = 0;			// how many of a kind (CEtEvent::TKind)
 	virtual void LockCard(TInt aI, TDes& aTitle, TDes& aSub) = 0;
 	virtual void LockCardIcon(CBitmapContext& aGc, TInt aI, const TRect& aR) = 0;
 	virtual void LockNext(TDes& aText) = 0;			// the next alarm or appointment, or nothing
@@ -4734,6 +4737,8 @@ public:
 	~CEtLock()
 		{
 		Cancel();
+		if (iStandby)
+			iLight.Off();
 		delete iWallFit;
 		delete iWall;
 		delete iPoll;
@@ -4742,7 +4747,7 @@ public:
 		iGroup.Close();
 		if (iDev)
 			{
-			for (TInt i = 0; i < 4; i++)
+			for (TInt i = 0; i < KFaces; i++)
 				if (iF[i])
 					iDev->ReleaseFont(iF[i]);
 			}
@@ -4827,17 +4832,18 @@ private:
 		SyncMode();
 		iScreen = iDev->SizeInPixels();
 		iWin.SetExtent(TPoint(0, 0), iScreen);
-		for (TInt i = 0; i < 4; i++)
+		for (TInt i = 0; i < KFaces; i++)
 			{
 			if (iF[i])
 				iDev->ReleaseFont(iF[i]);
 			iF[i] = NULL;
 			}
-		// Fira Sans (the image's typeface): the clock 48 dp light (guide: display 48), the date 21 light, the card title 16 regular, the card text and the hint 14 regular
-		static const TInt px[4] = { 48, 21, 16, 14 };
-		for (TInt i = 0; i < 4; i++)
+		// Fira Sans (the image's typeface): the clock 48 dp light (guide: display 48), the date 21 light, the card title 16 regular, the card text and the hint 14 regular;
+		// the standby screen's clock 66 light and its lines 15 regular
+		static const TInt px[KFaces] = { 48, 21, 16, 14, 66, 15 };
+		for (TInt i = 0; i < KFaces; i++)
 			{
-			TFontSpec spec = EtFontSpec(i < 2 ? _L("Fira Sans Light") : _L("Fira Sans"), Sc(px[i]));
+			TFontSpec spec = EtFontSpec(i < 2 || i == 4 ? _L("Fira Sans Light") : _L("Fira Sans"), Sc(px[i]));
 			CFont* f = NULL;
 			if (iDev->GetNearestFontInPixels(f, spec) == KErrNone)
 				iF[i] = f;
@@ -4862,6 +4868,11 @@ private:
 			self->iAside = EFalse;
 			self->Show();
 			}
+		if (self->iStandby)
+			{
+			self->StandbyTick();
+			return 0;
+			}
 		const TBool locked = self->iKl.IsKeyLockEnabled();
 		TInt on = 1;
 		HAL::Get(HAL::EDisplayState, on);
@@ -4880,6 +4891,8 @@ private:
 				}
 			if (locked && !self->iShown)
 				self->Show();
+			if (self->iShown && self->iWantStandby && TEtStandbyLight::Charge())
+				self->Standby();
 			return 0;
 			}
 		if (self->iDispOff)
@@ -4917,9 +4930,102 @@ private:
 			return ETrue;
 		return RProperty::Get(KCalls, 1, v) == KErrNone && v > 1;
 		}
+	// ---- the standby screen (etstandby.h): what a locked phone on its charger shows instead of going dark, where the settings say so (CenRep E7015A01
+	// key 25, off by default). A touch, a key or anything else that wakes the phone brings the lock screen back, and so does taking it off the charger
+	static TBool StandbySetting()
+		{
+		TInt v = 0;
+		CRepository* r = NULL;
+		TRAPD(e, r = CRepository::NewL(TUid::Uid(0xE7015A01)));
+		if (e == KErrNone && r && r->Get(25, v) != KErrNone)
+			v = 0;
+		delete r;
+		return v != 0;
+		}
+	void Standby()
+		{
+		iStandby = ETrue;
+		iStandbyTicks = iAsked = 0;
+		iIdle = 0;
+		iMusicBox = TRect();
+		iDrawn = EFalse;
+		Redraw();								// first the black picture, then the light
+		iLight.On();
+		RDebug::Printf("PH: [etesianlock] standby screen");
+		}
+	void Awake(const char* aWhy)
+		{
+		if (!iStandby)
+			return;
+		iStandby = EFalse;
+		iDrawn = EFalse;
+		if (iShown)
+			Redraw();
+		iLight.Off();
+		RDebug::Printf("PH: [etesianlock] standby screen left: %s", aWhy);
+		}
+	void StandbyTick()
+		{
+		iStandbyTicks++;
+		if (!TEtStandbyLight::Charge())
+			{
+			Awake("off the charger");
+			return;
+			}
+		// the time without use starts again with every key and touch, also with those that go to somebody else (the power key)
+		const TInt idle = User::InactivityTime().Int();
+		if (iStandbyTicks > 4 && idle < iIdle)
+			{
+			Awake("in use");
+			return;
+			}
+		iIdle = idle;
+		if (TEtStandbyLight::Lit())
+			{
+			iAsked = 0;
+			iLight.Dim();
+			}
+		else if (iStandbyTicks % 4 == 0)
+			{
+			if (++iAsked > 3)
+				{
+				iWantStandby = EFalse;			// nobody answers: dark, as without it, until the next lock
+				Awake("the light stays off");
+				return;
+				}
+			iLight.Again();
+			}
+		if (NativeMode(*iDev) != iMode)
+			{
+			Geometry();
+			iDrawn = EFalse;
+			}
+		else if (iStandbyTicks % 40 == 0)
+			iDrawn = EFalse;					// a window the server redrew would stay empty until the next minute
+		Redraw();
+		}
+	void DrawStandby(CWindowGc& aGc, TTime aNow, TInt aMinute)
+		{
+		TBuf<16> time;
+		TBuf<40> date;
+		TRAP_IGNORE(aNow.FormatL(time, _L("%J%:1%T")));
+		TRAP_IGNORE(aNow.FormatL(date, _L("%F%*E %*D %*N")));
+		TEtStandbyBlock b;
+		b.iUnit = Min(iScreen.iWidth, iScreen.iHeight);
+		b.iClock = iF[4];
+		b.iLine = iF[5];
+		b.iPercent = TEtStandbyLight::Percent();
+		b.iCharge = TEtStandbyLight::Charge();
+		for (TInt i = 0; i < KEtStandbyCounts; i++)
+			b.iCount[i] = iSrc.LockCount(CEtEvent::EMissed + i);
+		b.iTime.Set(time);
+		b.iDate.Set(date);
+		b.Draw(aGc, iShapes, iScreen, aMinute);
+		}
 	void Show()
 		{
 		iShown = ETrue;
+		iWantStandby = StandbySetting();
 		iSrc.LockRefresh();
 		if (iSrc.LockMusic())
 			iSrc.LockMusic()->Check(iWs);
@@ -4947,6 +5053,7 @@ private:
 	void Hide()
 		{
 		iShown = EFalse;
+		Awake("the lock screen goes");
 		iWin.SetVisible(EFalse);
 		iGroup.EnableReceiptOfFocus(EFalse);
 		iWs.Flush();
@@ -4972,6 +5079,15 @@ private:
 		gc->SetBrushStyle(CGraphicsContext::ESolidBrush);
 		gc->SetBrushColor(TRgb(0, 0, 0));
 		gc->DrawRect(TRect(TPoint(0, 0), iScreen));
+		if (iStandby)
+			{
+			DrawStandby(*gc, now, key);
+			iWin.EndRedraw();
+			gc->Deactivate();
+			delete gc;
+			iWs.Flush();
+			return;
+			}
 		gc->SetBrushStyle(CGraphicsContext::ENullBrush);		// text is drawn without a background (a stale brush colour filled the text areas)
 		if (const CFbsBitmap* wp = iWall ? iWall->Bitmap() : NULL)
 			{
@@ -5109,7 +5225,9 @@ private:
 		{
 		TWsEvent e;
 		iWs.GetEvent(e);
-		if (e.Type() == EEventKeyDown && iShown)
+		if (e.Type() == EEventKeyDown && iStandby)
+			Awake("a key");
+		else if (e.Type() == EEventKeyDown && iShown)
 			LightsOn();
 		if (e.Type() == EEventPointer && iShown)
 			{
@@ -5118,6 +5236,8 @@ private:
 				{
 				iDown = pe.iParentPosition;
 				iDownTime.UniversalTime();
+				iWoke = iStandby;				// the touch that wakes the phone presses nothing
+				Awake("a touch");
 				}
 			else if (pe.iType == TPointerEvent::EButton1Up)
 				{
@@ -5133,7 +5253,7 @@ private:
 				const TBool flick = far > Sc(8) && far * 1000 / ms > Sc(1000);
 				if (pastThird || flick)
 					Unlock();
-				else if (iMusicBox.Contains(iDown))
+				else if (!iWoke && iMusicBox.Contains(iDown))
 					{
 					CEtMusic* const music = iSrc.LockMusic();
 					const TInt b = music ? music->At(iDown, iMusicBox, Sc(256)) : (TInt)CEtMusic::ENone;
@@ -5163,7 +5283,11 @@ private:
 	CPeriodic* iPoll = NULL;
 	CEtWallpaper* iWall = NULL;
 	CFbsBitmap* iWallFit = NULL;		// it, in the screen's size
-	CFont* iF[4] = { NULL, NULL, NULL, NULL };
+	enum { KFaces = 6 };
+	CFont* iF[KFaces] = { NULL, NULL, NULL, NULL, NULL, NULL };
+	TEtStandbyLight iLight;
+	TBool iStandby = EFalse, iWantStandby = EFalse, iWoke = EFalse;
+	TInt iStandbyTicks = 0, iAsked = 0, iIdle = 0;
 	TSize iScreen;
 	TPoint iDown;
 	TRect iMusicBox;				// the music's card, empty when nothing plays
@@ -5293,6 +5417,7 @@ public:
 		}
 	void LockRefresh() { if (iView) iView->RefreshEvents(); }
 	TInt LockCardCount() { return iView ? iView->LockCardCount() : 0; }
+	TInt LockCount(TInt aKind) { return iView ? iView->LockCount(aKind) : 0; }
 	void LockCard(TInt aI, TDes& aTitle, TDes& aSub) { if (iView) iView->LockCard(aI, aTitle, aSub); }
 	void LockCardIcon(CBitmapContext& aGc, TInt aI, const TRect& aR) { if (iView) iView->LockCardIcon(aGc, aI, aR); }
 	void LockNext(TDes& aText) { aText.Zero(); if (iView) iView->LockNext(aText); }

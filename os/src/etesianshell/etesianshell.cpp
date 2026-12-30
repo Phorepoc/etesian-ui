@@ -34,8 +34,8 @@ const TUid KDevMenuRepo = { 0xE7015A01 };
 const TUint32 KKeyShellId = 10, KKeyShellTries = 11, KKeyShellNote = 12, KKeyOrientation = 13;
 // the additions (guide 01-principles 11): edge gestures are the N9's own, on by default (key 20: absent or 1 = on, 0 = off); "Back by swiping in" is
 // Disabled by default (key 21: 0 off, 1 left, 2 right). pheshellsel does not read them: Etesian Home does, whenever it goes to the background.
-const TUint32 KKeyEdgeGestures = 20, KKeyBackSwipe = 21, KKeySquircles = 22, KKeyDoubleTap = 23, KKeyWidgets = 24;		// 23: two touches on empty space lock the phone, off by default
-enum { ERowEtesian = 0, ERowS3, ERowEdge, ERowBack, ERowSquircle, ERowTap, ERowWidgets, ERowScreen, ERowRestart, ERowCount };
+const TUint32 KKeyEdgeGestures = 20, KKeyBackSwipe = 21, KKeySquircles = 22, KKeyDoubleTap = 23, KKeyWidgets = 24, KKeyStandby = 25;		// 23: two touches on empty space lock the phone, off by default
+enum { ERowEtesian = 0, ERowS3, ERowEdge, ERowBack, ERowSquircle, ERowTap, ERowWidgets, ERowStandby, ERowScreen, ERowRestart, ERowCount };
 // the theme hook (core's pheshelltheme.h, the same code pheshellsel's guard uses): Etesian's own theme is active while the Etesian shell is chosen;
 // the theme that was active before is kept (developer-menu repository keys 15 / 16) and put back when S^3 is chosen again or the guard falls back
 _LIT(KEtesianThemeName, "Etesian");
@@ -233,6 +233,7 @@ public:
 			case ERowSquircle: SetKey(KKeySquircles, Squircles() ? 0 : 1); break;
 			case ERowTap: SetKey(KKeyDoubleTap, DoubleTap() ? 0 : 1); break;
 			case ERowWidgets: SetKey(KKeyWidgets, Widgets() ? 0 : 1); break;
+			case ERowStandby: SetKey(KKeyStandby, StandbyScreen() ? 0 : 1); break;
 			case ERowScreen: CycleOrientation(); break;
 			default: Restart(); break;
 			}
@@ -268,6 +269,7 @@ public:
 	TBool Squircles() const { return GetKey(KKeySquircles, 0) != 0; }
 	TBool DoubleTap() const { return GetKey(KKeyDoubleTap, 0) != 0; }
 	TBool Widgets() const { return GetKey(KKeyWidgets, 0) != 0; }
+	TBool StandbyScreen() const { return GetKey(KKeyStandby, 0) != 0; }
 	TBool EdgeGestures() const { return GetKey(KKeyEdgeGestures, 1) != 0; }
 	TInt BackSwipe() const { const TInt v = GetKey(KKeyBackSwipe, 0); return v < 0 || v > 2 ? 0 : v; }
 	// the screen orientation the next start applies (core's pheshellsel): CenRep E7015A01 key 13, 0 Automatic | 1 Portrait | 2 Landscape
@@ -356,21 +358,19 @@ public:
 	// the shell that runs, whatever is chosen for the next start
 	static TPtrC Running()
 		{
-		TFindProcess find(_L("etesianhome*"));
-		TFullName name;
-		while (find.Next(name) == KErrNone)
-			{
-			RProcess p;
-			if (p.Open(find) != KErrNone)
-				continue;
-			const TBool lives = p.ExitType() == EExitPending;
-			p.Close();
-			if (lives)
-				return _L("Etesian");
-			}
+		const TUint32 KEtesianLaunchUid3 = 0xE7016B51;		// the launcher the description file names, it stays as long as Home runs
 		TInt launcher = 0;
 		if (RProperty::Get(KPheShellSelCategory, KPheShellSelKeyLauncherPid, launcher) == KErrNone && launcher)
-			return _L("another shell");
+			{
+			RProcess p;
+			TBool etesian = EFalse;
+			if (p.Open(TProcessId((TUint)launcher)) == KErrNone)
+				{
+				etesian = p.Type()[2].iUid == static_cast<TInt32>(KEtesianLaunchUid3);
+				p.Close();
+				}
+			return etesian ? TPtrC(_L("Etesian")) : TPtrC(_L("another shell"));
+			}
 		return _L("Symbian^3");
 		}
 	void Draw(const TRect&) const
@@ -428,6 +428,8 @@ public:
 				orient.Format(_L("Double tap locks the phone: %S"), DoubleTap() ? &KOn : &KOff);
 			else if (i == ERowWidgets)
 				orient.Format(_L("Widgets view: %S"), Widgets() ? &KOn : &KOff);
+			else if (i == ERowStandby)
+				orient.Format(_L("Standby screen while charging: %S"), StandbyScreen() ? &KOn : &KOff);
 			else if (i == ERowBack)
 				{
 				const TInt b = BackSwipe();
