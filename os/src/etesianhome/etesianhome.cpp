@@ -4108,8 +4108,11 @@ public:
 	void ReadBattery()
 		{
 		const TUid KPowerState = { 0x10205041 };		// KPSUidHWRMPowerState: key 1 battery level 0..7, key 3 charging status
-		TInt v = -1, c = 0;
+		TInt v = -1, c = 0, status = -1;
 		if (RProperty::Get(KPowerState, 1, v) != KErrNone)
+			v = -1;
+		// level 0 and yet "in order" (key 2: 0 in order, 1 low, 2 empty): the values as they were created, nobody measures a battery. A PC without one
+		if (v == 0 && RProperty::Get(KPowerState, 2, status) == KErrNone && status == 0)
 			v = -1;
 		RProperty::Get(KPowerState, 3, c);
 		iBatt = v;
