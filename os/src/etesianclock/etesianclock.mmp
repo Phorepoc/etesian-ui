@@ -1,6 +1,6 @@
 // Copyright The Phorepoc Authors
 // SPDX-License-Identifier: AGPL-3.0-only
-// etesianclock.mmp -- Etesian Clock: the dial and the alarms.
+// etesianclock.mmp -- Etesian Clock: the dial, the alarms and the world clock.
 #include <platform_paths.hrh>
 
 TARGET			etesianclock.exe
@@ -29,6 +29,6 @@ OS_LAYER_SYSTEMINCLUDE
 MW_LAYER_SYSTEMINCLUDE
 
 LIBRARY			euser.lib apparc.lib cone.lib eikcore.lib eikcoctl.lib avkon.lib efsrv.lib bafl.lib fbscli.lib gdi.lib ws32.lib bitgdi.lib
-LIBRARY			alarmclient.lib alarmshared.lib timezonelocalization.lib estor.lib apgrfx.lib aknskins.lib etext.lib form.lib uiklaf.lib fepbase.lib
+LIBRARY			alarmclient.lib alarmshared.lib timezonelocalization.lib tzclient.lib estor.lib apgrfx.lib aknskins.lib etext.lib form.lib uiklaf.lib fepbase.lib
 
 EPOCSTACKSIZE	0x8000

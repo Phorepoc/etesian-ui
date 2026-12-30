@@ -3,13 +3,15 @@
 
 // etesianclock.cpp -- Etesian Clock: the time on a dial and the alarms of the phone, in the look of the design language.
 //   * the first page: the place, the dial with the date, the alarms below it (beside it on a display that lies), each with its switch;
-//   * an alarm: two wheels for hour and minute, how often it rings, a label. A long press in the list deletes.
-// Data: etalarms.h (the alarm server). Zones and the length of a snooze stay with the Clock application.
+//   * an alarm: two wheels for hour and minute, how often it rings, a label. A long press in the list deletes;
+//   * the world clock: the time in the chosen cities, and a list with a search to add one. A long press takes one away.
+// Data: etalarms.h (the alarm server), etworld.h (cities and zones). The length of a snooze stays with the Clock application.
 #include <coemain.h>
 #include <e32math.h>
 #include <tzlocalizer.h>
 #include <tzlocalizationdatatypes.h>
 #include "etalarms.h"
+#include "etworld.h"
 #include "../etesianhome/etview.h"
 
 const TUint32 KSecondHand = 0xF26522, KMinuteHand = 0xB4B4B4, KKnob = 0xF0F0F0, KTrack = 0x454545;
@@ -18,8 +20,9 @@ class CEtClockView : public CEtView, public MEtAlarms, public MCoeForegroundObse
 	{
 public:
 	enum { KUid = 0xE7016B59 };
-	enum TPage { EList, EAlarm };
-	enum TSheet { ESheetRow = 1, ESheetRepeat, ESheetDelete };
+	enum TPage { EList, EWorld, EAlarm, EFind };
+	enum TSheet { ESheetRow = 1, ESheetRepeat, ESheetDelete, ESheetCity };
+	enum { KQuery = 40 };
 	enum TPart { EHour, EMinute, ERepeat, ELabel, EParts };
 
 	~CEtClockView()
@@ -27,6 +30,7 @@ public:
 		iCoeEnv->RemoveForegroundObserver(*this);
 		delete iTick;
 		delete iAlarms;
+		delete iWorld;
 		}
 	void ConstructL(const TRect& aRect)
 		{
@@ -38,6 +42,10 @@ public:
 		TRAP(iError, iAlarms->OpenL());
 		if (iError != KErrNone)
 			RDebug::Printf("PH: [etesianclock] the alarms do not open: %d", iError);
+		iWorld = new (ELeave) CEtWorld;
+		TRAP(r, iWorld->ConstructL());
+		if (r != KErrNone)
+			RDebug::Printf("PH: [etesianclock] the world clock does not start: %d", r);
 		iTick = CPeriodic::NewL(CActive::EPriorityStandard);
 		iCoeEnv->AddForegroundObserverL(*this);
 		ActivateL();
@@ -68,6 +76,13 @@ private:
 		CEtClockView* const v = (CEtClockView*)aSelf;
 		if (v->iPage == EList && !v->iSheet->Visible())
 			v->DrawNow(v->DialRect());
+		else if (v->iPage == EWorld && !v->iSheet->Visible())
+			{
+			TTime now;
+			now.HomeTime();
+			if (now.DateTime().Minute() != v->iShown)
+				v->Redraw();
+			}
 		return ETrue;
 		}
 	void HandleGainingForeground()
@@ -85,11 +100,16 @@ private:
 	TInt RowH() const { return Sc(58); }
 	TRect Band() const
 		{
-		if (iPage == EAlarm)
+		if (iPage == EAlarm || iPage == EWorld)
 			return TRect(0, iHeadH, iW, iH - iToolH);
+		if (iPage == EFind)
+			return TRect(0, SearchRect().iBr.iY + Sc(6), iW, iH - iToolH);
 		return TRect(ListX(), Lying() ? iHeadH : DialRect().iBr.iY + Sc(8) + iHeadH, iW, iH - iToolH);
 		}
-	TInt PageHeight() const { return iPage == EList && iAlarms ? iAlarms->Count() * RowH() + Sc(8) : 0; }
+	TInt Rows() const { return iPage == EList && iAlarms ? iAlarms->Count() : iPage == EWorld && iWorld ? iWorld->Count() + 1 : iPage == EFind && iWorld ? iWorld->Found() : 0; }
+	TInt PageHeight() const { return iPage == EAlarm ? 0 : Rows() * RowH() + Sc(8); }
+	// the two keys in the middle: the alarms, the world
+	TRect ViewKey(TInt aView) const { return TRect(TPoint(iW / 2 + (aView == EList ? -iTb - Sc(5) : Sc(5)), iH - iToolH + Sc(4)), TSize(iTb, iTb)); }
 	TRect RowRect(TInt aRow) const { const TRect b = Band(); const TInt y = b.iTl.iY + aRow * RowH() - iScroll; return TRect(b.iTl.iX, y, b.iBr.iX, y + RowH()); }
 	TRect SwitchRect(const TRect& aRow) const { return TRect(TPoint(aRow.iTl.iX + Sc(11), aRow.iTl.iY + (aRow.Height() - Sc(28)) / 2), TSize(Sc(46), Sc(28))); }
 	// the parts of an alarm's page
@@ -134,7 +154,12 @@ private:
 		{
 		if (iPage == EList)
 			return EFalse;
-		if (iField)
+		if (iPage == EFind)
+			{
+			CloseField();
+			Go(EWorld);
+			}
+		else if (iField)
 			TakeLabel();
 		else
 			Go(EList);
@@ -218,10 +243,131 @@ private:
 		DrawBand();
 		}
 
+	// ---- the world clock ---------------------------------------------------------------------------------------------------------------------------------------
+	void FindL()
+		{
+		iWorld->AllL();
+		iQuery.Zero();
+		iWorld->Find(iQuery);
+		Go(EFind);
+		OpenFieldL(iQuery, KQuery, EAknEditorTextCase);
+		DrawNow();
+		}
+	void FieldChanged()
+		{
+		if (iPage != EFind || !iField)
+			return;
+		TBuf<KQuery> now;
+		iField->GetText(now);
+		now.TrimLeft();
+		if (now == iQuery)
+			return;
+		iQuery = now;
+		iWorld->Find(iQuery);
+		iScroll = 0;
+		iSel = -1;
+		iRoll->Free();
+		DrawNow();
+		}
+	void Take(TInt aRow)
+		{
+		const TEtCity c = iWorld->FoundAt(aRow);
+		TRAPD(r, iWorld->AddL(c));
+		RDebug::Printf("PH: [etesianclock] city added, zone %d: %d", c.iZone, r);
+		Go(EWorld);
+		iNote.Zero();
+		if (r != KErrNone)
+			iNote.Format(_L("Not saved (%d)"), r);
+		const TInt top = iWorld->Count() * RowH();
+		Show(top, top + RowH());
+		Redraw();
+		}
+	// a day here and a day there: -1, 0 or 1
+	static TInt Day(const TTime& aThere, const TTime& aHere)
+		{
+		const TTime zero(TInt64(0));
+		return aThere.DaysFrom(zero).Int() - aHere.DaysFrom(zero).Int();
+		}
+	void DrawWorld(CBitmapContext& aGc, const TRect& aStrip) const
+		{
+		TTime here;
+		here.HomeTime();
+		iShown = here.DateTime().Minute();
+		for (TInt i = 0; i < Rows(); i++)
+			{
+			const TRect r = RowRect(i);
+			if (!r.Intersects(aStrip))
+				continue;
+			if (i == iSel || i == iHeld)
+				iShapes->Fill(aGc, TRect(r.iTl.iX + Sc(4), r.iTl.iY + Sc(2), r.iBr.iX - Sc(4), r.iBr.iY - Sc(2)), Sc(12), EtRgb(i == iHeld ? KEtHeld : KEtField));
+			const TTime there = i ? iWorld->There(iWorld->At(i - 1).iZone) : here;
+			TBuf<96> t;
+			TRAP_IGNORE(there.FormatL(t, _L("%-B%J%:1%T%+B")));
+			const TInt clock = iF[EFHead]->TextWidthInPixels(t), left = r.iTl.iX + Sc(14), end = r.iBr.iX - Sc(14) - clock - Sc(10);
+			Text(aGc, EFHead, t, TRect(r.iBr.iX - Sc(14) - clock, r.iTl.iY, r.iBr.iX - Sc(10), r.iBr.iY), i ? KRgbWhite : EtRgb(KEtAccent));
+			Text(aGc, EFRow, i ? TPtrC(iWorld->At(i - 1).iName) : iCity.Length() ? TPtrC(iCity) : TPtrC(_L("Here")), TRect(left, r.iTl.iY + Sc(9), end, r.iTl.iY + Sc(30)), KRgbWhite);
+			t.Zero();
+			if (i)
+				{
+				TTimeIntervalMinutes away(0);
+				there.MinutesFrom(here, away);
+				// both times were taken one after the other: a minute may lie between them
+				const TInt m = (Abs2(away.Int()) + 1) / 5 * 5, day = Day(there, here);
+				t = day < 0 ? TPtrC(_L("Yesterday")) : day > 0 ? TPtrC(_L("Tomorrow")) : TPtrC(_L("Today"));
+				if (m)
+					t.AppendFormat(m % 60 ? _L(", %c%d:%02d h") : _L(", %c%d h"), away.Int() < 0 ? 0x2212 : '+', m / 60, m % 60);
+				}
+			else
+				t = _L("Here");
+			Text(aGc, EFSum, t, TRect(left, r.iTl.iY + Sc(30), end, r.iTl.iY + Sc(48)), EtRgb(KEtDim));
+			}
+		}
+	void DrawFound(CBitmapContext& aGc, const TRect& aStrip) const
+		{
+		if (!Rows())
+			Text(aGc, EFBody, _L("No city found"), Band(), EtRgb(KEtDim), CGraphicsContext::ECenter);
+		for (TInt i = Max(0, (aStrip.iTl.iY - Band().iTl.iY + iScroll) / RowH() - 1); i < Rows(); i++)
+			{
+			const TRect r = RowRect(i);
+			if (r.iTl.iY >= aStrip.iBr.iY)
+				break;
+			if (i == iSel || i == iHeld)
+				iShapes->Fill(aGc, TRect(r.iTl.iX + Sc(4), r.iTl.iY + Sc(2), r.iBr.iX - Sc(4), r.iBr.iY - Sc(2)), Sc(12), EtRgb(i == iHeld ? KEtHeld : KEtField));
+			const TEtCity& c = iWorld->FoundAt(i);
+			Text(aGc, EFRow, c.iName, TRect(r.iTl.iX + Sc(14), r.iTl.iY + Sc(9), r.iBr.iX - Sc(14), r.iTl.iY + Sc(30)), KRgbWhite);
+			Text(aGc, EFSum, c.iLand, TRect(r.iTl.iX + Sc(14), r.iTl.iY + Sc(30), r.iBr.iX - Sc(14), r.iTl.iY + Sc(48)), EtRgb(KEtDim));
+			}
+		}
+	// a bell for the alarms, a globe for the world
+	void DrawViewKey(CBitmapContext& aGc, TInt aView) const
+		{
+		static const TInt8 bell[] = { 26, 66, 33, 57, 33, 44, 38, 34, 50, 30, 62, 34, 67, 44, 67, 57, 74, 66, 26, 66 }, clapper[] = { 45, 74, 55, 74 },
+			across[] = { 27, 50, 73, 50 }, east[] = { 50, 27, 60, 38, 62, 50, 60, 62, 50, 73 }, west[] = { 50, 27, 40, 38, 38, 50, 40, 62, 50, 73 };
+		const TRect r = ViewKey(aView);
+		const TBool on = aView == iPage;
+		if (on)
+			KeyGround(aGc, r);
+		const TRgb c = EtRgb(on ? KEtAccent : KEtDim);
+		const TInt pen = Sc(2);
+		if (aView == EList)
+			{
+			Way(aGc, r, bell, 10, pen, c);
+			Way(aGc, r, clapper, 2, pen, c);
+			return;
+			}
+		const TInt w = r.Width();
+		TRect g(r.iTl + TPoint(w * 26 / 100, w * 26 / 100), TSize(w * 48 / 100, w * 48 / 100));
+		iShapes->Outline(aGc, g, g.Width() / 2, pen, c);
+		Way(aGc, r, across, 2, pen, c);
+		Way(aGc, r, east, 5, pen, c);
+		Way(aGc, r, west, 5, pen, c);
+		}
+
 	// ---- the label ---------------------------------------------------------------------------------------------------------------------------------------------
-	TBool FieldWanted() const { return iPage == EAlarm; }
-	TRect FieldBox() const { TRect r(Part(ELabel)); r.iTl.iX += Sc(72); return r; }
-	TBool Rolls() const { return !iField; }
+	TBool FieldWanted() const { return iPage == EAlarm || iPage == EFind; }
+	TRect FieldBox() const { if (iPage == EFind) return SearchRect(); TRect r(Part(ELabel)); r.iTl.iX += Sc(72); return r; }
+	TInt FieldEnd() const { return iPage == EFind ? SearchRect().Height() : Sc(14); }
+	TBool Rolls() const { return !iField || iPage == EFind; }
 	void LabelL()
 		{
 		if (iField)
@@ -263,12 +409,27 @@ private:
 			if (iNow.iId != KNullAlarmId)
 				Key(aGc, RightKey(), EBin);
 			}
+		else if (iPage == EFind)
+			{
+			Head(aGc, _L("Add a city"));
+			SearchField(aGc, ETrue);
+			}
+		else if (iPage == EWorld)
+			{
+			Head(aGc, _L("World clock"));
+			Key(aGc, RightKey(), EPlus);
+			}
 		else
 			{
 			DrawDial(aGc);
 			const TInt y = Lying() ? 0 : DialRect().iBr.iY + Sc(8);
 			Text(aGc, EFHead, _L("Alarms"), TRect(ListX() + Sc(11), y, iW - Sc(11), y + iHeadH), KRgbWhite);
 			Key(aGc, RightKey(), EPlus);
+			}
+		if (iPage <= EWorld)
+			{
+			DrawViewKey(aGc, EList);
+			DrawViewKey(aGc, EWorld);
 			}
 		Key(aGc, LeftKey(), EBack);
 		}
@@ -319,6 +480,14 @@ private:
 		if (iPage == EAlarm)
 			{
 			DrawAlarm(aGc);
+			return;
+			}
+		if (iPage != EList)
+			{
+			if (iPage == EWorld)
+				DrawWorld(aGc, aStrip);
+			else
+				DrawFound(aGc, aStrip);
 			return;
 			}
 		if (!iAlarms || !iAlarms->Count())
@@ -400,7 +569,7 @@ private:
 		if (iPage == EAlarm)
 			return PartAt(aP);
 		const TInt row = (aP.iY - Band().iTl.iY + iScroll) / RowH();
-		return row >= 0 && row < iAlarms->Count() ? row : -1;
+		return Band().Contains(aP) && row >= 0 && row < Rows() ? row : -1;
 		}
 	// the finger on a wheel turns it
 	TBool Grab(const TPoint& aP)
@@ -442,6 +611,15 @@ private:
 		}
 	TBool LongL(TInt aRow)
 		{
+		if (iPage == EWorld && aRow > 0 && aRow < Rows())
+			{
+			iTaken = aRow - 1;
+			iSheet->Begin(ESheetCity, iWorld->At(iTaken).iName);
+			iSheet->Row(_L("Remove"));
+			iSheet->Row(_L("Cancel"));
+			ShowSheet();
+			return ETrue;
+			}
 		if (iPage != EList || aRow < 0 || aRow >= iAlarms->Count())
 			return EFalse;
 		iPicked = iAlarms->At(aRow).iId;
@@ -473,6 +651,17 @@ private:
 		{
 		if (aSheet == ESheetRepeat)
 			iNow.iRepeat = Kinds(aRow);
+		else if (aSheet == ESheetCity)
+			{
+			if (aRow == 0)
+				{
+				TRAPD(r, iWorld->RemoveL(iTaken));
+				RDebug::Printf("PH: [etesianclock] city removed: %d", r);
+				iSel = -1;
+				iScroll = Max(0, Min(iScroll, MaxScroll()));
+				iRoll->Free();
+				}
+			}
 		else if (aRow == 0)
 			{
 			TRAPD(r, iAlarms->DeleteL(iPicked));
@@ -516,6 +705,35 @@ private:
 				Use(aHeld);
 			return;
 			}
+		if (iPage == EFind)
+			{
+			if (SearchEnd().Contains(aP) && iField)
+				iField->SetTextL(&KNullDesC());
+			if (SearchRect().Contains(aP))
+				{
+				FieldChanged();
+				DrawNow();
+				}
+			else if (aHeld >= 0 && aHeld == Hit(aP))
+				Take(aHeld);
+			return;
+			}
+		for (TInt i = EList; i <= EWorld; i++)
+			if (ViewKey(i).Contains(aP) && ViewKey(i).Contains(iDown))
+				{
+				if (i != iPage)
+					{
+					iNote.Zero();
+					Go(TPage(i));
+					}
+				return;
+				}
+		if (iPage == EWorld)
+			{
+			if (RightKey().Contains(aP))
+				FindL();
+			return;
+			}
 		if (RightKey().Contains(aP))
 			Open(-1);
 		else if (aHeld >= 0 && aHeld == Hit(aP))
@@ -553,14 +771,30 @@ private:
 				Redraw();
 			return ETrue;
 			}
-		const TInt n = iAlarms->Count();
+		const TInt n = Rows();
+		if (iPage == EFind)
+			{
+			if (enter && n)
+				Take(Max(0, iSel));
+			if (!up && !down)
+				return enter;
+			}
 		if ((up || down) && n)
 			{
 			iSel = Max(0, Min(iSel + (down ? 1 : -1), n - 1));
 			Show(iSel * RowH(), (iSel + 1) * RowH());
 			Redraw();
 			}
-		else if (side && iSel >= 0)
+		else if (iPage == EWorld)
+			{
+			if (side)
+				Go(EList);
+			else if (enter)
+				TRAP_IGNORE(FindL());
+			}
+		else if (side && iSel < 0)
+			Go(EWorld);
+		else if (side)
 			Switch(iSel);
 		else if (enter)
 			Open(iSel);
@@ -571,6 +805,10 @@ private:
 	static const TDesC& KPm() { _LIT(K, "PM"); return K; }
 
 	CEtAlarms* iAlarms = NULL;
+	CEtWorld* iWorld = NULL;
+	TBuf<KQuery> iQuery;
+	TInt iTaken = 0;						// the city the sheet asks about
+	mutable TInt iShown = -1;				// the minute the world clock shows
 	CPeriodic* iTick = NULL;
 	TPage iPage = EList;
 	TInt iError = KErrNone;
