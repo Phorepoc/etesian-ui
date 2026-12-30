@@ -27,6 +27,8 @@ public:
 	TBuf<100> iTitle, iPlace;
 	TInt iDay;						// counted from the first day asked for; an entry over several days is there once for each
 	TInt iLane, iLanes;				// for the one who draws: its place beside the others of the same time
+	TBool iDated, iDone;			// a to-do: iStart is the day it is due
+	TInt iPriority;
 	};
 
 // an entry on its page
@@ -37,11 +39,18 @@ struct TEtCalDraft
 
 	TCalLocalUid iId = 0;			// 0 = a new one
 	TTime iStart;					// local; a series: its first
-	TInt iMinutes = 60;
+	TInt iMinutes = 60, iDays = 1;	// the length, of one with hours and of one of whole days
 	TBool iAllDay = EFalse;
 	TInt iAlarm = KNoAlarm;			// minutes before
 	TInt iRepeat = ENever;
 	TBuf<100> iTitle, iPlace;
+	// a to-do: due on the day of iStart, if it is dated at all
+	enum TPriority { ENone, EHigh, ENormal, ELow };
+	TBool iTodo = EFalse, iDated = ETrue;
+	TInt iPriority = ENormal;
+	enum { KNotes = 1000 };
+	TBool iLong = EFalse;			// the notes are longer than this: they are shown as far as they fit and stay as they are
+	TBuf<KNotes> iNotes;
 	};
 
 class MEtCal
@@ -131,15 +140,71 @@ public:
 			}
 		CleanupStack::PopAndDestroy(&list);
 		}
+	// every to-do: the open ones by the day they are due, those without a day after them, the done ones last
+	void TodosL(RPointerArray<CEtCalItem>& aOut) const
+		{
+		aOut.ResetAndDestroy();
+		RPointerArray<CCalInstance> list;
+		CleanupStack::PushL(TCleanupItem(CloseInstances, &list));
+		TCalTime from, to;
+		from.SetTimeUtcL(TCalTime::MinTime());
+		to.SetTimeUtcL(TCalTime::MaxTime());
+		iInstances->FindInstanceL(list, CalCommon::EIncludeCompletedTodos | CalCommon::EIncludeIncompletedTodos | CalCommon::EIncludeRptsNextInstanceOnly, CalCommon::TCalTimeRange(from, to));
+		for (TInt i = 0; i < list.Count(); i++)
+			{
+			const CCalEntry& e = list[i]->Entry();
+			CEtCalItem* const c = new (ELeave) CEtCalItem;
+			CleanupStack::PushL(c);
+			c->iId = e.LocalUidL();
+			const TTime due = e.EndTimeL().TimeLocalL();
+			c->iDated = due != Time::NullTTime();
+			c->iStart = c->iEnd = c->iDated ? Midnight(due) : due;
+			c->iDone = e.CompletedTimeL().TimeUtcL() != Time::NullTTime();
+			c->iPriority = e.PriorityL() ? TInt(e.PriorityL()) : TInt(TEtCalDraft::ENormal);
+			c->iAllDay = ETrue;
+			c->iTitle = e.SummaryL().Left(c->iTitle.MaxLength());
+			TInt at = aOut.Count();
+			while (at > 0 && Sooner(*c, *aOut[at - 1]))
+				at--;
+			aOut.InsertL(c, at);
+			CleanupStack::Pop(c);
+			}
+		CleanupStack::PopAndDestroy(&list);
+		}
+	void DoneL(TCalLocalUid aId, TBool aDone)
+		{
+		CCalEntry* const e = FetchLC(aId);
+		TTime now;
+		now.UniversalTime();
+		TCalTime at;
+		at.SetTimeUtcL(now);
+		e->SetCompletedL(aDone, at);
+		e->SetLastModifiedDateL();
+		StoreL(*e, EFalse);
+		CleanupStack::PopAndDestroy(e);
+		}
 	void ReadL(TCalLocalUid aId, TEtCalDraft& aDraft) const
 		{
 		CCalEntry* const e = FetchLC(aId);
 		aDraft = TEtCalDraft();
 		aDraft.iId = aId;
-		aDraft.iAllDay = AllDayL(*e);
-		aDraft.iStart = e->StartTimeL().TimeLocalL();
+		aDraft.iTodo = e->EntryTypeL() == CCalEntry::ETodo;
+		aDraft.iAllDay = aDraft.iTodo || AllDayL(*e);
+		aDraft.iPriority = e->PriorityL();
+		aDraft.iStart = aDraft.iTodo ? e->EndTimeL().TimeLocalL() : e->StartTimeL().TimeLocalL();
+		aDraft.iDated = aDraft.iStart != Time::NullTTime();
+		if (!aDraft.iDated)
+			{
+			aDraft.iStart.HomeTime();
+			aDraft.iStart = Midnight(aDraft.iStart);
+			}
 		TTimeIntervalMinutes m(0);
-		e->EndTimeL().TimeLocalL().MinutesFrom(aDraft.iStart, m);
+		if (!aDraft.iTodo)
+			e->EndTimeL().TimeLocalL().MinutesFrom(aDraft.iStart, m);
+		aDraft.iDays = Max(1, (m.Int() + 1439) / 1440);		// one of whole days ends at the midnight after its last
+		const TDesC& notes = e->DescriptionL();
+		aDraft.iLong = notes.Length() > TEtCalDraft::KNotes;
+		aDraft.iNotes = notes.Left(TEtCalDraft::KNotes);
 		aDraft.iMinutes = aDraft.iAllDay ? 60 : Max(0, m.Int());
 		aDraft.iTitle = e->SummaryL().Left(aDraft.iTitle.MaxLength());
 		aDraft.iPlace = e->LocationL().Left(aDraft.iPlace.MaxLength());
@@ -150,9 +215,14 @@ public:
 		aDraft.iRepeat = RepeatL(*e);
 		CleanupStack::PopAndDestroy(e);
 		}
-	// writes what changed; what the page does not show (notes, exceptions of a series, the end of a series) stays
+	// writes what changed; what the page does not show (exceptions of a series, the end of a series) stays
 	void SaveL(const TEtCalDraft& aDraft)
 		{
+		if (aDraft.iTodo)
+			{
+			SaveTodoL(aDraft);
+			return;
+			}
 		CCalEntry* old = aDraft.iId ? FetchLC(aDraft.iId) : NULL;
 		if (!old)
 			CleanupStack::PushL(old);
@@ -160,14 +230,7 @@ public:
 		CCalEntry* e = old;
 		if (fresh)
 			{
-			TBuf8<40> id;
-			TTime now;
-			now.UniversalTime();
-			id.Num(now.Int64());
-			HBufC8* const uid = id.AllocLC();
-			e = CCalEntry::NewL(aDraft.iAllDay ? CCalEntry::EEvent : CCalEntry::EAppt, uid, CCalEntry::EMethodNone, 0);
-			CleanupStack::Pop(uid);
-			CleanupStack::PushL(e);
+			e = NewLC(aDraft.iAllDay ? CCalEntry::EEvent : CCalEntry::EAppt);
 			if (old)
 				e->SetDescriptionL(old->DescriptionL());
 			}
@@ -180,30 +243,17 @@ public:
 			e->ClearRepeatingPropertiesL();
 		TCalTime from, to;
 		from.SetTimeLocalL(start);
-		to.SetTimeLocalL(aDraft.iAllDay ? start : start + TTimeIntervalMinutes(aDraft.iMinutes));
+		to.SetTimeLocalL(!aDraft.iAllDay ? start + TTimeIntervalMinutes(aDraft.iMinutes) : aDraft.iDays > 1 ? start + TTimeIntervalDays(aDraft.iDays) : start);
 		e->SetStartAndEndTimeL(from, to);
 		if (aDraft.iRepeat != TEtCalDraft::ENever && aDraft.iRepeat != TEtCalDraft::EOther && (aDraft.iRepeat != repeated || Midnight(was) != Midnight(start)))
 			RuleL(*e, aDraft.iRepeat, start);
 		e->SetSummaryL(aDraft.iTitle);
 		e->SetLocationL(aDraft.iPlace);
-		CCalAlarm* const alarm = aDraft.iAlarm == TEtCalDraft::KNoAlarm ? NULL : CCalAlarm::NewL();
-		CleanupStack::PushL(alarm);
-		if (alarm)
-			alarm->SetTimeOffset(TTimeIntervalMinutes(aDraft.iAlarm));
-		e->SetAlarmL(alarm);
-		CleanupStack::PopAndDestroy(alarm);
+		if (!aDraft.iLong)
+			e->SetDescriptionL(aDraft.iNotes);
+		AlarmL(*e, aDraft.iAlarm);
 		e->SetLastModifiedDateL();
-		RPointerArray<CCalEntry> list;
-		CleanupClosePushL(list);
-		list.AppendL(e);
-		TInt done = 0;
-		if (fresh)
-			iEntries->StoreL(list, done);
-		else
-			iEntries->UpdateL(list, done);
-		CleanupStack::PopAndDestroy(&list);
-		if (done != 1)
-			User::Leave(KErrGeneral);
+		StoreL(*e, fresh);
 		if (fresh && old)
 			iEntries->DeleteL(*old);
 		if (fresh)
@@ -238,6 +288,72 @@ public:
 		}
 
 private:
+	void SaveTodoL(const TEtCalDraft& aDraft)
+		{
+		CCalEntry* const e = aDraft.iId ? FetchLC(aDraft.iId) : NewLC(CCalEntry::ETodo);
+		TCalTime due;		// none, as long as nothing is set
+		if (aDraft.iDated)
+			due.SetTimeLocalL(Midnight(aDraft.iStart));
+		const TTime was = aDraft.iId ? e->EndTimeL().TimeLocalL() : Time::NullTTime();
+		if (!aDraft.iId || was != due.TimeLocalL())
+			{
+			e->SetAlarmL(NULL);		// there is none without a day
+			e->SetStartAndEndTimeL(due, due);
+			}
+		e->SetSummaryL(aDraft.iTitle);
+		e->SetPriorityL(aDraft.iPriority);
+		if (!aDraft.iLong)
+			e->SetDescriptionL(aDraft.iNotes);
+		AlarmL(*e, aDraft.iDated ? aDraft.iAlarm : TInt(TEtCalDraft::KNoAlarm));
+		e->SetLastModifiedDateL();
+		StoreL(*e, !aDraft.iId);
+		CleanupStack::PopAndDestroy(e);
+		}
+	static CCalEntry* NewLC(CCalEntry::TType aType)
+		{
+		TBuf8<40> id;
+		TTime now;
+		now.UniversalTime();
+		id.Num(now.Int64());
+		HBufC8* const uid = id.AllocLC();
+		CCalEntry* const e = CCalEntry::NewL(aType, uid, CCalEntry::EMethodNone, 0);		// takes the id
+		CleanupStack::Pop(uid);
+		CleanupStack::PushL(e);
+		return e;
+		}
+	static void AlarmL(CCalEntry& aE, TInt aBefore)
+		{
+		CCalAlarm* const alarm = aBefore == TEtCalDraft::KNoAlarm ? NULL : CCalAlarm::NewL();
+		CleanupStack::PushL(alarm);
+		if (alarm)
+			alarm->SetTimeOffset(TTimeIntervalMinutes(aBefore));
+		aE.SetAlarmL(alarm);
+		CleanupStack::PopAndDestroy(alarm);
+		}
+	void StoreL(CCalEntry& aE, TBool aNew)
+		{
+		RPointerArray<CCalEntry> list;
+		CleanupClosePushL(list);
+		list.AppendL(&aE);
+		TInt done = 0;
+		if (aNew)
+			iEntries->StoreL(list, done);
+		else
+			iEntries->UpdateL(list, done);
+		CleanupStack::PopAndDestroy(&list);
+		if (done != 1)
+			User::Leave(KErrGeneral);
+		}
+	static TBool Sooner(const CEtCalItem& a, const CEtCalItem& b)
+		{
+		if (a.iDone != b.iDone)
+			return b.iDone;
+		if (a.iDated != b.iDated)
+			return a.iDated;
+		if (a.iDated && a.iStart != b.iStart)
+			return a.iStart < b.iStart;
+		return a.iPriority < b.iPriority;
+		}
 	static TBool Before(const CEtCalItem& a, const CEtCalItem& b)
 		{
 		if (a.iDay != b.iDay)

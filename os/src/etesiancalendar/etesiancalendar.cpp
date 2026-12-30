@@ -14,9 +14,9 @@ class CEtCalendarView : public CEtWheelView, public MEtCal, public MCoeForegroun
 	{
 public:
 	enum { KUid = 0xE7016B5B };
-	enum TPage { EMonth, EWeek, EList, EEntry };
-	enum TSheet { ESheetLength = 1, ESheetAlarm, ESheetRepeat, ESheetDelete, ESheetDeleteDay };
-	enum TPart { EDay, EHour, EMinute, ETitle, EPlace, EAllDay, ELength, EAlarm, ERepeat, EParts };
+	enum TPage { EMonth, EWeek, EList, ETodo, EEntry, ENotes };
+	enum TSheet { ESheetLength = 1, ESheetAlarm, ESheetRepeat, ESheetDelete, ESheetDeleteDay, ESheetPriority };
+	enum TPart { EDay, EHour, EMinute, ETitle, EPlace, EAllDay, ELength, EAlarm, ERepeat, ENote, EParts };
 	enum { KCells = 42, KComing = 90, KAllRows = 4, KDayMinutes = 1440 };
 
 	~CEtCalendarView()
@@ -65,11 +65,11 @@ private:
 		iListFrom = Today();
 		if (iError != KErrNone)
 			return;
-		TRAPD(r, if (iMode == EMonth) iCal->DaysL(First(), KCells, iHas); iCal->SpanL(Base(), iMode == EMonth ? 1 : iMode == EWeek ? 7 : TInt(KComing), iItems));
+		TRAPD(r, if (iMode == EMonth) iCal->DaysL(First(), KCells, iHas); if (iMode == ETodo) iCal->TodosL(iItems); else iCal->SpanL(Base(), iMode == EMonth ? 1 : iMode == EWeek ? 7 : TInt(KComing), iItems));
 		RDebug::Printf("PH: [etesiancalendar] view %d, %d entries: %d", iMode, iItems.Count(), r);
 		if (iMode == EWeek)
 			Lanes();
-		else
+		else if (iMode != ETodo)
 			for (TInt i = 0; i < iItems.Count(); i++)		// the list: how many days begin up to this row
 				{
 				if (!i || iItems[i]->iDay != iItems[i - 1]->iDay)
@@ -148,7 +148,7 @@ private:
 	void CalChanged()
 		{
 		Load();
-		if (iPage == EEntry)
+		if (iPage >= EEntry)
 			return;
 		if (iPage == EWeek)
 			iRoll->Free();
@@ -186,7 +186,7 @@ private:
 	TRect ViewKey(TInt aView) const
 		{
 		const TInt gap = Sc(10);
-		return TRect(TPoint((iW - 3 * iTb - 2 * gap) / 2 + aView * (iTb + gap), iH - iToolH + Sc(4)), TSize(iTb, iTb));
+		return TRect(TPoint((iW - 4 * iTb - 3 * gap) / 2 + aView * (iTb + gap), iH - iToolH + Sc(4)), TSize(iTb, iTb));
 		}
 	// the week: the hours at the left, seven days, above them their names and the entries of the whole day
 	TInt HourH() const { return Sc(44); }
@@ -213,15 +213,15 @@ private:
 		}
 	TRect Band() const
 		{
-		if (iPage == EEntry)
+		if (iPage >= EEntry)
 			return TRect(0, iHeadH, iW, iH - iToolH);
 		if (iPage == EWeek)
 			return TRect(0, iHeadH + NamesH() + iAllRows * AllH() + Sc(2), iW, iH - iToolH);
-		if (iPage == EList)
+		if (iPage == EList || iPage == ETodo)
 			return TRect(0, iHeadH, iW, iH - iToolH);
 		return TRect(Lying() ? GridW() : 0, DayHead().iBr.iY, iW, iH - iToolH);
 		}
-	TInt PageHeight() const { return iPage == EEntry ? 0 : iPage == EWeek ? 24 * HourH() : iItems.Count() * RowH() + (iPage == EList ? iGroups * GroupH() : 0) + Sc(4); }
+	TInt PageHeight() const { return iPage >= EEntry ? 0 : iPage == EWeek ? 24 * HourH() : iItems.Count() * RowH() + (iPage == EList ? iGroups * GroupH() : 0) + Sc(4); }
 	TRect RowRect(TInt aRow) const { const TRect b = Band(); const TInt y = b.iTl.iY + RowTop(aRow) - iScroll; return TRect(b.iTl.iX, y, b.iBr.iX, y + RowH()); }
 	TInt RowTop(TInt aRow) const { return aRow * RowH() + (iPage == EList ? iItems[aRow]->iLane * GroupH() : 0); }
 	// the parts of an entry's page
@@ -229,22 +229,29 @@ private:
 	TInt HalfW() const { return Lying() ? iW / 2 : iW; }
 	TRect Part(TInt aPart) const
 		{
-		const TInt top = iHeadH + Sc(4), wheels = top + 2 * LineH() + Sc(4);
+		const TInt top = iHeadH + Sc(4), wheels = top + Lines(ETitle, EAllDay) * LineH() + Sc(4);
 		if (aPart <= EMinute)
 			{
 			const TInt all = HalfW() - 2 * Sc(11), day = iNow.iAllDay ? all : all * 46 / 100, w = (all - day - 2 * Sc(6)) / 2;
 			const TInt x = Sc(11) + (aPart == EDay ? 0 : day + Sc(6) + (aPart - EHour) * (w + Sc(6)));
 			return TRect(TPoint(x, wheels), TSize(aPart == EDay ? day : w, 3 * Cell()));
 			}
-		TInt x = 0, y = top + (aPart - ETitle) * LineH();
+		TInt x = 0, y = top + Lines(ETitle, aPart) * LineH();
 		if (aPart >= EAllDay)
 			{
 			x = Lying() ? HalfW() : 0;
-			y = (Lying() ? top : wheels + 3 * Cell() + Sc(6)) + (aPart - EAllDay) * LineH();
+			y = (Lying() ? top : Wheels() ? wheels + 3 * Cell() + Sc(6) : wheels) + Lines(EAllDay, aPart) * LineH();
 			}
 		return TRect(TPoint(x + Sc(11), y + Sc(3)), TSize(HalfW() - 2 * Sc(11), LineH() - Sc(6)));
 		}
-	TBool There(TInt aPart) const { return !iNow.iAllDay || (aPart != EHour && aPart != EMinute && aPart != ELength); }
+	TInt Lines(TInt aFrom, TInt aTo) const { TInt n = 0; for (TInt i = aFrom; i < aTo; i++) n += There(i) ? 1 : 0; return n; }
+	// a to-do has the switch for its day in the place of "All day" and its priority in that of "Repeat"
+	TBool There(TInt aPart) const
+		{
+		if (iNow.iTodo && (aPart == EPlace || (!iNow.iDated && (aPart == EDay || aPart == EAlarm))))
+			return EFalse;
+		return !iNow.iAllDay || (aPart != EHour && aPart != EMinute && (aPart != ELength || !iNow.iTodo));
+		}
 	TInt PartAt(const TPoint& aP) const
 		{
 		for (TInt i = 0; i < EParts; i++)
@@ -254,7 +261,7 @@ private:
 		}
 
 	// ---- the wheels --------------------------------------------------------------------------------------------------------------------------------------------
-	TInt Wheels() const { return iPage != EEntry ? 0 : iNow.iAllDay ? 1 : 3; }
+	TInt Wheels() const { return iPage != EEntry || !iNow.iDated ? 0 : iNow.iAllDay ? 1 : 3; }
 	TRect WheelRect(TInt aWheel) const { return Part(aWheel); }
 	void WheelText(TInt aWheel, TInt aStep, TDes& aOut) const
 		{
@@ -311,6 +318,11 @@ private:
 		}
 	TBool StepBack()
 		{
+		if (iPage == ENotes)
+			{
+			Noted(EFalse);
+			return ETrue;
+			}
 		if (iPage != EEntry)
 			return EFalse;
 		if (iField)
@@ -327,6 +339,11 @@ private:
 		const TTime day = iPage == EList ? Today() : iChosen;
 		const TInt hour = aHour >= 0 ? aHour : day == Today() ? Min(23, t.DateTime().Hour() + 1) : 9;
 		iNow.iStart = day + TTimeIntervalHours(hour);
+		if (iPage == ETodo)
+			{
+			iNow.iTodo = iNow.iAllDay = ETrue;
+			iNow.iStart = Today();
+			}
 		Go(EEntry);
 		}
 	void Open(TInt aRow)
@@ -345,10 +362,11 @@ private:
 		{
 		TakeField();
 		TRAPD(r, iError == KErrNone ? iCal->SaveL(iNow) : User::Leave(iError));
-		RDebug::Printf("PH: [etesiancalendar] saved, all day %d, reminder %d, repeat %d: %d", iNow.iAllDay, iNow.iAlarm, iNow.iRepeat, r);
+		RDebug::Printf("PH: [etesiancalendar] saved, to-do %d, all day %d, reminder %d, repeat %d: %d", iNow.iTodo, iNow.iAllDay, iNow.iAlarm, iNow.iRepeat, r);
 		if (r == KErrNone)
 			{
-			iChosen = CEtCal::Midnight(iNow.iStart);
+			if (!iNow.iTodo)
+				iChosen = CEtCal::Midnight(iNow.iStart);
 			Load();
 			Go(iMode);
 			}
@@ -364,9 +382,30 @@ private:
 		DrawBand();
 		}
 
+	// ---- the notes ---------------------------------------------------------------------------------------------------------------------------------------------
+	void NotesL()
+		{
+		TakeField();
+		Go(ENotes);
+		OpenFieldL(iNow.iNotes, TEtCalDraft::KNotes, EAknEditorTextCase);
+		DrawNow();
+		}
+	void Noted(TBool aTake)
+		{
+		if (aTake && iField)
+			{
+			iField->GetText(iNow.iNotes);
+			while (iNow.iNotes.Length() && iNow.iNotes[iNow.iNotes.Length() - 1] <= ' ')
+				iNow.iNotes.SetLength(iNow.iNotes.Length() - 1);
+			}
+		Go(EEntry);
+		}
+	TRect NotesRect() const { return TRect(Sc(11), iHeadH + Sc(8), iW - Sc(11), iH - iToolH - Sc(8)); }
+	TBool FieldTall() const { return iPage == ENotes; }
+
 	// ---- title and place ---------------------------------------------------------------------------------------------------------------------------------------
-	TBool FieldWanted() const { return iPage == EEntry; }
-	TRect FieldBox() const { TRect r(Part(iFieldPart)); r.iTl.iX += Sc(58); return r; }
+	TBool FieldWanted() const { return iPage >= EEntry; }
+	TRect FieldBox() const { if (iPage == ENotes) return NotesRect(); TRect r(Part(iFieldPart)); r.iTl.iX += Sc(58); return r; }
 	TBool Rolls() const { return !iField; }
 	TDes& Words(TInt aPart) { return aPart == ETitle ? iNow.iTitle : iNow.iPlace; }
 	void WriteL(TInt aPart)
@@ -443,7 +482,24 @@ private:
 		default: return _L("Other");
 			}
 		}
+	static TPtrC PriorityText(TInt a) { return a == TEtCalDraft::EHigh ? _L("High") : a == TEtCalDraft::ELow ? _L("Low") : _L("Normal"); }
+	void DueText(const CEtCalItem& aE, TDes& aOut) const
+		{
+		if (!aE.iDated)
+			aOut = _L("No date");
+		else if (aE.iStart == Today())
+			aOut = _L("Today");
+		else if (aE.iStart == Today() + TTimeIntervalDays(1))
+			aOut = _L("Tomorrow");
+		else
+			TRAP_IGNORE(aE.iStart.FormatL(aOut, _L("%F%*E %*D %*N %Y")));
+		if (aE.iPriority == TEtCalDraft::EHigh || aE.iPriority == TEtCalDraft::ELow)
+			aOut.Append(aE.iPriority == TEtCalDraft::EHigh ? _L(", high priority") : _L(", low priority"));
+		}
 	enum { KLengths = 8, KAlarms = 7, KDayAlarms = 4 };
+	enum { KDayLengths = 8 };
+	static TInt DaysAt(TInt i) { static const TInt k[] = { 1, 2, 3, 4, 5, 6, 7, 14 }; return k[i]; }
+	static void DaysText(TInt aDays, TDes& aOut) { aOut.Format(aDays == 1 ? _L("%d day") : _L("%d days"), aDays); }
 	static TInt LengthAt(TInt i) { static const TInt k[] = { 0, 15, 30, 60, 90, 120, 240, 480 }; return k[i]; }
 	TInt Alarms() const { return iNow.iAllDay ? TInt(KDayAlarms) : TInt(KAlarms); }
 	TInt AlarmAt(TInt i) const
@@ -455,9 +511,14 @@ private:
 	// ---- drawing -----------------------------------------------------------------------------------------------------------------------------------------------
 	void DrawFrame(CWindowGc& aGc) const
 		{
-		if (iPage == EEntry)
+		if (iPage == ENotes)
 			{
-			Head(aGc, iNow.iId ? _L("Entry") : _L("New entry"));
+			Head(aGc, iNow.iTitle.Length() ? TPtrC(iNow.iTitle) : TPtrC(_L("Notes")));
+			CEtView::Go(aGc, _L("Done"));
+			}
+		else if (iPage == EEntry)
+			{
+			Head(aGc, iNow.iTodo ? (iNow.iId ? _L("To-do") : _L("New to-do")) : iNow.iId ? _L("Entry") : _L("New entry"));
 			CEtView::Go(aGc, _L("Save"));
 			if (iNow.iId)
 				Key(aGc, RightKey(), EBin);
@@ -469,19 +530,21 @@ private:
 				DrawNames(aGc);
 			else if (iPage == EList)
 				Head(aGc, _L("Coming days"));
+			else if (iPage == ETodo)
+				Head(aGc, _L("To-do"));
 			else
 				{
 				DrawMonth(aGc);
 				TRAP_IGNORE(iChosen.FormatL(t, _L("%F%E %*D %N")));
 				Text(aGc, EFRow, t, DayHead(), KRgbWhite);
 				}
-			for (TInt i = EMonth; i <= EList; i++)
+			for (TInt i = EMonth; i <= ETodo; i++)
 				DrawViewKey(aGc, i);
 			Key(aGc, RightKey(), EPlus);
 			}
 		Key(aGc, LeftKey(), EBack);
 		}
-	// a month, a week, a list: nine tiles, three columns, three lines
+	// a month, a week, a list, the to-dos: nine tiles, three columns, three lines, a tick
 	void DrawViewKey(CBitmapContext& aGc, TInt aView) const
 		{
 		const TRect r = ViewKey(aView);
@@ -491,6 +554,11 @@ private:
 		const TRgb c = EtRgb(on ? KOrange : KEtDim);
 		const TInt u = Max(2, Sc(5)), gap = Max(1, Sc(2)), all = 3 * u + 2 * gap;
 		const TPoint o(r.iTl.iX + (r.Width() - all) / 2, r.iTl.iY + (r.Height() - all) / 2);
+		if (aView == ETodo)
+			{
+			Box(aGc, TRect(o, TSize(all, all)), c, c, ETrue);
+			return;
+			}
 		for (TInt i = 0; i < 3; i++)
 			{
 			const TInt at = i * (u + gap);
@@ -505,6 +573,15 @@ private:
 				for (TInt j = 0; j < 3; j++)
 					iShapes->Fill(aGc, TRect(o + TPoint(at, j * (u + gap)), TSize(u, u)), Sc(1), c);
 			}
+		}
+	// the box of a to-do, with a tick if it is done
+	TRect BoxRect(const TRect& aRow) const { const TInt s = Sc(22); return TRect(TPoint(aRow.iTl.iX + Sc(14), aRow.iTl.iY + (aRow.Height() - s) / 2), TSize(s, s)); }
+	void Box(CBitmapContext& aGc, const TRect& aR, TRgb aFrame, TRgb aTick, TBool aDone) const
+		{
+		static const TInt8 tick[] = { 26, 52, 43, 69, 75, 32 };
+		iShapes->Outline(aGc, aR, aR.Width() * 28 / 100, Max(1, Sc(3) / 2), aFrame);
+		if (aDone)
+			Way(aGc, aR, tick, 3, Sc(2), aTick);
 		}
 	TRect Arrow(TBool aRight) const { return aRight && iPage == EWeek ? TRect(iW - Sc(11) - iHeadH, 0, iW - Sc(11), iHeadH) : ArrowRect(aRight); }
 	void DrawTitle(CBitmapContext& aGc, const TDesC& aText) const
@@ -640,6 +717,11 @@ private:
 		}
 	void DrawPage(CBitmapContext& aGc, const TRect& aStrip) const
 		{
+		if (iPage == ENotes)
+			{
+			iShapes->Fill(aGc, NotesRect(), Sc(12), EtRgb(KEtField));
+			return;
+			}
 		if (iPage == EEntry)
 			{
 			DrawEntry(aGc);
@@ -652,7 +734,7 @@ private:
 			}
 		if (!iItems.Count())
 			{
-			Text(aGc, EFHead, iError != KErrNone ? _L("The calendar cannot be opened") : _L("No events"), Band(), EtRgb(KEtFaint), CGraphicsContext::ECenter);
+			Text(aGc, EFHead, iError != KErrNone ? _L("The calendar cannot be opened") : iPage == ETodo ? _L("Nothing to do") : _L("No events"), Band(), EtRgb(KEtFaint), CGraphicsContext::ECenter);
 			return;
 			}
 		for (TInt i = 0; i < iItems.Count(); i++)
@@ -673,8 +755,18 @@ private:
 				continue;
 			if (i == iSel || i == iHeld)
 				iShapes->Fill(aGc, TRect(r.iTl.iX + Sc(4), r.iTl.iY + Sc(2), r.iBr.iX - Sc(4), r.iBr.iY - Sc(2)), Sc(12), EtRgb(i == iHeld ? KEtHeld : KEtField));
-			iShapes->Fill(aGc, TRect(TPoint(r.iTl.iX + Sc(11), r.iTl.iY + Sc(10)), TSize(Sc(4), RowH() - Sc(20))), Sc(2), EtRgb(e.iAllDay ? KOrange : KEtAccent));
 			TBuf<160> t;
+			if (iPage == ETodo)
+				{
+				const TRect b = BoxRect(r);
+				Box(aGc, b, EtRgb(e.iDone ? KEtFaint : KEtAccent), EtRgb(KEtAccent), e.iDone);
+				const TInt from = b.iBr.iX + Sc(14), to = r.iBr.iX - Sc(14);
+				Text(aGc, EFRow, e.iTitle.Length() ? TPtrC(e.iTitle) : TPtrC(_L("To-do")), TRect(from, r.iTl.iY + Sc(6), to, r.iTl.iY + Sc(27)), e.iDone ? EtRgb(KEtDim) : KRgbWhite);
+				DueText(e, t);
+				Text(aGc, EFSum, t, TRect(from, r.iTl.iY + Sc(27), to, r.iTl.iY + Sc(45)), EtRgb(!e.iDone && e.iDated && e.iStart < Today() ? KOrange : KEtDim));
+				continue;
+				}
+			iShapes->Fill(aGc, TRect(TPoint(r.iTl.iX + Sc(11), r.iTl.iY + Sc(10)), TSize(Sc(4), RowH() - Sc(20))), Sc(2), EtRgb(e.iAllDay ? KOrange : KEtAccent));
 			const TInt x = r.iTl.iX + Sc(24), end = r.iBr.iX - Sc(14);
 			Text(aGc, EFRow, e.iTitle.Length() ? TPtrC(e.iTitle) : TPtrC(_L("Calendar entry")), TRect(x, r.iTl.iY + Sc(6), end, r.iTl.iY + Sc(27)), KRgbWhite);
 			When(e, t);
@@ -718,11 +810,11 @@ private:
 			const TBool words = p <= EPlace;
 			const TInt x = r.iTl.iX + Sc(words ? 72 : 94);
 			static const TInt at[] = { ETitle, EPlace, EAllDay, ELength, EAlarm, ERepeat };
-			TPtrC name(p == at[0] ? _L("Title") : p == at[1] ? _L("Place") : p == at[2] ? _L("All day") : p == at[3] ? _L("Length") : p == at[4] ? _L("Reminder") : _L("Repeat"));
+			TPtrC name(p == at[0] ? _L("Title") : p == at[1] ? _L("Place") : p == at[2] ? (iNow.iTodo ? _L("On a day") : _L("All day")) : p == at[3] ? _L("Length") : p == at[4] ? _L("Reminder") : p == ENote ? _L("Notes") : iNow.iTodo ? _L("Priority") : _L("Repeat"));
 			Text(aGc, EFSum, name, TRect(r.iTl.iX + Sc(14), r.iTl.iY, x, r.iBr.iY), EtRgb(KEtDim));
 			if (p == EAllDay)
 				{
-				DrawSwitch(aGc, TRect(TPoint(r.iBr.iX - Sc(56), r.iTl.iY + (r.Height() - Sc(28)) / 2), TSize(Sc(46), Sc(28))), iNow.iAllDay);
+				DrawSwitch(aGc, TRect(TPoint(r.iBr.iX - Sc(56), r.iTl.iY + (r.Height() - Sc(28)) / 2), TSize(Sc(46), Sc(28))), iNow.iTodo ? iNow.iDated : iNow.iAllDay);
 				continue;
 				}
 			if (words && iField && iFieldPart == p)
@@ -733,11 +825,23 @@ private:
 			else if (p == EPlace)
 				t = iNow.iPlace;
 			else if (p == ELength)
-				LengthText(iNow.iMinutes, t);
+				{
+				if (iNow.iAllDay)
+					DaysText(iNow.iDays, t);
+				else
+					LengthText(iNow.iMinutes, t);
+				}
+			else if (p == ENote)
+				{
+				t = iNow.iNotes.Left(t.MaxLength());		// its lines one after the other
+				for (TInt i = 0; i < t.Length(); i++)
+					if (t[i] < ' ' || t[i] == 0x2028 || t[i] == 0x2029)
+						t[i] = ' ';
+				}
 			else if (p == EAlarm)
 				AlarmText(iNow.iAlarm, t);
 			else
-				t = RepeatText(iNow.iRepeat);
+				t = iNow.iTodo ? PriorityText(iNow.iPriority) : RepeatText(iNow.iRepeat);
 			Text(aGc, EFBody, t, TRect(x, r.iTl.iY, r.iBr.iX - Sc(14), r.iBr.iY), KRgbWhite);
 			}
 		}
@@ -771,7 +875,7 @@ private:
 		iDelete = aRow < 0 ? iNow.iId : iItems[aRow]->iId;
 		if (aRow >= 0)
 			iPicked = iItems[aRow]->iStart;
-		iSheet->Begin(series ? ESheetDeleteDay : ESheetDelete, _L("Delete this entry?"));
+		iSheet->Begin(series ? ESheetDeleteDay : ESheetDelete, iMode == ETodo ? _L("Delete this to-do?") : _L("Delete this entry?"));
 		if (series)
 			iSheet->Row(_L("Only this day"));
 		iSheet->Row(series ? _L("Every repetition") : _L("Delete"));
@@ -781,7 +885,7 @@ private:
 		}
 	TBool LongL(TInt aRow)
 		{
-		if (iPage == EEntry || aRow < 0 || aRow >= iItems.Count())
+		if (iPage >= EEntry || aRow < 0 || aRow >= iItems.Count())
 			return EFalse;
 		AskDelete(aRow);
 		return ETrue;
@@ -793,15 +897,37 @@ private:
 			TRAP_IGNORE(WriteL(aPart));
 			return;
 			}
+		if (aPart == ENote)
+			{
+			TRAP_IGNORE(NotesL());
+			if (iNow.iLong)
+				iNote = _L("Too long to be changed here");
+			return;
+			}
 		TakeField();
 		TBuf<64> t;
 		TInt at = -1;
-		if (aPart == EAllDay)
+		if (aPart == EAllDay && iNow.iTodo)
+			iNow.iDated = !iNow.iDated;
+		else if (aPart == EAllDay)
 			{
 			iNow.iAllDay = !iNow.iAllDay;
 			iNow.iAlarm = TEtCalDraft::KNoAlarm;		// is counted differently
 			if (!iNow.iAllDay && iNow.iStart == CEtCal::Midnight(iNow.iStart))
 				iNow.iStart += TTimeIntervalHours(9);
+			}
+		else if (aPart == ELength && iNow.iAllDay)
+			{
+			for (TInt i = 0; i < KDayLengths; i++)
+				if (DaysAt(i) == iNow.iDays)
+					at = i;
+			iSheet->Begin(ESheetLength, _L("Length"), at);
+			for (TInt i = 0; i < KDayLengths; i++)
+				{
+				DaysText(DaysAt(i), t);
+				iSheet->Row(t);
+				}
+			ShowSheet();
 			}
 		else if (aPart == ELength)
 			{
@@ -829,6 +955,13 @@ private:
 				}
 			ShowSheet();
 			}
+		else if (aPart == ERepeat && iNow.iTodo)
+			{
+			iSheet->Begin(ESheetPriority, _L("Priority"), Max(TInt(TEtCalDraft::EHigh), Min(iNow.iPriority, TInt(TEtCalDraft::ELow))) - 1);
+			for (TInt i = TEtCalDraft::EHigh; i <= TEtCalDraft::ELow; i++)
+				iSheet->Row(PriorityText(i));
+			ShowSheet();
+			}
 		else if (aPart == ERepeat)
 			{
 			iSheet->Begin(ESheetRepeat, _L("Repeat"), iNow.iRepeat < TEtCalDraft::ERepeats ? iNow.iRepeat : -1);
@@ -842,11 +975,18 @@ private:
 	void SheetPicked(TInt aSheet, TInt aRow)
 		{
 		if (aSheet == ESheetLength)
-			iNow.iMinutes = LengthAt(aRow);
+			{
+			if (iNow.iAllDay)
+				iNow.iDays = DaysAt(aRow);
+			else
+				iNow.iMinutes = LengthAt(aRow);
+			}
 		else if (aSheet == ESheetAlarm)
 			iNow.iAlarm = AlarmAt(aRow);
 		else if (aSheet == ESheetRepeat)
 			iNow.iRepeat = aRow;
+		else if (aSheet == ESheetPriority)
+			iNow.iPriority = aRow + 1;
 		else
 			{
 			const TBool day = aSheet == ESheetDeleteDay && aRow == 0, all = aSheet == ESheetDeleteDay ? aRow == 1 : aRow == 0;
@@ -865,6 +1005,12 @@ private:
 		}
 	void TappedL(const TPoint& aP, TInt aHeld)
 		{
+		if (iPage == ENotes)
+			{
+			if (GoKey().Contains(aP))
+				Noted(ETrue);
+			return;
+			}
 		if (iPage == EEntry)
 			{
 			if (GoKey().Contains(aP))
@@ -875,7 +1021,7 @@ private:
 				Use(aHeld);
 			return;
 			}
-		for (TInt i = EMonth; i <= EList; i++)
+		for (TInt i = EMonth; i <= ETodo; i++)
 			if (ViewKey(i).Contains(aP) && ViewKey(i).Contains(iDown))
 				{
 				if (i != iPage)
@@ -892,10 +1038,12 @@ private:
 			New();
 		else if (aHeld >= 0)
 			{
-			if (aHeld == Hit(aP))
+			if (aHeld == Hit(aP) && iPage == ETodo && aP.iX < Sc(48))
+				Tick(aHeld);
+			else if (aHeld == Hit(aP))
 				Open(aHeld);
 			}
-		else if (iPage == EList)
+		else if (iPage == EList || iPage == ETodo)
 			return;
 		else if (cell >= 0 && (dx > Sc(50) || dx < -Sc(50)))		// a stroke over the month
 			Month(dx < 0 ? 1 : -1);
@@ -907,6 +1055,17 @@ private:
 			Month(1);
 		else if (aP.iY < iHeadH && aP.iX < GridW())
 			Choose(Today());
+		}
+	void Tick(TInt aRow)		// done, or not done after all
+		{
+		const TBool done = !iItems[aRow]->iDone;
+		TRAPD(r, iCal->DoneL(iItems[aRow]->iId, done));
+		RDebug::Printf("PH: [etesiancalendar] to-do %s: %d", done ? "done" : "open", r);
+		Load();
+		if (r != KErrNone)
+			iNote.Format(_L("Not done (%d)"), r);
+		iRoll->Stale();
+		DrawNow();
 		}
 	void TapWeek(const TPoint& aP, TInt aHeld)
 		{
@@ -938,7 +1097,7 @@ private:
 	// the next part of the page that is there
 	TInt Next(TInt aFrom, TInt aBy) const
 		{
-		static const TInt8 order[] = { ETitle, EPlace, EDay, EHour, EMinute, EAllDay, ELength, EAlarm, ERepeat };
+		static const TInt8 order[] = { ETitle, EPlace, EDay, EHour, EMinute, EAllDay, ELength, EAlarm, ERepeat, ENote };
 		TInt at = aBy > 0 ? -1 : TInt(EParts);
 		for (TInt i = 0; aFrom >= 0 && i < EParts; i++)
 			if (order[i] == aFrom)
@@ -951,6 +1110,8 @@ private:
 	TBool KeyL(TUint c)
 		{
 		const TBool up = c == EKeyUpArrow, down = c == EKeyDownArrow, left = c == EKeyLeftArrow, right = c == EKeyRightArrow, enter = c == EKeyEnter || c == EKeyDevice3;
+		if (iPage == ENotes)
+			return EFalse;
 		if (iPage == EEntry)
 			{
 			if (iField)
@@ -975,10 +1136,15 @@ private:
 				Redraw();
 			return ETrue;
 			}
-		if (c >= '1' && c <= '3')
+		if (c >= '1' && c <= '4')
 			{
 			if (TInt(c - '1') != iPage)
 				View(TPage(c - '1'));
+			}
+		else if (iPage == ETodo && (left || right))
+			{
+			if (iSel >= 0)
+				Tick(iSel);
 			}
 		else if (iPage == EList && (left || right))
 			return ETrue;
@@ -997,10 +1163,10 @@ private:
 			else
 				ScrollTo(iScroll + (down ? HourH() : -HourH()));
 			}
-		else if ((iSel >= 0 || iPage == EList) && (up || down))		// in the list; above its first row is the month
+		else if ((iSel >= 0 || iPage == EList || iPage == ETodo) && (up || down))		// in the list; above its first row is the month
 			{
 			iSel = Min(iSel + (down ? 1 : -1), iItems.Count() - 1);
-			if (iPage == EList && iItems.Count())
+			if ((iPage == EList || iPage == ETodo) && iItems.Count())
 				iSel = Max(0, iSel);
 			if (iSel >= 0)
 				Show(iSel ? RowTop(iSel) : 0, RowTop(iSel) + RowH());
