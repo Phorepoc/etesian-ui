@@ -107,7 +107,15 @@ static TRgb Rgb(TUint32 aRgb) { return TRgb((aRgb >> 16) & 0xFF, (aRgb >> 8) & 0
 class CEtApp : public CBase
 	{
 public:
-	~CEtApp() { delete iCaption; delete iIcon; delete iBmp; delete iMask; FreeSmall(); }
+	~CEtApp() { delete iCaption; FreeIcon(); FreeSmall(); }
+	void FreeIcon()
+		{
+		delete iIcon;
+		delete iBmp;
+		delete iMask;
+		iIcon = NULL;
+		iBmp = iMask = NULL;
+		}
 	void FreeSmall()
 		{
 		for (TInt i = 0; i < ESmall; i++)
@@ -125,6 +133,7 @@ public:
 	CApaMaskedBitmap* iIcon = NULL;
 	CFbsBitmap* iBmp = NULL;		// the skin-aware (MIF / SVG) app icon and its mask, sized for the tile
 	CFbsBitmap* iMask = NULL;
+	TBool iWaiting = EFalse;	// its icon is to be drawn (again)
 	TBool iIsSq = EFalse;		// the icon's own mask is already a squircle (see IsSquircleMask)
 	TInt iUsed = 0, iOpened = 0, iInstalled = 0;		// for the order: how often started from here; minutes since 2000 of the last start and of the installation
 	TInt iFolder = 0;			// the folder it is in, 0 = none
@@ -307,6 +316,7 @@ public:
 		delete iShapes;
 		delete iIdle;
 		FreeStrip();
+		delete iIconTimer;
 		delete iMenuTimer;
 		delete iCloseTimer;
 		delete iHoldTimer;
@@ -335,7 +345,9 @@ public:
 		User::LeaveIfError(iLs.Connect());
 		iAppTimer = CPeriodic::NewL(CActive::EPriorityLow);
 		iAppNews = CApaAppListNotifier::NewL(this, CActive::EPriorityLow);		// first: nothing that comes while the list is read is missed
+		iIconTimer = CPeriodic::NewL(CActive::EPriorityIdle);
 		LoadAppsL();
+		NextIcons(700);			// what is in the rasterizer's cache is there at once
 		iWatch = CPeriodic::NewL(CActive::EPriorityLow);
 		iPreviewTimer = CPeriodic::NewL(CActive::EPriorityLow);
 		iLive = CPheLiveViews::NewL(*this);
@@ -516,6 +528,9 @@ public:
 	// the icon the way the application menu gets it: through the skin (MIF / SVG icons are scaled, themed icons found)
 	void LoadIconL(CEtApp& aApp)
 		{
+		aApp.FreeIcon();
+		aApp.iIsSq = EFalse;
+		aApp.iScalePct = 100;
 		CFbsBitmap* bmp = NULL;
 		CFbsBitmap* mask = NULL;
 		TRAPD(ie, AknsUtils::CreateAppIconLC(AknsUtils::SkinInstance(), IconUid(aApp.iUid), EAknsAppIconTypeList, bmp, mask); CleanupStack::Pop(2));
@@ -600,6 +615,78 @@ public:
 				TRAP_IGNORE(ScaleIconL(aApp));
 				}
 			}
+		}
+	// The icons are drawn one after the other once the list is there: an icon takes up to half a second at the display's own size, and with a hundred of them the
+	// shell came up only after most of a minute. Those that can be seen come first; a finger on the display goes before all of them
+	void IconsLater()
+		{
+		iIconTimer->Cancel();
+		iIconTimer->Start(20000, 20000, TCallBack(IconTick, this));
+		}
+	static TInt IconTick(TAny* aThis) { ((CEtHomeContainer*)aThis)->IconsStep(); return 1; }
+	void IconsStep()
+		{
+		if (iFinger || iGlide.On() || iStripOn)
+			return;									// again at the next tick
+		const TInt r = NextIcons(40);
+		if (r & EIconMore)
+			{
+			if ((r & EIconSeen) && iShown && iPage == EPageApps)
+				DrawNow();
+			return;
+			}
+		iIconTimer->Cancel();
+		FreeMost();
+		FolderPictures();
+		if (iShown)
+			DrawNow();
+		RDebug::Printf("PH: [etesianhome] all icons drawn: %d in %d ms", iIconsDrawn, iIconMs);
+		iIconsDrawn = iIconMs = 0;
+		}
+	enum { EIconMore = 1, EIconSeen = 2 };
+	TInt NextIcons(TInt aMs)
+		{
+		const TUint32 from = User::NTickCount();
+		TInt r = 0;
+		while (TInt(User::NTickCount() - from) < aMs)
+			{
+			TBool seen = EFalse;
+			CEtApp* const a = NextIcon(seen);
+			if (!a)
+				{
+				iIconMs += User::NTickCount() - from;
+				return r;
+				}
+			a->iWaiting = EFalse;
+			TRAP_IGNORE(LoadIconL(*a));
+			iIconsDrawn++;
+			r |= EIconMore | (seen ? EIconSeen : 0);
+			}
+		iIconMs += User::NTickCount() - from;
+		return r | EIconMore;
+		}
+	CEtApp* NextIcon(TBool& aSeen) const
+		{
+		CEtApp* any = NULL;
+		if (iPage == EPageApps)
+			for (TInt i = 0; i < iGrid.Count() + iMembers.Count(); i++)
+				{
+				CEtApp* const a = AppAt(i);
+				if (!a->iWaiting)
+					continue;
+				const TRect c = CellRect(i);
+				if (c.iBr.iY > 0 && c.iTl.iY < iH)
+					{
+					aSeen = ETrue;
+					return a;
+					}
+				if (!any)
+					any = a;
+				}
+		for (TInt i = 0; !any && i < iApps.Count(); i++)
+			if (iApps[i]->iWaiting)
+				any = iApps[i];
+		return any;
 		}
 	// AppArc's picture and mask in the size they are drawn at (left as they are if there is no memory for it: DrawIcon scales them then)
 	void ScaleIconL(CEtApp& aApp)
@@ -836,7 +923,7 @@ public:
 			a->iCaption = name.AllocL();
 			if (fresh)
 				{
-				LoadIconL(*a);
+				a->iWaiting = ETrue;
 				RDebug::Print(_L("PH: [etesianhome] app %08x %S"), a->iUid.iUid, a->iCaption);
 				}
 			iApps.AppendL(a);
@@ -850,6 +937,7 @@ public:
 		LoadUse();
 		FolderPictures();
 		MakeGrid();
+		IconsLater();
 		RDebug::Printf("PH: [etesianhome] %d apps (list r=%d, %d tagged, %d hidden by the tags)", iApps.Count(), r, managed.Count(), hide.Count());
 		CleanupStack::PopAndDestroy(2, &managed);
 		}
@@ -3952,12 +4040,15 @@ public:
 	// the active theme changed (the Themes application, or the Etesian shell app): the icons are fetched again from the skin
 	void SkinChanged()
 		{
-		TRAP_IGNORE(LoadAppsL());
+		TRAP_IGNORE(LoadAppsL(ETrue));
+		for (TInt i = 0; i < iApps.Count(); i++)		// each keeps its old picture until the new one is there
+			iApps[i]->iWaiting = !iApps[i]->iIsFolder;
+		IconsLater();
 		iCards.ResetAndDestroy();
 		if (iPage == EPageOpen)
 			RefreshOpen();
 		DrawNow();
-		RDebug::Printf("PH: [etesianhome] skin changed: icons reloaded");
+		RDebug::Printf("PH: [etesianhome] skin changed: icons are drawn again");
 		}
 	// the screen turned: new rectangle, same tile size, other column counts (the old previews have the old aspect: dropped)
 	void Relayout(const TRect& aRect)
@@ -3976,6 +4067,8 @@ private:
 	RApaLsSession iLs;
 	RPointerArray<CEtApp> iApps, iOld;						// iOld: only while the list is read again
 	CApaAppListNotifier* iAppNews = NULL;
+	CPeriodic* iIconTimer = NULL;
+	TInt iIconsDrawn = 0, iIconMs = 0;
 	CPeriodic* iAppTimer = NULL;
 	TBool iFinger = EFalse;
 	RPointerArray<CEtApp> iOrdered, iGrid, iMembers;		// not owned: iApps in the chosen order; what the page shows of it; what is in the open folder
