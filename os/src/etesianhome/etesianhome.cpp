@@ -76,6 +76,7 @@
 #include "etwidgets.h"
 #include "etsheet.h"
 #include "etbanner.h"
+#include "etkeep.h"
 #include "etstandby.h"
 #include "ethand.h"
 #include "../etesiancontacts/etface.h"
@@ -312,6 +313,7 @@ public:
 		delete iWidgets;
 		FreeMost();
 		delete iMusic;
+		delete iKeep;
 		delete iWeather;
 		delete iAnswer;
 		delete iSheet;
@@ -358,6 +360,9 @@ public:
 		NextIcons(700);			// what is in the rasterizer's cache is there at once
 		iWatch = CPeriodic::NewL(CActive::EPriorityLow);
 		iPreviewTimer = CPeriodic::NewL(CActive::EPriorityLow);
+		TRAPD(k, iKeep = CEtKeep::NewL());							// before a setting is read: they may come from a backup
+		if (k != KErrNone)
+			RDebug::Printf("PH: [etesianhome] settings not kept for a backup: %d", k);
 		iLive.StartL(*this);
 		iShapes = new (ELeave) CEtShapes;
 		iMusic = new (ELeave) CEtMusic(*iShapes, TCallBack(MusicChanged, this));
@@ -4507,6 +4512,7 @@ private:
 	CEikEdwin* iField = NULL;
 	CEtSheet* iSheet = NULL;
 	CEtNews* iNews = NULL;
+	CEtKeep* iKeep = NULL;
 	RPointerArray<CEtCard> iCards;
 	RPointerArray<CEtThumb> iThumbs;
 	TEtLive iLive;
