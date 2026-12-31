@@ -150,7 +150,12 @@ private:
 			return ECloudy;
 			}
 		}
-	static TPtrC File() { return TPtrC(_S("C:\\system\\temp\\etweather.txt")); }
+	TBuf<48> File() const
+		{
+		TBuf<48> name;
+		name.Format(_L("C:\\system\\temp\\etweather%d.txt"), iTurn);
+		return name;
+		}
 	static void Number(TDes& aTo, TReal aValue)
 		{
 		TRealFormat form(12, 3);
@@ -177,10 +182,11 @@ private:
 		{
 		iWhat = aWhat;
 		RFs& fs = CEikonEnv::Static()->FsSession();
+		iTurn = (iTurn + 1) % 8;			// one that was given up may still write its own file
 		fs.MkDirAll(File());
 		fs.Delete(File());
 		TBuf<400> args;
-		args.Copy(_L("-q -T 15 -O C:/system/temp/etweather.txt "));
+		args.Format(_L("-q -T 15 -O C:/system/temp/etweather%d.txt "), iTurn);
 		args.Append(aUrl);
 		const TInt r = iProcess.Create(_L("wget.exe"), args);
 		if (r != KErrNone)
@@ -214,13 +220,13 @@ private:
 			iOwner.WeatherChanged();
 		delete text;
 		}
+	// it ends by itself, within seconds: ending another process takes a right this program does not have
 	void DoCancel()
 		{
 		iProcess.LogonCancel(iStatus);
-		iProcess.Kill(KErrCancel);
 		iProcess.Close();
 		}
-	static HBufC8* ReadL()
+	HBufC8* ReadL()
 		{
 		RFile f;
 		User::LeaveIfError(f.Open(CEikonEnv::Static()->FsSession(), File(), EFileRead));
@@ -355,6 +361,7 @@ private:
 
 	MEtWeather& iOwner;
 	RProcess iProcess;
+	TInt iTurn = 0;
 	TWhat iWhat = EForecast;
 	TPlace iPlace;
 	TPlace iFound[KPlaces];
