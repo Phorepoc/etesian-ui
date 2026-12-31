@@ -2,12 +2,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // etevents.h -- what the Events page lists under the date, as in the Etesian launcher: Notifications (the missed calls with who called and when, the
-// unread messages with sender and their whole text, the unread mail), then Calendar (what is left of today). Messages are never folded: what somebody
+// unread messages with sender and their whole text, the unread mail), then Calendar (what is left of today), then Feed (the unread stories of Etesian
+// Feeds). Messages are never folded: what somebody
 // wrote is read here, and those of one person stand together. Several calls or mails are one row with a number; a touch opens the row, another one an
 // entry of it. A long press shows a cross on every row to put it away, and a touch beside the cross then asks what to do
 // with the entry; Clear puts all of them away. What was put away stays unread in its own application, it is only not listed here again.
 //
-// The sources are the system's own: the log engine's list of missed calls, the message server, the calendar server.
+// The sources are the system's own: the log engine's list of missed calls, the message server, the calendar server; for the stories see etnews.h.
 #ifndef ETEVENTS_H
 #define ETEVENTS_H
 
@@ -37,11 +38,13 @@
 #include <asclisession.h>
 #include <asshdalarm.h>
 #include "etshapes.h"
+#define ETNEWS_HOME
+#include "../etesianfeeds/etnews.h"
 
 class CEtEvent : public CBase
 	{
 public:
-	enum TKind { EMissed, EMessage, EMail, ECalendar, EKinds };
+	enum TKind { EMissed, EMessage, EMail, ECalendar, EFeed, EKinds };			// up to EMail: notifications
 	CEtEvent(TKind aKind, TInt aId, const TDesC& aTitle, const TDesC& aText, TTime aTime) : iKind(aKind), iId(aId), iTime(aTime)
 		{
 		iTitle.Copy(aTitle.Left(iTitle.MaxLength()));
@@ -125,9 +128,9 @@ class CEtEvents : public CActive, public MMsvSessionObserver
 public:
 	enum TFace { ETitle, EText, EMeta, EHeader, EButton, EFaces };
 
-	static CEtEvents* NewL(MEtEventsOwner& aOwner, CEtShapes& aShapes)
+	static CEtEvents* NewL(MEtEventsOwner& aOwner, CEtShapes& aShapes, CEtStoryWatch& aNews)
 		{
-		CEtEvents* const e = new (ELeave) CEtEvents(aOwner, aShapes);
+		CEtEvents* const e = new (ELeave) CEtEvents(aOwner, aShapes, aNews);
 		e->Load();
 		return e;
 		}
@@ -152,6 +155,9 @@ public:
 				}
 		TRAPD(m, ReadMessagesL());
 		TRAPD(c, ReadCalendarL());
+		TRAPD(f, ReadNewsL());
+		if (f != KErrNone && f != KErrNotFound && f != KErrPathNotFound)
+			RDebug::Printf("PH: [etesianhome] news: %d", f);
 		if (!IsActive())
 			{
 			TRAPD(l, AskCallsL());
@@ -159,8 +165,8 @@ public:
 				RDebug::Printf("PH: [etesianhome] missed calls: %d", l);
 			}
 		Build();
-		RDebug::Printf("PH: [etesianhome] events: %d calls, %d messages, %d mails (%d), %d of the calendar (%d)", Of(CEtEvent::EMissed), Of(CEtEvent::EMessage), Of(CEtEvent::EMail), m,
-			Of(CEtEvent::ECalendar), c);
+		RDebug::Printf("PH: [etesianhome] events: %d calls, %d messages, %d mails (%d), %d of the calendar (%d), %d stories", Of(CEtEvent::EMissed), Of(CEtEvent::EMessage), Of(CEtEvent::EMail), m,
+			Of(CEtEvent::ECalendar), c, Of(CEtEvent::EFeed));
 		}
 
 	// the page's width and where the list starts in it; aUnit = 1 dp in 1/256 pixel
@@ -347,8 +353,11 @@ public:
 			case EHead:
 				if (r.iKind != CEtEvent::ECalendar && ClearRect(r.iRect).Contains(aP))
 					{
-					for (TInt k = 0; k <= CEtEvent::EMail; k++)
-						PutAway(k, NULL);
+					if (r.iKind == CEtEvent::EFeed)
+						PutAway(CEtEvent::EFeed, NULL);
+					else
+						for (TInt k = 0; k <= CEtEvent::EMail; k++)
+							PutAway(k, NULL);
 					Build();
 					return ETrue;
 					}
@@ -410,7 +419,7 @@ private:
 		TInt64 iUtc;			// the message server gives the number of a deleted message again after a restart: only the time tells them apart. 0: not known (older file)
 		};
 
-	CEtEvents(MEtEventsOwner& aOwner, CEtShapes& aShapes) : CActive(EPriorityLow), iOwner(aOwner), iShapes(aShapes) { CActiveScheduler::Add(this); }
+	CEtEvents(MEtEventsOwner& aOwner, CEtShapes& aShapes, CEtStoryWatch& aNews) : CActive(EPriorityLow), iOwner(aOwner), iShapes(aShapes), iNews(aNews) { CActiveScheduler::Add(this); }
 	void HandleSessionEventL(TMsvSessionEvent, TAny*, TAny*, TAny*) {}
 
 	// ---- the sources
@@ -547,6 +556,20 @@ private:
 		CleanupStack::PopAndDestroy(4, para);
 		}
 
+	void ReadNewsL()
+		{
+		CArrayFixFlat<TEtNews>* const all = new (ELeave) CArrayFixFlat<TEtNews>(8);
+		CleanupStack::PushL(all);
+		iNews.ReadL(*all);
+		for (TInt i = 0; i < all->Count(); i++)
+			{
+			const TEtNews& n = (*all)[i];
+			CEtEvent* const e = AddL(CEtEvent::EFeed, (TInt)n.iKey, n.iFeed, n.iText, Local(n.iTime));
+			if (e)
+				e->iBody = n.iText.AllocL();
+			}
+		CleanupStack::PopAndDestroy(all);
+		}
 	void ReadCalendarL()
 		{
 		CCalSession* const s = CCalSession::NewL();
@@ -744,7 +767,7 @@ private:
 			const TInt n = Rest(k);
 			if (!n)
 				continue;
-			if (k == CEtEvent::ECalendar || !any)
+			if (k > CEtEvent::EMail || !any)
 				Push(EHead, k, -1, EFalse, head);
 			any = ETrue;
 			if (k == CEtEvent::EMessage)
@@ -752,7 +775,7 @@ private:
 				BuildMessages();
 				continue;
 				}
-			const TBool group = n > 1 && k != CEtEvent::ECalendar;
+			const TBool group = n > 1 && k <= CEtEvent::EMail;
 			if (group)
 				Push(EGroup, k, -1, EFalse, Dp(62));
 			if (group && !iOpen[k])
@@ -775,7 +798,7 @@ private:
 		TInt h = Dp(aNested ? 52 : 62);
 		if (e.iKind == CEtEvent::ECalendar)
 			h = Dp(34);
-		else if (e.iKind == CEtEvent::EMessage)
+		else if (e.iKind == CEtEvent::EMessage || e.iKind == CEtEvent::EFeed)
 			{
 			e.Wrap(*iFace[EText], iWidth - TextLeft(EFalse) - (iEditing ? Dp(38) : 0));
 			h += Max(0, e.LineCount() - 1) * iFace[EText]->HeightInPixels();
@@ -792,7 +815,7 @@ private:
 			{
 			CEtEvent& e = *iItems[i];
 			e.iTop = EFalse;
-			e.iFirst = e.iKind != CEtEvent::ECalendar && iOwner.EventsFirst(e);
+			e.iFirst = e.iKind <= CEtEvent::EMail && iOwner.EventsFirst(e);
 			}
 		for (TBool any = EFalse;; any = ETrue)
 			{
@@ -815,7 +838,7 @@ private:
 		for (TInt i = 0; i < iItems.Count(); i++)
 			{
 			const CEtEvent& e = *iItems[i];
-			if (e.iKind == CEtEvent::ECalendar || e.iTop || (at >= 0 && e.iTime <= iItems[at]->iTime))
+			if (e.iKind > CEtEvent::EMail || e.iTop || (at >= 0 && e.iTime <= iItems[at]->iTime))
 				continue;
 			if (aOf ? e.iTitle.CompareF(aOf->iTitle) == 0 || (e.iNumber.Length() && e.iNumber == aOf->iNumber) : e.iFirst)
 				at = i;
@@ -919,7 +942,7 @@ private:
 		if (aRow.iType == EHead)
 			{
 			// label, a thin line to the right edge or to the button
-			const TPtrC name(aRow.iKind == CEtEvent::ECalendar ? _L("Calendar") : _L("Notifications"));
+			const TPtrC name(aRow.iKind == CEtEvent::ECalendar ? _L("Calendar") : aRow.iKind == CEtEvent::EFeed ? _L("Feed") : _L("Notifications"));
 			Text(aGc, *iFace[EHeader], name, r, grey);
 			TInt right = r.iBr.iX;
 			if (aRow.iKind != CEtEvent::ECalendar)
@@ -1019,11 +1042,12 @@ private:
 		Text(aGc, *iFace[EText], text, TRect(left, y, r.iBr.iX, y + hx), grey);
 		}
 
-	enum { KMost = KFull, KRemembered = 200 };
+	enum { KMost = KFull, KRemembered = 1000 };
 	TTime iSeen[CEtEvent::EMail + 1];		// the newest of each kind that was told
 	TBool iPrimed = EFalse;
 	MEtEventsOwner& iOwner;
 	CEtShapes& iShapes;
+	CEtStoryWatch& iNews;
 	RPointerArray<CEtEvent> iItems;
 	RArray<TRow> iRows;
 	RArray<TGone> iGone;

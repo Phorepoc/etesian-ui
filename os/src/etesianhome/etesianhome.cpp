@@ -87,7 +87,7 @@ const TUid KLogsAppUid = { 0x101F4CD5 };
 const TUid KMessagesAppUid = { 0x100058C5 };
 const TUid KMailIconUid = { 0xE7016B5C };		// no application: the picture of an envelope in the Etesian theme
 const TUid KCalendarAppUid = { 0x10005901 };
-const TUid KEtesianClockUid = { 0xE7016B59 }, KEtesianCalendarUid = { 0xE7016B5B }, KEtesianMessagesUid = { 0xE7016B58 }, KMusicPlayerUid = { 0x102072C3 };
+const TUid KEtesianClockUid = { 0xE7016B59 }, KEtesianCalendarUid = { 0xE7016B5B }, KEtesianMessagesUid = { 0xE7016B58 }, KMusicPlayerUid = { 0x102072C3 }, KEtesianFeedsUid = { KEtFeedsUid };
 const TUid KCRUidLogs = { 0x101F874E };
 const TUint32 KLogsNewMissedCalls = 6;
 // the stock task switcher's exclusions (tsfswengine): the hidden-apps property, and apps that are never shown
@@ -297,7 +297,7 @@ public:
 	virtual void MusicChanged() = 0;
 	};
 
-class CEtHomeContainer : public CCoeControl, public MEtSignalObserver, private MPheLiveViewObserver, private MEtStatusMenu, private MEtEventsOwner, private MEtBook, private MEtFaces, private MEtWidgetsOwner, private MEtSheet, private MEikEdwinObserver, private MEtNews, private MEtWeather, private MEtCallBar, private MEtRolled, private MApaAppListServObserver
+class CEtHomeContainer : public CCoeControl, public MEtSignalObserver, private MPheLiveViewObserver, private MEtStatusMenu, private MEtEventsOwner, private MEtBook, private MEtFaces, private MEtWidgetsOwner, private MEtSheet, private MEikEdwinObserver, private MEtNews, private MEtStoryWatch, private MEtWeather, private MEtCallBar, private MEtRolled, private MApaAppListServObserver
 	{
 public:
 	CEtHomeContainer() { for (TInt i = 0; i < EFCount; i++) iF[i] = NULL; }
@@ -323,6 +323,7 @@ public:
 		delete iSheet;
 		delete iField;
 		delete iEv;
+		delete iStories;
 		delete iFaces;
 		delete iBook;
 		delete iShapes;
@@ -376,7 +377,11 @@ public:
 		iAnswer = new (ELeave) CEtAnswer;
 		iBook = new (ELeave) CEtBook(*this);			// opened when the first message or call comes
 		iFaces = new (ELeave) CEtFaces(*iBook, *this);
-		iEv = CEtEvents::NewL(*this, *iShapes);
+		iStories = new (ELeave) CEtStoryWatch(*this);
+		TRAPD(watch, iStories->ConstructL());
+		if (watch != KErrNone)
+			RDebug::Printf("PH: [etesianhome] news: %d", watch);
+		iEv = CEtEvents::NewL(*this, *iShapes, *iStories);
 		iWidgets = new (ELeave) CEtWidgets(*this, *iShapes, *iEv, *iWeather, *iMusic);
 		LayEvents();
 		ReadPages();
@@ -2805,6 +2810,15 @@ public:
 		iEv->Refresh();
 		if ((iPage == EPageEvents || (iPage == EPageWidgets && iWidgets->Has(CEtWidgets::EWeather))) && iShown)
 			iWeather->Refresh();
+		if (iPage == EPageEvents && iShown)
+			iStories->Fetch(EFalse);
+		}
+	// Feeds has written its unread stories again
+	void NewsChanged()
+		{
+		iEv->Refresh();
+		if (!iEv->Asking())
+			EventsChanged();
 		}
 	// ---- the weather, in the right half of the head: the place over a line, under it the temperature and the sky
 	TInt WeatherHeight() const { return iF[EFXsB]->HeightInPixels() + Sc(6) + Sc(40); }
@@ -2905,7 +2919,7 @@ public:
 			AskRow(n, EAskReply, iAskKind == CEtEvent::EMissed ? _L("Send a message") : _L("Reply"));
 		if (iAskKind == CEtEvent::EMessage && iAskNumber.Length())
 			AskRow(n, EAskCall, _L("Call"));
-		if (iAskKind != CEtEvent::EMissed)
+		if (iAskKind == CEtEvent::EMessage || iAskKind == CEtEvent::EMail)
 			AskRow(n, EAskRead, _L("Mark as read"));
 		AskRow(n, EAskDismiss, _L("Dismiss"));
 		iSheet->Show(TRect(0, iStatusH, iW, iH), iUnit * 256 / 320, *iF[EFSum], *iF[EFTitle]);
@@ -2983,6 +2997,13 @@ public:
 	// a text message opens its conversation, where the shell's own program is there; it knows neither multimedia messages nor mail
 	void EventsOpen(CEtEvent::TKind aKind, TInt aId)
 		{
+		if (aKind == CEtEvent::EFeed)
+			{
+			TBuf8<20> which;
+			which.Format(_L8("story:%x"), aId);
+			LaunchUid(KEtesianFeedsUid, which);
+			return;
+			}
 		TBuf<CEtAnswer::KNumber> from;
 		if (aKind == CEtEvent::EMessage && aId)
 			{
@@ -3011,6 +3032,8 @@ public:
 		{
 		if (aKind == CEtEvent::EMissed)
 			return FindApp(KLogsAppUid);
+		if (aKind == CEtEvent::EFeed)
+			return FindApp(KEtesianFeedsUid);
 		const CEtApp* const own = aKind == CEtEvent::EMessage && (!aOne || aOne->iSms) ? FindApp(KEtesianMessagesUid) : NULL;
 		return own ? own : FindApp(KMessagesAppUid);
 		}
@@ -4293,6 +4316,7 @@ public:
 						{
 						iEv->Refresh();
 						iWeather->Refresh(ETrue);
+						iStories->Fetch(ETrue);
 						RDebug::Printf("PH: [etesianhome] events: refreshed by hand");
 						}
 					else if (open)
@@ -4564,6 +4588,7 @@ private:
 	CEtStatusMenu* iMenu = NULL;
 	CEtMusic* iMusic = NULL;
 	CEtWeather* iWeather = NULL;
+	CEtStoryWatch* iStories = NULL;
 	CEtAnswer* iAnswer = NULL;
 	TAsk iAsk[EAsks];			// the rows of the sheet of an event
 	CEtEvent::TKind iAskKind = CEtEvent::EMissed;
