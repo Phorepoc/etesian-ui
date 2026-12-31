@@ -524,7 +524,7 @@ public:
 		else if (iResult != KErrNone && iDone)
 			msg.Format(_L("Not saved (error %d)"), iResult);
 		else
-			msg.Copy(_L("Pick a row. Takes effect at the next start."));
+			msg.Copy(_L("Shell and screen change at the next start."));
 		const TRect b = BackRect(), mr(b.iBr.iX + Sc(11), b.iTl.iY, w - Sc(11), b.iBr.iY);
 		gc.UseFont(small);
 		gc.DrawText(msg, mr, (mr.Height() + small->AscentInPixels() - small->DescentInPixels()) / 2, CGraphicsContext::ELeft);
