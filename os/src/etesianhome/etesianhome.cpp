@@ -83,6 +83,7 @@ const TUint32 KEtesianPhoneUid = 0xE7016B53;		// the dialler of this package
 const TUid KEtesianHomeUid = { 0xE7016B50 };
 const TUid KLogsAppUid = { 0x101F4CD5 };
 const TUid KMessagesAppUid = { 0x100058C5 };
+const TUid KMailIconUid = { 0xE7016B5C };		// no application: the picture of an envelope in the Etesian theme
 const TUid KCalendarAppUid = { 0x10005901 };
 const TUid KEtesianClockUid = { 0xE7016B59 }, KEtesianCalendarUid = { 0xE7016B5B }, KEtesianMessagesUid = { 0xE7016B58 }, KMusicPlayerUid = { 0x102072C3 };
 const TUid KCRUidLogs = { 0x101F874E };
@@ -521,6 +522,13 @@ public:
 	// whose picture an application shows: its own, or that of the stock application it stands for where the theme has none for it (a theme older than the application)
 	static TUid IconUid(TUid aApp)
 		{
+		if (aApp == KMessagesAppUid)			// next to the shell's own Messages it is the one for mail and picture messages
+			{
+			TAknsItemID item;
+			item.Set(EAknsMajorAppIcon, KMailIconUid.iUid);
+			MAknsSkinInstance* const skin = AknsUtils::SkinInstance();
+			return skin && skin->GetCachedItemData(item) ? KMailIconUid : aApp;
+			}
 		static const TUint32 k[][2] = { { 0xE7016B57, 0x101F4CCE }, { 0xE7016B58, 0x100058C5 }, { 0xE7016B59, 0x10005903 }, { 0xE7016B5A, 0x10005902 }, { 0xE7016B5B, 0x10005901 } };
 		for (TInt i = 0; i < TInt(sizeof(k) / sizeof(k[0])); i++)
 			if ((TUint32)aApp.iUid == k[i][0])
@@ -929,7 +937,7 @@ public:
 			const TDesC& name = info.iShortCaption.Length() ? info.iShortCaption : (info.iCaption.Length() ? info.iCaption : info.iFullName);
 			delete a->iCaption;
 			a->iCaption = NULL;
-			a->iCaption = name.AllocL();
+			a->iCaption = info.iUid == KMessagesAppUid ? _L("Mail & MMS").AllocL() : name.AllocL();	// the shell's own is "Messages"
 			if (fresh)
 				{
 				a->iWaiting = ETrue;
