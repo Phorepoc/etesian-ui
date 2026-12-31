@@ -612,9 +612,9 @@ private:
 			Text(aGc, EFLetter, TDayNameAbb(TDay(d)), TRect(c.iTl.iX, iHeadH, c.iBr.iX, iHeadH + Sc(16)), EtRgb((l.WorkDays() >> d) & 1 ? KEtFaint : KOrange), CGraphicsContext::ECenter);
 			const TRect plate(TPoint(c.Center().iX - s / 2, iHeadH + Sc(17)), TSize(s, s));
 			if (day == today)
-				iShapes->Fill(aGc, plate, s * 30 / 100, EtRgb(KOrange));
+				iShapes->Squircle(aGc, plate, 0, EtRgb(KOrange));
 			if (day == iChosen)
-				iShapes->Outline(aGc, plate, s * 30 / 100, Max(1, Sc(3) / 2), day == today ? KRgbWhite : EtRgb(KEtAccent));
+				iShapes->Squircle(aGc, plate, Max(1, Sc(3) / 2), day == today ? KRgbWhite : EtRgb(KEtAccent));
 			t.Num(day.DateTime().Day() + 1);
 			Text(aGc, day == today ? EFRow : EFBody, t, plate, KRgbWhite, CGraphicsContext::ECenter);
 			}
@@ -703,15 +703,15 @@ private:
 			const TRect plate(c.Center() - TPoint(s / 2, s / 2), TSize(s, s));
 			const TBool now = day == today, in = day.DateTime().Month() == month;
 			if (now)
-				iShapes->Fill(aGc, plate, s * 30 / 100, EtRgb(KOrange));
+				iShapes->Squircle(aGc, plate, 0, EtRgb(KOrange));
 			if (day == iChosen)
-				iShapes->Outline(aGc, plate, s * 30 / 100, Sc(2), now ? KRgbWhite : EtRgb(KEtAccent));
+				iShapes->Squircle(aGc, plate, Sc(2), now ? KRgbWhite : EtRgb(KEtAccent));
 			t.Num(day.DateTime().Day() + 1);
 			Text(aGc, now ? EFRow : EFBody, t, plate, now || in ? KRgbWhite : EtRgb(0x6A6A6A), CGraphicsContext::ECenter);
 			if (iHas[i])
 				{
 				const TInt d = Max(2, Sc(4));
-				iShapes->Fill(aGc, TRect(TPoint(c.Center().iX - d / 2, plate.iBr.iY - Sc(4) - d / 2), TSize(d, d)), d / 2, now ? KRgbWhite : EtRgb(KEtAccent));
+				iShapes->Squircle(aGc, TRect(TPoint(c.Center().iX - d / 2, plate.iBr.iY - Sc(4) - d / 2), TSize(d, d)), 0, now ? KRgbWhite : EtRgb(KEtAccent));
 				}
 			}
 		}
