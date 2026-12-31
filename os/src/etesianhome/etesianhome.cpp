@@ -147,6 +147,8 @@ public:
 	TInt iScalePct = 100;		// the icon is drawn this much larger so that the opaque box of its mask fills the tile (the pictures carry a transparent inset)
 	};
 
+const TInt KPreviewStep = 2500000;		// us
+
 // the last frame of an application, copied from the screen when the Menu key went down while it was in front
 class CEtThumb : public CBase
 	{
@@ -156,6 +158,7 @@ public:
 	CFbsBitmap* iBmp = NULL;
 	CFbsBitmap* iDim = NULL;		// the same at 50 % (edit mode)
 	TBool iLive = EFalse;			// iBmp follows ALFRED's pictures
+	TUint32 iSum = 0;				// of the screen iBmp was made from
 	};
 
 // one running application: its window group, its list entry (icon, caption) and last frame
@@ -288,6 +291,7 @@ class MEtStatusActions
 	{
 public:
 	virtual void StatusLock() = 0;
+	virtual TBool Locked() const = 0;				// the lock screen, or the question for the code, is in front of everything
 	virtual void NewEvent(CEtEvent::TKind aKind, TInt aId, const TDesC& aTitle, const TDesC& aText, TInt aIcon) = 0;
 	virtual void FaceCome() = 0;					// a person's picture is there now
 	virtual void MusicChanged() = 0;
@@ -309,11 +313,11 @@ public:
 		iLive.Close();
 		delete iAnimTimer;
 		delete iNews;
+		delete iKeep;
 		delete iMenu;
 		delete iWidgets;
 		FreeMost();
 		delete iMusic;
-		delete iKeep;
 		delete iWeather;
 		delete iAnswer;
 		delete iSheet;
@@ -356,13 +360,13 @@ public:
 		iAppTimer = CPeriodic::NewL(CActive::EPriorityLow);
 		iAppNews = CApaAppListNotifier::NewL(this, CActive::EPriorityLow);		// first: nothing that comes while the list is read is missed
 		iIconTimer = CPeriodic::NewL(CActive::EPriorityIdle);
+		TRAPD(k, iKeep = CEtKeep::NewL());							// before a setting is read: they may come from a backup
+		if (k != KErrNone)
+			RDebug::Printf("PH: [etesianhome] settings not kept for a backup: %d", k);
 		LoadAppsL();
 		NextIcons(700);			// what is in the rasterizer's cache is there at once
 		iWatch = CPeriodic::NewL(CActive::EPriorityLow);
 		iPreviewTimer = CPeriodic::NewL(CActive::EPriorityLow);
-		TRAPD(k, iKeep = CEtKeep::NewL());							// before a setting is read: they may come from a backup
-		if (k != KErrNone)
-			RDebug::Printf("PH: [etesianhome] settings not kept for a backup: %d", k);
 		iLive.StartL(*this);
 		iShapes = new (ELeave) CEtShapes;
 		iMusic = new (ELeave) CEtMusic(*iShapes, TCallBack(MusicChanged, this));
@@ -2342,6 +2346,8 @@ public:
 		const TInt fg = ws.GetFocusWindowGroup();
 		if (fg <= 0 || fg == iCoeEnv->RootWin().Identifier())
 			return;
+		if (iStatusAct && iStatusAct->Locked())
+			return;							// a picture of the lock screen, again and again as long as the phone lies there
 		TRAPD(e, DoCaptureL(fg));
 		if (e != KErrNone)
 			{
@@ -2405,12 +2411,23 @@ public:
 		// where a film or a 3D picture lies behind the window the copy is transparent, with any colour: black
 		full->LockHeap();
 		TUint32* const px = full->DataAddress();
+		TUint32 sum = 2166136261u;
 		for (TInt i = full->DataSize() / 4 - 1; i >= 0; i--)
+			{
 			if (px[i] >> 24 == 0)
 				px[i] = 0xFF000000;
+			sum = (sum ^ px[i]) * 16777619u;
+			}
 		full->UnlockHeap();
-		RDebug::Printf("PH: [etesianhome] preview of wg %d: copy %d (%dx%d)", aWgId, r, full->SizeInPixels().iWidth, full->SizeInPixels().iHeight);
 		User::LeaveIfError(r);
+		for (TInt i = 0; i < iThumbs.Count(); i++)
+			if (iThumbs[i]->iWgId == aWgId && !iThumbs[i]->iLive && iThumbs[i]->iSum == sum)
+				{
+				iPreviewSame = ETrue;
+				CleanupStack::PopAndDestroy(full);
+				return;
+				}
+		RDebug::Printf("PH: [etesianhome] preview of wg %d: %dx%d", aWgId, full->SizeInPixels().iWidth, full->SizeInPixels().iHeight);
 		if (OneColour(*full))
 			{
 			// nothing but the film: the card shows the program's icon
@@ -2426,6 +2443,7 @@ public:
 		CEtThumb* t = new (ELeave) CEtThumb;
 		CleanupStack::PushL(t);
 		t->iWgId = aWgId;
+		t->iSum = sum;
 		t->iBmp = CardL(*full, EFalse);
 		t->iDim = CardL(*full, ETrue);
 		for (TInt i = 0; i < iThumbs.Count(); i++)
@@ -2660,16 +2678,27 @@ public:
 		{
 		SetCardLevel(iCardCols - aDirection);
 		}
-	// the preview of the application in front is taken every 2.5 s while Home is in the background, so every card has one
+	// the preview of the application in front is taken every 2.5 s while Home is in the background, so every card has one; up to 10 s apart as long as
+	// the screen stays the same (the Menu key and the edge gestures take a last one themselves)
 	void WatchPreviews(TBool aOn)
 		{
 		iPreviewTimer->Cancel();
+		iPreviewStep = KPreviewStep;
 		if (aOn)
-			iPreviewTimer->Start(2500000, 2500000, TCallBack(PreviewTick, this));
+			iPreviewTimer->Start(iPreviewStep, iPreviewStep, TCallBack(PreviewTick, this));
 		}
 	static TInt PreviewTick(TAny* aThis)
 		{
-		static_cast<CEtHomeContainer*>(aThis)->CaptureForeground();
+		CEtHomeContainer* const self = static_cast<CEtHomeContainer*>(aThis);
+		self->iPreviewSame = EFalse;
+		self->CaptureForeground();
+		const TInt step = self->iPreviewSame ? Min(self->iPreviewStep * 2, 4 * KPreviewStep) : KPreviewStep;
+		if (step != self->iPreviewStep)
+			{
+			self->iPreviewStep = step;
+			self->iPreviewTimer->Cancel();
+			self->iPreviewTimer->Start(step, step, TCallBack(PreviewTick, self));
+			}
 		return 0;
 		}
 	// after a swipe closed the front application: its window group goes a moment later, so the Open apps list is read again until it has
@@ -4546,6 +4575,8 @@ private:
 	CPeriodic* iClock = NULL;
 	CPeriodic* iWatch = NULL;
 	CPeriodic* iPreviewTimer = NULL;
+	TInt iPreviewStep = KPreviewStep;		// us between two looks at the application in front
+	TBool iPreviewSame = EFalse;		// the last look found what the look before found
 	// the strip: Events | Applications | Open apps | Widgets are one horizontal surface. While a finger drags (or a settle runs) the page and the two beside it are
 	// pictures (iPg, one per page, window sized) and Draw() lays them side by side at the offset iStripX, wrapping at the ends
 	CFbsBitmap* iPg[EPageCount] = {};
@@ -5945,6 +5976,7 @@ public:
 			}
 		}
 	void StatusLock() { if (iLock) iLock->Lock(); }
+	TBool Locked() const { return iLock && (iLock->Shown() || CEtLock::HasCode()); }
 	void PowerLock() { StatusLock(); }
 	void PowerCall()
 		{
