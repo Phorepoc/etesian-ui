@@ -1,0 +1,23 @@
+// Copyright The Phorepoc Authors
+// SPDX-License-Identifier: AGPL-3.0-only
+NAME ETFE
+
+#include <eikon.rh>
+#include <avkon.rh>
+#include <avkon.rsg>
+#include <appinfo.rh>
+#include "etesianfeeds.hrh"
+
+RESOURCE RSS_SIGNATURE { }
+RESOURCE TBUF r_default_document_name { buf = ""; }
+
+RESOURCE EIK_APP_INFO
+	{
+	cba = R_AVKON_SOFTKEYS_EMPTY;
+	}
+
+RESOURCE LOCALISABLE_APP_INFO r_etesianfeeds_localisable_app_info
+	{
+	short_caption = "Feeds";
+	caption_and_icon = CAPTION_AND_ICON_INFO { caption = "Feeds"; number_of_icons = 1; icon_file = "\\resource\\apps\\etesianfeeds_icon.mif"; };
+	}

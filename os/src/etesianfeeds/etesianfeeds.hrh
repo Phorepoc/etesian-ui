@@ -1,0 +1,6 @@
+// Copyright The Phorepoc Authors
+// SPDX-License-Identifier: AGPL-3.0-only
+#ifndef ETESIANFEEDS_HRH
+#define ETESIANFEEDS_HRH
+enum TEtesianFeedsCmd { EEtFeedsCmdFirst = 0x7C00 };
+#endif

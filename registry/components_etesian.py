@@ -38,6 +38,9 @@ COMPONENTS = {
     "etesiancalc": dict(mmp=os.path.join(os.path.dirname(_SRC), "etesiancalc", "etesiancalc.mmp"), sis=True),
     # the calendar
     "etesiancalendar": dict(mmp=os.path.join(os.path.dirname(_SRC), "etesiancalendar", "etesiancalendar.mmp"), sis=True),
+    # the news of the sites somebody follows; a backup saves the feeds and their stories
+    "etesianfeeds": dict(mmp=os.path.join(os.path.dirname(_SRC), "etesianfeeds", "etesianfeeds.mmp"), sis=True,
+                         rom_data=["private\\e7016b5d\\backup_registration.xml=" + os.path.join(os.path.dirname(_SRC), "etesianfeeds", "data", "backup_registration.xml")]),
     # a test utility (missed calls, messages and calendar entries for the Events page); not in the package
     "eteventstest": dict(mmp=os.path.join(os.path.dirname(_SRC), "eteventstest", "eteventstest.mmp"), sis=True),
     # a test utility (set the active theme by name from the Terminal); not in the package

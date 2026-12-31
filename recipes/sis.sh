@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 #
 # sis.sh -- the pdk's package.yml runs it after the components (package.conf): the Etesian shell as $PHOREPOC_BUILD/sis/etesian-ui-<arch>.sis (arm, x32, arm64 or x64).
-# Contents: Home (etesianhome.exe + its resources and registration), the launcher (etesianlaunch.exe), the dialler, the contacts, the messages, the clock, the calculator, the calendar and the shell chooser,
+# Contents: Home (etesianhome.exe + its resources and registration), the launcher (etesianlaunch.exe), the dialler, the contacts, the messages, the clock, the calculator, the calendar, the feeds and the shell chooser,
 # the shell description file that core's shell selector reads (resource/phe/shells/etesian.txt), the licences. NOT in it: the Etesian theme and its
 # typeface (Fira Sans): they are in the Phorepoc images (the etesian-theme repository, built into the ROM), or come from the "Etesian theme"
 # package. Choosing the shell activates the theme by name and switching back restores the previous one. Nothing in an image; nothing that replaces a
@@ -19,6 +19,9 @@ FILES+=(--file "$REPO/shell/etesian.txt=!:/resource/phe/shells/etesian.txt")
 mkdir -p "$PHOREPOC_BUILD/appicons"
 python3 "$PHOREPOC_PDK/tools/app_icon_mif.py" "$REPO/os/src/etesianshell/data/etesianshell_icon_tiny.svg" "$PHOREPOC_BUILD/appicons/etesianshell_icon.mif"
 FILES+=(--file "$PHOREPOC_BUILD/appicons/etesianshell_icon.mif=!:/resource/apps/etesianshell_icon.mif")
+# the feeds' icon: this program has no counterpart in the system that a theme would know
+python3 "$PHOREPOC_PDK/tools/app_icon_mif.py" "$REPO/os/src/etesianfeeds/data/etesianfeeds_icon_tiny.svg" "$PHOREPOC_BUILD/appicons/etesianfeeds_icon.mif"
+FILES+=(--file "$PHOREPOC_BUILD/appicons/etesianfeeds_icon.mif=!:/resource/apps/etesianfeeds_icon.mif")
 # the status menu's glyphs (tools/glyphs.py), vectors as well
 for f in "$REPO"/os/src/etesianhome/data/glyphs/*.svg; do
   g=$(basename "$f" .svg)
@@ -41,5 +44,5 @@ for f in "$REPO/LICENSES/AGPL-3.0-only.txt" "$REPO/NOTICE"; do
 done
 mkdir -p "$PHOREPOC_BUILD/sis"
 # shellcheck disable=SC2086
-python3 "$PHOREPOC_PDK/tools/make_sis.py" etesianhome etesianlaunch etesianshell etesianphone etesiancontacts etesianmessages etesianclock etesiancalc etesiancalendar etesianbootend $AFL --unsigned --name "Etesian" --vendor Phorepoc \
+python3 "$PHOREPOC_PDK/tools/make_sis.py" etesianhome etesianlaunch etesianshell etesianphone etesiancontacts etesianmessages etesianclock etesiancalc etesiancalendar etesianfeeds etesianbootend $AFL --unsigned --name "Etesian" --vendor Phorepoc \
   --version "${PHOREPOC_PACKAGE_VERSION:-0.1.0}" "${FILES[@]}" --out "$PHOREPOC_BUILD/sis/etesian-ui-$ARCH.sis"

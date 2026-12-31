@@ -1,6 +1,6 @@
 # Etesian shell
 
-An early second shell for the Symbian^3 UI in the [Etesian](https://github.com/etesian-design/design) design language (the N9's look, re-envisioned): a home screen with an app grid, Open apps and an events page, a lock screen, and its own phone, contacts, messages, clock, calculator and calendar apps. It installs on top of the standard UI (Catalogue: `etesian-ui`) and nothing in the phone needs it.
+An early second shell for the Symbian^3 UI in the [Etesian](https://github.com/etesian-design/design) design language (the N9's look, re-envisioned): a home screen with an app grid, Open apps and an events page, a lock screen, and its own phone, contacts, messages, clock, calculator, calendar and feeds apps. It installs on top of the standard UI (Catalogue: `etesian-ui`) and nothing in the phone needs it.
 
 - Open the **Etesian shell** app, pick Etesian and restart. Pick Symbian^3 the same way to go back.
 - If Etesian does not start twice in a row, the phone falls back to Symbian^3 by itself.

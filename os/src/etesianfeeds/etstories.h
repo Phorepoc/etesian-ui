@@ -1,0 +1,615 @@
+// Copyright The Phorepoc Authors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// etstories.h -- the feeds somebody follows and their stories: fetches them one after another (etfetch.h), reads them (etfeedparse.h) and keeps them in the program's private folder.
+// A story stays as long as the feed has it; of those a feed has dropped the newest are kept.
+#ifndef ETSTORIES_H
+#define ETSTORIES_H
+
+#include <e32base.h>
+#include <e32debug.h>
+#include <f32file.h>
+#include <rconnmon.h>
+#include <s32file.h>
+#include <utf.h>
+#include "etfeedparse.h"
+#include "etnews.h"
+#include "etfetch.h"
+
+class CEtFeed : public CBase
+	{
+public:
+	~CEtFeed() { delete iUrl; }
+	TInt iId = 0;
+	HBufC8* iUrl = NULL;
+	TBuf<120> iTitle;
+	TInt iError = KErrNone;			// of the last fetch
+	TBool iQuiet = EFalse;			// its stories stay off the Events page
+	};
+
+class CEtStory : public CBase
+	{
+public:
+	~CEtStory()
+		{
+		delete iTitle;
+		delete iSummary;
+		delete iText;
+		delete iLink;
+		delete iKey;
+		}
+	TInt iFeed = 0;
+	TInt iSerial = 0;				// its own as long as the program runs
+	HBufC* iTitle = NULL;
+	HBufC* iSummary = NULL;
+	HBufC* iText = NULL;			// a line for every paragraph
+	HBufC8* iLink = NULL;			// may be empty
+	HBufC8* iKey = NULL;			// the feed's own name for it
+	TTime iTime = TTime(0);			// UTC
+	TBool iRead = EFalse;
+	TBool iThere = EFalse;			// in what has just been fetched
+	};
+
+class MEtStories
+	{
+public:
+	virtual void StoriesChanged() = 0;				// stories, feeds, or whether something is being fetched
+	virtual void FeedAdded(TInt aError, TInt aFeed) = 0;		// what became of Add()
+	};
+
+class CEtStories : public CActive, public EtFeed::MItems
+	{
+public:
+	enum { KKeep = 100, KLongestUrl = 480 };
+
+	CEtStories(MEtStories& aOwner) : CActive(EPriorityLow), iOwner(aOwner) { CActiveScheduler::Add(this); }
+	~CEtStories()
+		{
+		Cancel();
+		Save();
+		delete iWatch;
+		delete iFetcher;
+		delete iParser;
+		delete iAdding;
+		iFeeds.ResetAndDestroy();
+		iStories.ResetAndDestroy();
+		iFs.Close();
+		}
+	void ConstructL()
+		{
+		User::LeaveIfError(iFs.Connect());
+		iWatch = CPeriodic::NewL(EPriorityStandard);
+		iFetcher = new (ELeave) CEtFetcher(KMostBytes);
+		TRAPD(r, ReadL());
+		if (r != KErrNone && r != KErrNotFound && r != KErrPathNotFound)
+			RDebug::Printf("PH: [etesianfeeds] the stories are not read: %d", r);
+		RDebug::Printf("PH: [etesianfeeds] %d feeds, %d stories", iFeeds.Count(), iStories.Count());
+		}
+
+	TInt Feeds() const { return iFeeds.Count(); }
+	const CEtFeed& Feed(TInt aI) const { return *iFeeds[aI]; }
+	const CEtFeed* FeedOf(TInt aId) const
+		{
+		for (TInt i = 0; i < iFeeds.Count(); i++)
+			if (iFeeds[i]->iId == aId)
+				return iFeeds[i];
+		return NULL;
+		}
+	TInt Count() const { return iStories.Count(); }			// newest first
+	CEtStory& Story(TInt aI) const { return *iStories[aI]; }
+	CEtStory* Named(TUint32 aKey) const			// as the Events page names it
+		{
+		for (TInt i = 0; i < iStories.Count(); i++)
+			if (KeyOf(*iStories[i]) == aKey)
+				return iStories[i];
+		return NULL;
+		}
+	TInt Unread(TInt aFeed) const
+		{
+		TInt n = 0;
+		for (TInt i = 0; i < iStories.Count(); i++)
+			if (!iStories[i]->iRead && (!aFeed || iStories[i]->iFeed == aFeed))
+				n++;
+		return n;
+		}
+	TBool Busy() const { return IsActive(); }
+
+	void SetRead(CEtStory& aStory, TBool aRead)
+		{
+		if (aStory.iRead != aRead)
+			iNew = ETrue;
+		aStory.iRead = aRead;
+		}
+	void AllRead(TInt aFeed)
+		{
+		for (TInt i = 0; i < iStories.Count(); i++)
+			if (!aFeed || iStories[i]->iFeed == aFeed)
+				SetRead(*iStories[i], ETrue);
+		}
+	void TurnQuiet(TInt aFeed)
+		{
+		for (TInt i = 0; i < iFeeds.Count(); i++)
+			if (iFeeds[i]->iId == aFeed)
+				iFeeds[i]->iQuiet = !iFeeds[i]->iQuiet;
+		iNew = ETrue;
+		Save();
+		}
+	void Remove(TInt aFeed)
+		{
+		if (IsActive())
+			Stop();
+		for (TInt i = iStories.Count() - 1; i >= 0; i--)
+			if (iStories[i]->iFeed == aFeed)
+				Drop(i);
+		for (TInt i = iFeeds.Count() - 1; i >= 0; i--)
+			if (iFeeds[i]->iId == aFeed)
+				{
+				delete iFeeds[i];
+				iFeeds.Remove(i);
+				}
+		iNew = ETrue;
+		Save();
+		}
+
+	// fetches all feeds. When nobody asked: only while the device is connected anyway, and every half hour at most
+	enum TWhy { EAlone, EPulled, EAsked };				// EPulled: somebody wants to see what is new, but not for the price of a connection
+	void Refresh(TWhy aWhy)
+		{
+		if (IsActive() || !iFeeds.Count())
+			return;
+		TTime now;
+		now.UniversalTime();
+		TTimeIntervalMinutes old(0);
+		if (aWhy == EAlone && now >= iFetched && now.MinutesFrom(iFetched, old) == KErrNone && old.Int() < 30)
+			return;
+		if (aWhy != EAsked && !Online())
+			return;
+		iFetched = now;
+		iNext = 0;
+		Next();
+		}
+	// aText: what somebody typed. A web page is looked through for its feed
+	void AddL(const TDesC& aText)
+		{
+		if (IsActive())
+			Stop();
+		HBufC8* const typed = CnvUtfConverter::ConvertFromUnicodeToUtf8L(aText);
+		CleanupStack::PushL(typed);
+		TPtr8 t(typed->Des());
+		t.Trim();
+		if (!t.Length())
+			User::Leave(KErrArgument);
+		HBufC8* const url = HBufC8::NewLC(t.Length() + 8);
+		if (t.FindF(_L8("feed://")) == 0)
+			t.Delete(0, 7);
+		if (t.Find(_L8("://")) < 0)
+			url->Des().Append(_L8("https://"));
+		url->Des().Append(t);
+		if (!EtFeed::TParser::IsWeb((const char*)url->Ptr(), url->Length()))
+			User::Leave(KErrNotSupported);
+		delete iAdding;
+		iAdding = url;
+		CleanupStack::Pop(url);
+		CleanupStack::PopAndDestroy(typed);
+		iLooked = EFalse;
+		iNext = -1;
+		const TInt r = Fetch(*iAdding);
+		if (r != KErrNone)
+			User::Leave(r);
+		}
+	void Stop()
+		{
+		Cancel();
+		iNext = -1;
+		delete iAdding;
+		iAdding = NULL;
+		iOwner.StoriesChanged();
+		}
+	void Save()
+		{
+		if (!iNew)
+			return;
+		TRAPD(r, WriteL());
+		if (r != KErrNone)
+			RDebug::Printf("PH: [etesianfeeds] the stories are not saved: %d", r);
+		else
+			iNew = EFalse;
+		TRAP(r, TellL());
+		if (r != KErrNone)
+			RDebug::Printf("PH: [etesianfeeds] the Events page is not told: %d", r);
+		}
+
+private:
+	static TUint32 KeyOf(const CEtStory& aStory)
+		{
+		TUint32 h = 2166136261u ^ (TUint32)aStory.iFeed;
+		for (TInt i = 0; i < aStory.iKey->Length(); i++)
+			h = (h ^ (*aStory.iKey)[i]) * 16777619u;
+		return h ? h : 1;
+		}
+	// the newest unread stories, for the Events page
+	void TellL()
+		{
+		const TInt r = iFs.MkDirAll(KEtNewsDir);
+		if (r != KErrNone && r != KErrAlreadyExists)
+			User::Leave(r);
+		RArray<TInt> which;
+		CleanupClosePushL(which);
+		for (TInt i = 0; i < iStories.Count() && which.Count() < TEtNews::KMost; i++)
+			{
+			const CEtFeed* const f = FeedOf(iStories[i]->iFeed);
+			if (!iStories[i]->iRead && f && !f->iQuiet)
+				which.AppendL(i);
+			}
+		RFileWriteStream out;
+		User::LeaveIfError(out.Replace(iFs, KEtNewsNew, EFileWrite));
+		CleanupClosePushL(out);
+		out.WriteInt32L(TEtNews::KVersion);
+		out.WriteInt32L(which.Count());
+		for (TInt i = 0; i < which.Count(); i++)
+			{
+			const CEtStory& s = *iStories[which[i]];
+			TEtNews n;
+			n.iKey = KeyOf(s);
+			n.iTime = s.iTime;
+			n.iFeed.Copy(FeedOf(s.iFeed)->iTitle.Left(n.iFeed.MaxLength()));
+			n.iText.Copy(s.iTitle->Left(n.iText.MaxLength()));
+			if (s.iSummary->Length() && n.iText.Length() + 8 < n.iText.MaxLength())
+				{
+				if (n.iText.Length())
+					n.iText.Append(_L(": "));
+				const TInt room = n.iText.MaxLength() - n.iText.Length();
+				n.iText.Append(s.iSummary->Left(room));
+				if (s.iSummary->Length() > room)
+					n.iText[n.iText.Length() - 1] = 0x2026;
+				}
+			n.WriteL(out);
+			}
+		out.CommitL();
+		CleanupStack::PopAndDestroy(2, &which);
+		User::LeaveIfError(iFs.Replace(KEtNewsNew, KEtNewsFile));
+		}
+	enum { KMostBytes = 8 << 20, KMostSeconds = 90, KMostSilent = 20, KMostStories = 1000 };
+
+	static TBool Online()
+		{
+		RConnectionMonitor mon;
+		TRAPD(r, r = mon.ConnectL());
+		if (r != KErrNone)
+			return EFalse;
+		TUint n = 0;
+		TRequestStatus st;
+		mon.GetConnectionCount(n, st);
+		User::WaitForRequest(st);
+		mon.Close();
+		return st.Int() == KErrNone && n > 0;
+		}
+
+	void Next()
+		{
+		while (iNext >= 0 && iNext < iFeeds.Count())
+			{
+			const TInt r = Fetch(*iFeeds[iNext]->iUrl);
+			if (r == KErrNone)
+				{
+				iOwner.StoriesChanged();
+				return;
+				}
+			iFeeds[iNext++]->iError = r;
+			}
+		iNext = -1;
+		iFetcher->Close();
+		iNew = ETrue;
+		Save();
+		iOwner.StoriesChanged();
+		}
+	TInt Fetch(const TDesC8& aUrl)
+		{
+		if (!EtFeed::TParser::IsWeb((const char*)aUrl.Ptr(), aUrl.Length()) || aUrl.Length() > KLongestUrl)
+			return KErrArgument;
+		HBufC8* const url = HBufC8::New(3 * aUrl.Length());
+		if (!url)
+			return KErrNoMemory;
+		TPtr8 to(url->Des());
+		for (TInt i = 0; i < aUrl.Length(); i++)
+			{
+			const TUint c = aUrl[i];
+			if (c <= ' ' || c >= 0x7F || c == '"' || c == '\'' || c == '\\' || c == '`' || c == '<' || c == '>')
+				to.AppendFormat(_L8("%%%02X"), c);
+			else
+				to.Append(c);
+			}
+		iSeconds = 0;
+		iWatch->Cancel();
+		iWatch->Start(1000000, 1000000, TCallBack(Watch, this));
+		iFetcher->Get(*url, iStatus);
+		SetActive();
+		delete url;
+		return KErrNone;
+		}
+	static TInt Watch(TAny* aSelf)
+		{
+		CEtStories* const s = (CEtStories*)aSelf;
+		if (++s->iSeconds > KMostSeconds || s->iFetcher->Silent() > KMostSilent)
+			{
+			s->iWatch->Cancel();
+			s->iFetcher->Stop(KErrTimedOut);
+			}
+		return ETrue;
+		}
+	void RunL()
+		{
+		iWatch->Cancel();
+		TInt r = iStatus.Int();
+		HBufC8* const text = iFetcher->Take();
+		if (r == KErrNone && !text)
+			r = KErrNotFound;
+		RDebug::Printf("PH: [etesianfeeds] fetched: %d (%d), %d bytes, %d s", r, iFetcher->Answer(), text ? text->Length() : 0, iSeconds);
+		if (iNext >= 0)
+			{
+			CEtFeed& f = *iFeeds[iNext++];
+			if (r == KErrNone)
+				TRAP(r, TakeL(*text, f));
+			f.iError = r;
+			delete text;
+			Next();
+			return;
+			}
+		TInt id = 0;
+		TBool more = EFalse;
+		if (r == KErrNone)
+			TRAP(r, more = AddedL(*text, id));
+		delete text;
+		if (more)
+			return;
+		delete iAdding;
+		iAdding = NULL;
+		iFetcher->Close();
+		iNew = iNew || r == KErrNone;
+		Save();
+		iOwner.FeedAdded(r, id);
+		}
+	void DoCancel()
+		{
+		iWatch->Cancel();
+		iFetcher->Stop(KErrCancel);
+		}
+
+	// what came for the address that is being added. ETrue: this was a page, its feed is being fetched
+	TBool AddedL(const TDesC8& aText, TInt& aId)
+		{
+		CEtFeed* const f = new (ELeave) CEtFeed;
+		CleanupStack::PushL(f);
+		f->iUrl = iAdding->AllocL();
+		f->iId = iNextId;
+		TRAPD(r, TakeL(aText, *f));
+		if (r != KErrNone)
+			{
+			if (r != KErrNotSupported || iLooked)
+				User::Leave(r == KErrNotSupported ? KErrNotFound : r);
+			iLooked = ETrue;
+			EtFeed::TText<500>* const to = new (ELeave) EtFeed::TText<500>;
+			CleanupDeletePushL(to);
+			const TPtrC8 base(*iAdding);
+			HBufC8* const page = HBufC8::NewLC(base.Length() + 1);
+			page->Des().Copy(base);
+			if (!iParser->Discover((const char*)aText.Ptr(), aText.Length(), (const char*)page->Des().PtrZ(), *to))
+				User::Leave(KErrNotFound);
+			HBufC8* const url = TPtrC8((const TUint8*)to->s, to->n).AllocL();
+			delete iAdding;
+			iAdding = url;
+			CleanupStack::PopAndDestroy(3, f);
+			User::LeaveIfError(Fetch(*iAdding));
+			return ETrue;
+			}
+		// followed already?
+		for (TInt i = 0; i < iFeeds.Count(); i++)
+			if (*iFeeds[i]->iUrl == *f->iUrl)
+				{
+				for (TInt k = iStories.Count() - 1; k >= 0; k--)
+					if (iStories[k]->iFeed == f->iId)
+						Drop(k);
+				aId = iFeeds[i]->iId;
+				CleanupStack::PopAndDestroy(f);
+				return EFalse;
+				}
+		const TInt added = iFeeds.Append(f);
+		if (added != KErrNone)
+			{
+			for (TInt k = iStories.Count() - 1; k >= 0; k--)
+				if (iStories[k]->iFeed == f->iId)
+					Drop(k);
+			User::Leave(added);
+			}
+		CleanupStack::Pop(f);
+		aId = iNextId++;
+		return EFalse;
+		}
+
+	// the stories of a feed out of its text; leaves with KErrNotSupported when it is none
+	void TakeL(const TDesC8& aText, CEtFeed& aFeed)
+		{
+		if (!iParser)
+			iParser = new (ELeave) EtFeed::TParser;
+		for (TInt i = 0; i < iStories.Count(); i++)
+			iStories[i]->iThere = EFalse;
+		iTaking = &aFeed;
+		iTaken = 0;
+		iTakeError = KErrNone;
+		iNow.UniversalTime();
+		if (!iParser->Parse((const char*)aText.Ptr(), aText.Length(), *this))
+			User::Leave(KErrNotSupported);
+		if (iParser->title.n)
+			CnvUtfConverter::ConvertToUnicodeFromUtf8(aFeed.iTitle, TPtrC8((const TUint8*)iParser->title.s, iParser->title.n));
+		if (!aFeed.iTitle.Length())
+			CnvUtfConverter::ConvertToUnicodeFromUtf8(aFeed.iTitle, aFeed.iUrl->Left(aFeed.iTitle.MaxLength()));
+		iStories.Sort(TLinearOrder<CEtStory>(Newer));
+		// of what the feed has dropped the newest stay, up to the usual number
+		TInt n = iTaken;
+		if (iTaken)
+			for (TInt i = 0; i < iStories.Count(); i++)
+				if (iStories[i]->iFeed == aFeed.iId && !iStories[i]->iThere && ++n > KKeep)
+					Drop(i--);
+		RDebug::Printf("PH: [etesianfeeds] %d stories in the feed, %d in all", iTaken, iStories.Count());
+		User::LeaveIfError(iTakeError);
+		}
+	bool Item(const EtFeed::TItem& aItem)
+		{
+		TRAP(iTakeError, OneL(aItem));
+		return iTakeError == KErrNone && ++iTaken < KMostStories;
+		}
+	static TPtrC8 Of(const char* aS, TInt aN) { return TPtrC8((const TUint8*)aS, aN); }
+	void OneL(const EtFeed::TItem& aItem)
+		{
+		const TPtrC8 key(aItem.id.n ? Of(aItem.id.s, aItem.id.n) : Of(aItem.title.s, aItem.title.n));
+		CEtStory* s = NULL;
+		for (TInt i = 0; !s && i < iStories.Count(); i++)
+			if (iStories[i]->iFeed == iTaking->iId && *iStories[i]->iKey == key)
+				s = iStories[i];
+		HBufC* const title = CnvUtfConverter::ConvertToUnicodeFromUtf8L(Of(aItem.title.s, aItem.title.n));
+		CleanupStack::PushL(title);
+		HBufC* const summary = CnvUtfConverter::ConvertToUnicodeFromUtf8L(Of(aItem.summary.s, aItem.summary.n));
+		CleanupStack::PushL(summary);
+		HBufC* const text = CnvUtfConverter::ConvertToUnicodeFromUtf8L(Of(aItem.text.s, aItem.text.n));
+		CleanupStack::PushL(text);
+		HBufC8* const link = Of(aItem.link.s, aItem.link.n).AllocLC();
+		if (!s)
+			{
+			s = new (ELeave) CEtStory;
+			CleanupStack::PushL(s);
+			s->iFeed = iTaking->iId;
+			s->iKey = key.AllocL();
+			s->iTime = iNow;
+			s->iSerial = ++iSerials;
+			iStories.AppendL(s);
+			CleanupStack::Pop(s);
+			}
+		CleanupStack::Pop(4, title);
+		delete s->iTitle;
+		delete s->iSummary;
+		delete s->iText;
+		delete s->iLink;
+		s->iTitle = title;
+		s->iSummary = summary;
+		s->iText = text;
+		s->iLink = link;
+		s->iThere = ETrue;
+		if (aItem.time)
+			{
+			const TTime at(TTime(TDateTime(1970, EJanuary, 0, 0, 0, 0, 0)).Int64() + (TInt64)aItem.time * 1000000);
+			s->iTime = at > iNow ? iNow : at;			// a date to come would stand first for ever
+			}
+		}
+	// those of the same moment (a feed without dates) in the order of their feed
+	static TInt Newer(const CEtStory& a, const CEtStory& b) { return a.iTime > b.iTime ? -1 : a.iTime < b.iTime ? 1 : a.iSerial - b.iSerial; }
+	void Drop(TInt aI)
+		{
+		delete iStories[aI];
+		iStories.Remove(aI);
+		}
+
+	// ---- the file: feeds.dat in the private folder ------------------------------------------------------------------------------------------------------------
+	enum { KVersion = 1 };
+	void NameL(TDes& aOut, const TDesC& aName) const
+		{
+		User::LeaveIfError(iFs.PrivatePath(aOut));
+		aOut.Insert(0, _L("C:"));
+		aOut.Append(aName);
+		}
+	void ReadL()
+		{
+		TFileName name;
+		NameL(name, _L("feeds.dat"));
+		RFileReadStream in;
+		User::LeaveIfError(in.Open(iFs, name, EFileRead));
+		CleanupClosePushL(in);
+		if (in.ReadInt32L() != KVersion)
+			User::Leave(KErrNotSupported);
+		iNextId = in.ReadInt32L();
+		TInt64 at;
+		in >> at;
+		iFetched = at;
+		for (TInt n = in.ReadInt32L(); n > 0; n--)
+			{
+			CEtFeed* const f = new (ELeave) CEtFeed;
+			CleanupStack::PushL(f);
+			f->iId = in.ReadInt32L();
+			f->iUrl = HBufC8::NewL(in, 4 * KLongestUrl);
+			in >> f->iTitle;
+			f->iError = in.ReadInt32L();
+			f->iQuiet = in.ReadInt32L();
+			iFeeds.AppendL(f);
+			CleanupStack::Pop(f);
+			}
+		for (TInt n = in.ReadInt32L(); n > 0; n--)
+			{
+			CEtStory* const s = new (ELeave) CEtStory;
+			CleanupStack::PushL(s);
+			s->iFeed = in.ReadInt32L();
+			s->iSerial = ++iSerials;
+			s->iRead = in.ReadInt32L();
+			in >> at;
+			s->iTime = at;
+			s->iTitle = HBufC::NewL(in, KLongestText);
+			s->iSummary = HBufC::NewL(in, KLongestText);
+			s->iText = HBufC::NewL(in, KLongestText);
+			s->iLink = HBufC8::NewL(in, KLongestText);
+			s->iKey = HBufC8::NewL(in, KLongestText);
+			iStories.AppendL(s);
+			CleanupStack::Pop(s);
+			}
+		CleanupStack::PopAndDestroy(&in);
+		}
+	// a new file first: the old one stays whole if this one does not become so
+	void WriteL()
+		{
+		TFileName name, fresh;
+		NameL(name, _L("feeds.dat"));
+		NameL(fresh, _L("feeds.new"));
+		const TInt r = iFs.MkDirAll(name);
+		if (r != KErrNone && r != KErrAlreadyExists)
+			User::Leave(r);
+		RFileWriteStream out;
+		User::LeaveIfError(out.Replace(iFs, fresh, EFileWrite));
+		CleanupClosePushL(out);
+		out.WriteInt32L(KVersion);
+		out.WriteInt32L(iNextId);
+		out << iFetched.Int64();
+		out.WriteInt32L(iFeeds.Count());
+		for (TInt i = 0; i < iFeeds.Count(); i++)
+			{
+			const CEtFeed& f = *iFeeds[i];
+			out.WriteInt32L(f.iId);
+			out << *f.iUrl << f.iTitle;
+			out.WriteInt32L(f.iError);
+			out.WriteInt32L(f.iQuiet);
+			}
+		out.WriteInt32L(iStories.Count());
+		for (TInt i = 0; i < iStories.Count(); i++)
+			{
+			const CEtStory& s = *iStories[i];
+			out.WriteInt32L(s.iFeed);
+			out.WriteInt32L(s.iRead);
+			out << s.iTime.Int64() << *s.iTitle << *s.iSummary << *s.iText << *s.iLink << *s.iKey;
+			}
+		out.CommitL();
+		CleanupStack::PopAndDestroy(&out);
+		User::LeaveIfError(iFs.Replace(fresh, name));
+		}
+	enum { KLongestText = 0x4000 };
+
+	MEtStories& iOwner;
+	RFs iFs;
+	CEtFetcher* iFetcher = NULL;
+	CPeriodic* iWatch = NULL;
+	EtFeed::TParser* iParser = NULL;
+	RPointerArray<CEtFeed> iFeeds;
+	RPointerArray<CEtStory> iStories;
+	HBufC8* iAdding = NULL;
+	CEtFeed* iTaking = NULL;
+	TTime iNow = TTime(0), iFetched = TTime(0);
+	TInt iNext = -1, iNextId = 1, iTaken = 0, iTakeError = KErrNone, iSeconds = 0, iSerials = 0;
+	TBool iLooked = EFalse, iNew = EFalse;
+	};
+
+#endif
