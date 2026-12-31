@@ -35,8 +35,8 @@ const TUid KDevMenuRepo = { 0xE7015A01 };
 const TUint32 KKeyShellId = 10, KKeyShellTries = 11, KKeyShellNote = 12, KKeyOrientation = 13;
 // the additions (guide 01-principles 11): edge gestures are the N9's own, on by default (key 20: absent or 1 = on, 0 = off); "Back by swiping in" is
 // Disabled by default (key 21: 0 off, 1 left, 2 right). pheshellsel does not read them: Etesian Home does, whenever it goes to the background.
-const TUint32 KKeyEdgeGestures = 20, KKeyBackSwipe = 21, KKeySquircles = 22, KKeyDoubleTap = 23, KKeyWidgets = 24, KKeyStandby = 25, KKeyBadges = 27;		// 23: two touches on empty space lock the phone, off by default
-enum { ERowEtesian = 0, ERowS3, ERowEdge, ERowBack, ERowSquircle, ERowTap, ERowWidgets, ERowBadges, ERowStandby, ERowHand, ERowScreen, ERowRestart, ERowCount };		// ERowHand: only on displays that can do it
+const TUint32 KKeyEdgeGestures = 20, KKeyBackSwipe = 21, KKeySquircles = 22, KKeyDoubleTap = 23, KKeyWidgets = 24, KKeyStandby = 25, KKeyBadges = 27, KKeyRow = 28;		// 23: two touches on empty space lock the phone, off by default
+enum { ERowEtesian = 0, ERowS3, ERowEdge, ERowBack, ERowSquircle, ERowTap, ERowWidgets, ERowBadges, ERowApps, ERowStandby, ERowHand, ERowScreen, ERowRestart, ERowCount };		// ERowHand: only on displays that can do it
 // the theme hook (core's pheshelltheme.h, the same code pheshellsel's guard uses): Etesian's own theme is active while the Etesian shell is chosen;
 // the theme that was active before is kept (developer-menu repository keys 15 / 16) and put back when S^3 is chosen again or the guard falls back
 _LIT(KEtesianThemeName, "Etesian");
@@ -128,6 +128,7 @@ public:
 		{
 		iShapes = new (ELeave) CEtShapes;
 		CreateWindowL();
+		EnableDragEvents();
 		SetRect(aRect);
 		Window().SetPointerGrab(ETrue);
 		ReadCurrent();
@@ -137,6 +138,7 @@ public:
 	void Relayout(const TRect& aRect)
 		{
 		SetRect(aRect);
+		iTop = Max(0, Min(iTop, MostTop()));
 		DrawNow();
 		}
 	void ReadCurrent()
@@ -203,12 +205,32 @@ public:
 			default:
 				return EKeyWasNotConsumed;
 			}
+		ShowRow(iSel);
 		DrawNow();
 		return EKeyWasConsumed;
 		}
 	void HandlePointerEventL(const TPointerEvent& aE)
 		{
-		if (aE.iType == TPointerEvent::EButton1Up)
+		if (aE.iType == TPointerEvent::EButton1Down)
+			{
+			iDownY = aE.iPosition.iY;
+			iDownTop = iTop;
+			iMoved = EFalse;
+			}
+		else if (aE.iType == TPointerEvent::EDrag)
+			{
+			const TInt dy = aE.iPosition.iY - iDownY;
+			if (!iMoved && dy < Sc(8) && dy > -Sc(8))
+				return;
+			iMoved = ETrue;
+			const TInt to = Max(0, Min(iDownTop - dy, MostTop()));
+			if (to != iTop)
+				{
+				iTop = to;
+				DrawNow();
+				}
+			}
+		else if (aE.iType == TPointerEvent::EButton1Up && !iMoved)
 			{
 			if (BackRect().Contains(aE.iPosition))
 				{
@@ -235,6 +257,7 @@ public:
 			case ERowTap: SetKey(KKeyDoubleTap, DoubleTap() ? 0 : 1); break;
 			case ERowWidgets: SetKey(KKeyWidgets, Widgets() ? 0 : 1); break;
 			case ERowBadges: SetKey(KKeyBadges, (Badges() + 1) % 3); break;
+			case ERowApps: SetKey(KKeyRow, (AppsRow() + 1) % 4); break;
 			case ERowStandby: SetKey(KKeyStandby, StandbyScreen() ? 0 : 1); break;
 			case ERowHand:
 				SetKey(TEtHand::KKey, TEtHand::NextSize(TEtHand::Size()));
@@ -277,6 +300,7 @@ public:
 	TBool DoubleTap() const { return GetKey(KKeyDoubleTap, 0) != 0; }
 	TBool Widgets() const { return GetKey(KKeyWidgets, 0) != 0; }
 	TInt Badges() const { const TInt v = GetKey(KKeyBadges, 0); return v < 0 || v > 2 ? 0 : v; }		// off, a dot, the number
+	TInt AppsRow() const { const TInt v = GetKey(KKeyRow, 0); return v < 0 || v > 3 ? 0 : v; }		// off, the pinned ones, the most used, the last opened
 	TBool StandbyScreen() const { return GetKey(KKeyStandby, 0) != 0; }
 	TBool EdgeGestures() const { return GetKey(KKeyEdgeGestures, 1) != 0; }
 	TInt BackSwipe() const { const TInt v = GetKey(KKeyBackSwipe, 0); return v < 0 || v > 2 ? 0 : v; }
@@ -333,14 +357,30 @@ public:
 		if (aRow == ERowHand && !iHand)
 			return TRect();
 		const TInt rows = iHand ? ERowCount : ERowCount - 1, at = iHand || aRow < ERowHand ? aRow : aRow - 1;
-		const TInt top = Sc(56), gap = Sc(3), rh = Min(Sc(44), (BackRect().iTl.iY - Sc(2) - top) / rows - gap);
-		return TRect(Sc(11), top + at * (rh + gap), Rect().Width() - Sc(11), top + at * (rh + gap) + rh);
+		const TInt top = Sc(56), gap = Sc(3), rh = RowHeight(rows);
+		return TRect(Sc(11), top + at * (rh + gap) - iTop, Rect().Width() - Sc(11), top + at * (rh + gap) + rh - iTop);
+		}
+	TRect List() const { return TRect(0, Sc(56), Rect().Width(), BackRect().iTl.iY - Sc(2)); }
+	TInt RowHeight(TInt aRows) const { return Max(Sc(32), Min(Sc(44), List().Height() / aRows - Sc(3))); }
+	TInt MostTop() const
+		{
+		const TInt rows = iHand ? ERowCount : ERowCount - 1;
+		return Max(0, rows * (RowHeight(rows) + Sc(3)) - Sc(3) - List().Height());
+		}
+	void ShowRow(TInt aRow)
+		{
+		const TRect r = RowRect(aRow), l = List();
+		if (r.iTl.iY < l.iTl.iY)
+			iTop -= l.iTl.iY - r.iTl.iY;
+		else if (r.iBr.iY > l.iBr.iY)
+			iTop += r.iBr.iY - l.iBr.iY;
+		iTop = Max(0, Min(iTop, MostTop()));
 		}
 	TRect BackRect() const { return TRect(TPoint(Sc(11), Rect().Height() - Sc(36)), TSize(Sc(32), Sc(32))); }
 	void Leave() { iEikonEnv->EikAppUi()->HandleCommandL(EEikCmdExit); }
 	TInt RowAt(const TPoint& aP) const
 		{
-		for (TInt i = 0; i < ERowCount; i++)
+		for (TInt i = 0; i < ERowCount && List().Contains(aP); i++)
 			if (RowRect(i).Contains(aP))
 				return i;
 		return -1;
@@ -413,10 +453,12 @@ public:
 		const TRect cr(Sc(11), tr.iBr.iY, w, tr.iBr.iY + small->HeightInPixels() + Sc(4));
 		gc.UseFont(small);
 		gc.DrawText(cur, cr, (cr.Height() + small->AscentInPixels() - small->DescentInPixels()) / 2, CGraphicsContext::ELeft);
+		const TRect list = List();
+		gc.SetClippingRect(list);
 		for (TInt i = 0; i < ERowCount; i++)
 			{
 			const TRect r = RowRect(i);
-			if (r.IsEmpty())
+			if (r.IsEmpty() || !r.Intersects(list))
 				continue;
 			gc.SetBrushStyle(CGraphicsContext::ENullBrush);
 			const TBool primary = i == ERowRestart;
@@ -448,6 +490,14 @@ public:
 				const TInt b = Badges();
 				orient.Format(_L("Notification badges: %S"), b == 1 ? &KDot : (b == 2 ? &KNumber : &KOff));
 				}
+			else if (i == ERowApps)
+				{
+				_LIT(KPinned, "Pinned");
+				_LIT(KUsed, "Most used");
+				_LIT(KOpened, "Last opened");
+				const TInt a = AppsRow();
+				orient.Format(_L("Row under the applications: %S"), a == 1 ? &KPinned : (a == 2 ? &KUsed : (a == 3 ? &KOpened : &KOff)));
+				}
 			else if (i == ERowStandby)
 				orient.Format(_L("Standby screen while charging: %S"), StandbyScreen() ? &KOn : &KOff);
 			else if (i == ERowHand)
@@ -465,6 +515,7 @@ public:
 			gc.UseFont(btn);
 			gc.DrawText(line, r, (r.Height() + btn->AscentInPixels() - btn->DescentInPixels()) / 2, CGraphicsContext::ECenter);
 			}
+		gc.CancelClippingRect();
 		gc.SetBrushStyle(CGraphicsContext::ENullBrush);
 		gc.SetPenColor(Rgb(0xC8C8C8));
 		TBuf<96> msg;
@@ -492,7 +543,8 @@ private:
 	CFbsBitmap iBtn, iBtnMask, iBtnAct, iBtnActMask, iRing, iRingMask, iBack, iBackMask;
 	CEtShapes* iShapes = NULL;
 	TBuf<32> iCurrent;
-	TInt iSel = 0;
+	TInt iSel = 0, iTop = 0, iDownY = 0, iDownTop = 0;
+	TBool iMoved = EFalse;
 	TBool iHand = TEtHand::Now() >= 0;		// this display can show the small picture of single hand mode
 	TInt iResult = 0;
 	TBool iDone = EFalse;

@@ -327,6 +327,8 @@ public:
 		iThumbs.ResetAndDestroy();
 		iGrid.Close();
 		iMembers.Close();
+		iRowApps.Close();
+		iPinned.Close();
 		iOrdered.Close();
 		iApps.ResetAndDestroy();
 		iOld.ResetAndDestroy();
@@ -363,6 +365,9 @@ public:
 		LayEvents();
 		ReadPages();
 		ReadBadges();
+		LoadPinned();
+		ReadRow();
+		MakeRow();
 		iAnimTimer = CEtFrames::NewL(CActive::EPriorityHigh);
 		iIdle = CIdle::NewL(CActive::EPriorityIdle);
 		TRAP_IGNORE(Window().EnableAdvancedPointers());
@@ -424,6 +429,7 @@ public:
 			iCardH = Sc(6) + iPrevH + Sc(6) + iLabelH + Sc(8);
 			}
 		iScroll = 0;
+		MakeRow();			// as many as there are columns now
 		// the lit Done / Close all buttons and the red close squircle
 		iBtnW = Sc(120);
 		iBtnH = Sc(32);
@@ -866,6 +872,7 @@ public:
 		iGrid.Reset();
 		iMembers.Reset();
 		iOrdered.Reset();
+		iRowApps.Reset();
 		iOld.ResetAndDestroy();
 		if (aKeep && iOld.Reserve(iApps.Count()) == KErrNone)
 			{
@@ -960,19 +967,22 @@ public:
 		}
 
 	// ---- pages
-	TInt Items() const { return iPage == EPageOpen ? iCards.Count() : iGrid.Count() + iMembers.Count(); }		// an open folder's applications come after the grid's
+	TInt Items() const { return iPage == EPageOpen ? iCards.Count() : RowStart() + (RowOn() ? iRowApps.Count() : 0); }		// an open folder's applications come after the grid's, then the row's
+	TInt RowStart() const { return iGrid.Count() + iMembers.Count(); }
 	CEtApp* AppAt(TInt aIndex) const
 		{
-		if (aIndex < 0 || aIndex >= iGrid.Count() + iMembers.Count())
+		if (aIndex >= RowStart() && RowOn() && aIndex - RowStart() < iRowApps.Count())
+			return iRowApps[aIndex - RowStart()];
+		if (aIndex < 0 || aIndex >= RowStart())
 			return NULL;
 		return aIndex < iGrid.Count() ? iGrid[aIndex] : iMembers[aIndex - iGrid.Count()];
 		}
-	TInt Column(TInt aIndex) const { return (iPage == EPageApps && aIndex >= iGrid.Count() ? aIndex - iGrid.Count() : aIndex) % Cols(); }
+	TInt Column(TInt aIndex) const { return (iPage == EPageApps && aIndex >= RowStart() ? aIndex - RowStart() : (iPage == EPageApps && aIndex >= iGrid.Count() ? aIndex - iGrid.Count() : aIndex)) % Cols(); }
 	TInt Rows() const { return iPage == EPageOpen ? (iCards.Count() + iCardCols - 1) / iCardCols : (iGrid.Count() + iCols - 1) / iCols; }
 	TInt Cols() const { return iPage == EPageOpen ? iCardCols : iCols; }
 	TInt RowH() const { return iPage == EPageOpen ? iCardH + iGap : iCellH; }
 	TInt GridTop() const { return iStatusH + (iPage == EPageOpen ? iGap + iXSize / 3 : Sc(8) + (iPage == EPageApps ? iPull + (Bar() ? Sc(44) : 0) : 0)); }
-	TInt GridHeight() const { return iH - (iEditApps ? Max(iEditBandH, iBottomH) : iBottomH) - GridTop(); }
+	TInt GridHeight() const { return iH - (iEditApps ? Max(iEditBandH, iBottomH) : Low()) - GridTop(); }
 	TInt MaxScroll() const
 		{
 		if (iPage == EPageWidgets)
@@ -985,6 +995,8 @@ public:
 		const TInt c = aIndex % Cols(), r = aIndex / Cols();
 		if (iPage == EPageOpen)
 			return TRect(TPoint(iCardLeft + c * (iCardW + iGap), GridTop() + r * RowH() - iScroll), TSize(iCardW, iCardH));
+		if (iPage == EPageApps && RowOn() && aIndex >= RowStart())
+			return TRect(TPoint((aIndex - RowStart()) * iCellW, iH - Low() + Sc(6)), TSize(iCellW, iCellH));
 		const TInt open = FolderRow();
 		if (iPage == EPageApps && aIndex >= iGrid.Count())
 			{
@@ -1223,9 +1235,11 @@ public:
 		MakeGrid();
 		iScroll = Max(0, Min(iScroll, MaxScroll()));
 		}
+	// its sheet offers the row: it is in it, or there is room
+	TBool PinRow(const CEtApp& aApp) const { return iRowShows == ERowPinned && (iPinned.Find(aApp.iUid) >= 0 || iRowApps.Count() < iCols); }
 	void ShowEditSheet(CEtApp& aApp)
 		{
-		if (!aApp.iIsFolder && !aApp.iFolder)
+		if (!aApp.iIsFolder && !aApp.iFolder && !PinRow(aApp))
 			return;
 		iEdited = aApp.iUid;
 		iSheet->Begin(aApp.iIsFolder ? ESheetFolder : ESheetMember, *aApp.iCaption);
@@ -1236,7 +1250,13 @@ public:
 			iSheet->Row(_L("Remove the folder"));
 			}
 		else
-			iSheet->Row(_L("Take out of the folder"));
+			{
+			if (aApp.iFolder)
+				iSheet->Row(_L("Take out of the folder"));
+			const TBool in = iPinned.Find(aApp.iUid) >= 0;
+			if (PinRow(aApp))
+				iSheet->Row(in ? _L("Take out of the row") : _L("Pin to the row"));
+			}
 		iSheet->Show(TRect(0, iStatusH, iW, iH), iUnit * 256 / 320, *iF[EFSum], *iF[EFTitle]);
 		}
 	// the panel of the open folder, with a notch that points at it
@@ -1389,6 +1409,7 @@ public:
 		}
 	void MakeGrid()
 		{
+		MakeRow();
 		iOrdered.Reset();
 		iGrid.Reset();
 		iMembers.Reset();
@@ -1556,12 +1577,18 @@ public:
 			AnswerEvent(iAsk[aRow]);
 		if (aSheet == ESheetMember)
 			for (TInt i = 0; i < iApps.Count(); i++)
-				if (iApps[i]->iUid == iEdited && iApps[i]->iFolder)
+				if (!iApps[i]->iIsFolder && iApps[i]->iUid == iEdited && aRow >= 0)
 					{
-					iApps[i]->iFolder = 0;
-					SaveFolders();
-					FolderPictures();
+					if (iApps[i]->iFolder && aRow == 0)
+						{
+						iApps[i]->iFolder = 0;
+						SaveFolders();
+						FolderPictures();
+						}
+					else
+						Pin(iEdited);
 					MakeGrid();
+					break;
 					}
 		if (aSheet == ESheetFolder && aRow == 0)
 			OpenFolder(iOpen == iEdited.iUid ? 0 : iEdited.iUid);
@@ -1790,7 +1817,8 @@ public:
 		{
 		if (aP.iY < iStatusH || aP.iY >= iH - iBottomH)
 			return -1;
-		for (TInt i = 0; i < Items(); i++)
+		const TBool row = RowOn() && aP.iY >= iH - Low();		// it lies over the end of the grid
+		for (TInt i = row ? RowStart() : 0; i < (row || iPage != EPageApps ? Items() : RowStart()); i++)
 			if (CellRect(i).Contains(aP))
 				return i;
 		return -1;
@@ -1801,6 +1829,13 @@ public:
 		const TInt cols = Cols(), members = iPage == EPageApps && FolderRow() >= 0 ? iMembers.Count() : 0;
 		const TInt grid = iPage == EPageApps ? iGrid.Count() : Items(), below = (FolderRow() + 1) * cols;		// the first of the row under the folder's
 		const TInt c = Column(aFrom);
+		const TInt row = iPage == EPageApps && RowOn() ? iRowApps.Count() : 0;
+		if (row && aFrom >= RowStart())
+			return aDown || !grid ? aFrom : Min((grid - 1) / cols * cols + c, grid - 1);
+		if (row && aDown && aFrom < grid && aFrom / cols == (grid - 1) / cols && !(members && aFrom / cols == FolderRow()))
+			return RowStart() + Min(c, row - 1);
+		if (row && aDown && aFrom >= grid && below >= grid && (aFrom - grid) / cols == (members - 1) / cols)
+			return RowStart() + Min(c, row - 1);
 		if (aFrom >= grid)
 			{
 			const TInt m = aFrom - grid;
@@ -1822,7 +1857,7 @@ public:
 		}
 	void EnsureVisible()
 		{
-		if (iSel < 0)
+		if (iSel < 0 || (iPage == EPageApps && iSel >= RowStart()))		// the row is always in view
 			return;
 		const TInt top = CellRect(iSel).iTl.iY + iScroll - GridTop(), bottom = top + RowH();
 		if (top < iScroll)
@@ -2035,9 +2070,9 @@ public:
 	// ---- a page longer than the display follows the finger, and glides on after a flick
 	TRect Band() const { return TRect(0, iStatusH, iW, iH - iBottomH); }
 	// what a finger moves up and down: below the search field when it is there
-	TRect RollBand() const { return TRect(0, iSearching && iPage == EPageApps ? FieldRect().iBr.iY : iStatusH, iW, iH - iBottomH); }
+	TRect RollBand() const { return TRect(0, iSearching && iPage == EPageApps ? FieldRect().iBr.iY : iStatusH, iW, iH - Low()); }
 	TInt PaintTop() const { return iRollStrip ? iRollStrip->iTl.iY : iStatusH; }
-	TInt PaintBottom() const { return iRollStrip ? iRollStrip->iBr.iY : iH - iBottomH; }
+	TInt PaintBottom() const { return iRollStrip ? iRollStrip->iBr.iY : iH - Low(); }
 	TBool RollFits() const { return (!Bar() || (iSearching && iPage == EPageApps)) && !iPull && !iEdit && !iEditApps && !iEditEv && !iEditWi && !iStripOn && !iMenu->Visible() && !iSheet->Visible(); }
 	void DrawRolled(CFbsBitGc& aGc, const TRect& aStrip)
 		{
@@ -2392,10 +2427,17 @@ public:
 		if (aOn)
 			{
 			ReadPages();
-			const TInt before = iBadges;
+			const TInt before = iBadges, row = iRowShows;
 			ReadBadges();
-			if (iBadges != before && iPage == EPageApps)
+			ReadRow();
+			if (iRowShows != row || iRowShows > ERowPinned)		// what was opened since the page was last seen
+				MakeRow();
+			if (iPage == EPageApps && (iBadges != before || iRowShows != row || iRowShows > ERowPinned))
+				{
+				iSel = iSel >= Items() ? -1 : iSel;
+				iScroll = Min(iScroll, MaxScroll());
 				DrawNow();
+				}
 			}
 		if (aOn && !iEditApps && !iSearching && (iOrder == EOpened || iOrder == EUsed))
 			{
@@ -2928,6 +2970,130 @@ public:
 		iWidgets->Lay(TSize(iW, iH), iStatusH + Sc(8), iUnit * 256 / 320, Sc(28), own);
 		}
 
+	// ---- a row of applications that stays in view under the grid while it scrolls (CenRep E7015A01 key 28: 0 off, 1 the pinned ones, 2 the most used, 3 the last
+	// opened). An application is pinned, and taken out again, from its sheet in edit mode; pinned.txt in the private directory has their UIDs in their order
+	enum TRowShows { ERowOff, ERowPinned, ERowUsed, ERowOpened, ERowKinds };
+	TBool RowOn() const { return iRowShows != ERowOff && iPage == EPageApps && !iSearching && !iEditApps; }
+	TInt Low() const { return iBottomH + (RowOn() ? iCellH + Sc(8) : 0); }		// what the page keeps free at the bottom
+	void ReadRow()
+		{
+		TInt v = 0;
+		CRepository* r = NULL;
+		TRAPD(e, r = CRepository::NewL(TUid::Uid(0xE7015A01)));
+		if (e == KErrNone && r && r->Get(28, v) != KErrNone)
+			v = 0;
+		delete r;
+		if (v < ERowOff || v >= ERowKinds)
+			v = ERowOff;
+		if (v == iRowShows)
+			return;
+		iRowShows = v;
+		iPgOk[EPageApps] = EFalse;
+		RDebug::Printf("PH: [etesianhome] row of applications: %d", iRowShows);
+		}
+	void MakeRow()
+		{
+		iRowApps.Reset();
+		if (iRowShows == ERowPinned)
+			{
+			for (TInt k = 0; k < iPinned.Count() && iRowApps.Count() < iCols; k++)
+				for (TInt i = 0; i < iApps.Count(); i++)
+					if (!iApps[i]->iIsFolder && iApps[i]->iUid == iPinned[k])
+						iRowApps.Append(iApps[i]);
+			}
+		else if (iRowShows != ERowOff)
+			for (TInt i = 0; i < iApps.Count(); i++)
+				{
+				CEtApp* const a = iApps[i];
+				const TInt mine = iRowShows == ERowUsed ? a->iUsed : a->iOpened;
+				if (a->iIsFolder || !mine)
+					continue;
+				TInt at = iRowApps.Count();
+				while (at > 0 && (iRowShows == ERowUsed ? iRowApps[at - 1]->iUsed : iRowApps[at - 1]->iOpened) < mine)
+					at--;
+				iRowApps.Insert(a, at);
+				if (iRowApps.Count() > iCols)
+					iRowApps.Remove(iRowApps.Count() - 1);
+				}
+		}
+	void LoadPinned()
+		{
+		iPinned.Reset();
+		RFs fs;
+		if (fs.Connect() != KErrNone)
+			return;
+		fs.SetSessionToPrivate(EDriveC);
+		RFile f;
+		if (f.Open(fs, _L("pinned.txt"), EFileRead) == KErrNone)
+			{
+			TBuf8<EMostPinned * 10> b;
+			f.Read(b);
+			TLex8 lex(b);
+			TUint32 uid = 0;
+			for (lex.SkipSpace(); iPinned.Count() < EMostPinned && lex.Val(uid, EHex) == KErrNone; lex.SkipSpace())
+				if (iPinned.Find(TUid::Uid(uid)) < 0)
+					iPinned.Append(TUid::Uid(uid));
+			f.Close();
+			}
+		fs.Close();
+		}
+	void Pin(TUid aUid)
+		{
+		const TInt at = iPinned.Find(aUid);
+		if (at >= 0)
+			iPinned.Remove(at);
+		else
+			{
+			if (iPinned.Count() >= EMostPinned)
+				return;
+			iPinned.Append(aUid);
+			}
+		TBuf8<EMostPinned * 10> b;
+		for (TInt i = 0; i < iPinned.Count(); i++)
+			b.AppendFormat(_L8("%08x\n"), iPinned[i].iUid);
+		RFs fs;
+		if (fs.Connect() != KErrNone)
+			return;
+		fs.CreatePrivatePath(EDriveC);
+		fs.SetSessionToPrivate(EDriveC);
+		RFile f;
+		TInt r = f.Replace(fs, _L("pinned.txt"), EFileWrite);
+		if (r == KErrNone)
+			{
+			r = f.Write(b);
+			f.Close();
+			}
+		fs.Close();
+		RDebug::Printf("PH: [etesianhome] %d applications pinned (%d)", iPinned.Count(), r);
+		}
+	TRect HintRect() const { return TRect(0, iH - Low(), iW, iH - iBottomH); }
+	void DrawAppsRow(CBitmapContext& gc) const
+		{
+		if (!RowOn())
+			return;
+		const TRect all(HintRect());
+		gc.SetPenStyle(CGraphicsContext::ENullPen);
+		gc.SetBrushStyle(CGraphicsContext::ESolidBrush);
+		gc.SetBrushColor(Rgb(KColBg));
+		gc.DrawRect(all);
+		gc.SetBrushColor(Rgb(KColRim));
+		gc.DrawRect(TRect(iMargin, all.iTl.iY, iW - iMargin, all.iTl.iY + Max(1, Sc(1))));
+		gc.SetBrushStyle(CGraphicsContext::ENullBrush);
+		if (!iRowApps.Count())
+			{
+			gc.UseFont(iF[EFBody]);
+			gc.SetPenStyle(CGraphicsContext::ESolidPen);
+			gc.SetPenColor(Rgb(KColFg2));
+			gc.DrawText(iRowShows == ERowPinned ? _L("Tap to pin applications here") : _L("Applications you open come here"), all, Baseline(iF[EFBody], all), CGraphicsContext::ECenter);
+			gc.DiscardFont();
+			gc.SetPenStyle(CGraphicsContext::ENullPen);
+			return;
+			}
+		for (TInt i = 0; i < iRowApps.Count(); i++)
+			DrawCell(gc, RowStart() + i);
+		gc.DiscardFont();
+		}
+
 	// ---- badges: what is new, on the icon of the application that shows it (CenRep E7015A01 key 27: 0 off, 1 a dot, 2 the number). Counted by the rules of
 	// the Events page: what was read or put away there is gone here too, and the calendar has none. A folder shows its applications' together
 	enum TBadges { EBadgesOff, EBadgesDot, EBadgesNumber };
@@ -3365,6 +3531,32 @@ public:
 				return;
 				}
 		}
+	// an application with its name, the ring when it is chosen, its badge. Leaves the name's font in the context
+	void DrawCell(CBitmapContext& gc, TInt aAt) const
+		{
+		const CEtApp* const a = AppAt(aAt);
+		if (!a)
+			return;
+		const TRect cell = CellRect(aAt);
+		const TPoint tp(cell.iTl.iX + (iCellW - iTile) / 2, cell.iTl.iY + Sc(4));
+		gc.SetBrushStyle(CGraphicsContext::ENullBrush);
+		DrawEntry(gc, *a, TRect(tp, TSize(iTile, iTile)));
+		if (aAt == iSel)
+			DrawSquircleRing(gc, TRect(tp.iX - 3, tp.iY - 3, tp.iX + iTile + 3, tp.iY + iTile + 3));
+		gc.UseFont(iF[EFLabel]);
+		gc.SetPenStyle(CGraphicsContext::ESolidPen);
+		gc.SetPenColor(Rgb(KColFg));
+		TBuf<32> cap(a->iCaption->Left(32));
+		Fit(cap, iF[EFLabel], iCellW - 6);
+		const TRect lr(cell.iTl.iX + 2, tp.iY + iTile + Sc(4), cell.iBr.iX - 2, tp.iY + iTile + Sc(4) + iLabelH);
+		gc.DrawText(cap, lr, Baseline(iF[EFLabel], lr), CGraphicsContext::ECenter);
+		gc.SetPenStyle(CGraphicsContext::ENullPen);
+		if (iBadges && !iEditApps)
+			{
+			DrawBadge(gc, *a, TRect(tp, TSize(iTile, iTile)));
+			gc.UseFont(iF[EFLabel]);
+			}
+		}
 	void DrawApps(CBitmapContext& gc) const
 		{
 		DrawFolderPanel(gc);
@@ -3411,6 +3603,8 @@ public:
 			DrawEntry(gc, *AppAt(iDragApp), box);
 			DrawSquircleRing(gc, box);
 			}
+		if (!iRollStrip)
+			DrawAppsRow(gc);
 		}
 	// the app's icon centred in aBox, taking aPercent of its width
 	void DrawIcon(CBitmapContext& gc, const CEtApp& aApp, const TRect& aBox, TInt aPercent) const
@@ -3770,8 +3964,8 @@ public:
 					iSel--;
 					break;
 				case EKeyRightArrow:
-					if (iPage == EPageApps && iOpen && iSel == FolderIndex() && Items() > iGrid.Count()) { iSel = iGrid.Count(); break; }		// ... and into it
-					if (Column(iSel) == cols - 1 || iSel == Items() - 1 || (iPage == EPageApps && iSel == iGrid.Count() - 1)) { AnimatePage(1); return EKeyWasConsumed; }
+					if (iPage == EPageApps && iOpen && iSel == FolderIndex() && iMembers.Count()) { iSel = iGrid.Count(); break; }		// ... and into it
+					if (Column(iSel) == cols - 1 || iSel == Items() - 1 || (iPage == EPageApps && (iSel == iGrid.Count() - 1 || iSel == RowStart() - 1))) { AnimatePage(1); return EKeyWasConsumed; }
 					iSel++;
 					break;
 				case EKeyUpArrow:
@@ -3811,7 +4005,7 @@ public:
 		else if (self->iPage == EPageApps && self->iDragApp < 0 && !self->iDragging && !self->iSwiping && self->iDownHit >= 0)
 			{
 			self->iEditApps = ETrue;		// the guide: a long press on the grid starts edit mode; the icon under the finger can be dragged
-			self->iDragApp = self->iDownHit;
+			self->iDragApp = self->iDownHit < self->RowStart() ? self->iDownHit : -1;
 			self->iDragPos = self->iDownPos;
 			self->iHeld = ETrue;
 			RDebug::Printf("PH: [etesianhome] apps edit mode");
@@ -4125,6 +4319,16 @@ public:
 			return;
 			}
 		const TInt hit = HitTest(aP);
+		if (hit < 0 && RowOn() && HintRect().Contains(aP))
+			{
+			if (iRowShows == ERowPinned && !iRowApps.Count() && HintRect().Contains(iDownPos))
+				{
+				iEditApps = ETrue;		// where it is filled
+				iScroll = Min(iScroll, MaxScroll());
+				DrawNow();
+				}
+			return;
+			}
 		if (hit < 0 && iPage == EPageApps && iOpen)
 			{
 			OpenFolder(0);		// beside everything: it closes
@@ -4237,6 +4441,10 @@ private:
 	TInt iIconsDrawn = 0, iIconMs = 0;
 	CPeriodic* iAppTimer = NULL;
 	TBool iFinger = EFalse;
+	enum { EMostPinned = 12 };
+	TInt iRowShows = 0;
+	RPointerArray<CEtApp> iRowApps;		// not owned: what the row shows
+	RArray<TUid> iPinned;
 	RPointerArray<CEtApp> iOrdered, iGrid, iMembers;		// not owned: iApps in the chosen order; what the page shows of it; what is in the open folder
 	TEtFieldGround iFieldGround;
 	TInt iOpen = 0, iNaming = 0;		// the open folder; the one whose name is in the field
