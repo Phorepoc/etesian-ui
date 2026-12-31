@@ -45,6 +45,13 @@ public:
 			Blit(aGc, aR.iTl, *m, TRect(TPoint(0, 0), aR.Size()));
 		}
 
+	// the mask of a filled one, for a picture of that size; good until the next shape is drawn
+	const CFbsBitmap* SquircleMask(TInt aSide)
+		{
+		const CMask* const m = Mask(ESquircle, aSide, aSide, 0, KRgbBlack);
+		return m ? &m->iMask : NULL;
+		}
+
 	// a line with round ends
 	void Line(CBitmapContext& aGc, const TPoint& aFrom, const TPoint& aTo, TInt aWidth, TRgb aColour)
 		{

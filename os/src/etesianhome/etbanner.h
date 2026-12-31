@@ -118,7 +118,7 @@ class MEtBanner
 	{
 public:
 	virtual void BannerTouched(CEtEvent::TKind aKind, TInt aId) = 0;
-	virtual void BannerIcon(CBitmapContext& aGc, CEtEvent::TKind aKind, const TRect& aR) = 0;
+	virtual void BannerIcon(CBitmapContext& aGc, CEtEvent::TKind aKind, TInt aId, const TRect& aR, TRgb aGround) = 0;
 	virtual TInt BannerMode(CWsScreenDevice& aDevice) = 0;			// the device takes the screen mode in effect; returns it
 	};
 
@@ -163,6 +163,12 @@ public:
 		Draw();
 		Move();
 		RDebug::Printf("PH: [etesianbanner] shown (%d)", iKind);
+		}
+	// the picture of the person has come
+	void Again()
+		{
+		if (iState == EDropping || iState == EStanding)
+			Draw();
 		}
 	void Hide()
 		{
@@ -316,7 +322,7 @@ private:
 		gc->DrawRect(TRect(0, iH - Max(1, Dp(1)), iScreen.iWidth, iH));
 		gc->SetBrushStyle(CGraphicsContext::ENullBrush);
 		const TInt x = Dp(11);
-		iOwner.BannerIcon(*gc, iKind, TRect(TPoint(x, (iH - iIcon) / 2), TSize(iIcon, iIcon)));
+		iOwner.BannerIcon(*gc, iKind, iId, TRect(TPoint(x, (iH - iIcon) / 2), TSize(iIcon, iIcon)), TRgb(0x12, 0x12, 0x12));
 		gc->SetBrushStyle(CGraphicsContext::ENullBrush);
 		gc->SetPenStyle(CGraphicsContext::ESolidPen);
 		if (iFont[0] && iFont[1])

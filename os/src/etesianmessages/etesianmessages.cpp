@@ -13,13 +13,14 @@
 #include <utf.h>
 #include "ettalks.h"
 #include "../etesiancontacts/etbook.h"
+#include "../etesiancontacts/etface.h"
 #include "../etesianhome/etview.h"
 #include "../etesianhome/etcall.h"
 #include "../etesianhome/etanswer.h"
 
 const TUint32 KMine = 0x1E8FC4, KTheirs = 0x303030, KFailed = 0xE0544A;
 
-class CEtMessagesView : public CEtView, public MEtTalks, public MEtBook, public MEtCaller
+class CEtMessagesView : public CEtView, public MEtTalks, public MEtBook, public MEtCaller, public MEtFaces
 	{
 public:
 	enum { KUid = 0xE7016B58 };
@@ -31,6 +32,7 @@ public:
 		delete iCall;
 		delete iAnswer;
 		delete iTalks;
+		delete iFaces;
 		delete iBook;
 		iBubbles.ResetAndDestroy();
 		iOffers.Close();
@@ -39,6 +41,7 @@ public:
 		{
 		StartL(aRect);
 		iBook = new (ELeave) CEtBook(*this);
+		iFaces = new (ELeave) CEtFaces(*iBook, *this);
 		TRAPD(r, iBook->OpenL());
 		if (r != KErrNone)
 			RDebug::Printf("PH: [etesianmessages] the contacts do not open: %d", r);
@@ -154,8 +157,16 @@ private:
 		Seen();
 		DrawNow();
 		}
+	void FaceReady()
+		{
+		iRoll->Stale();
+		if (iPage != ETalk)
+			DrawBand();
+		}
 	void BookChanged()
 		{
+		if (iFaces)
+			iFaces->Stale();
 		if (!iTalks || !iBook->Ready())
 			return;
 		iTalks->NamesChanged();
@@ -465,7 +476,8 @@ private:
 		{
 		Ground(aGc, aRow, aR);
 		const TPtrC who(aName.Length() ? TPtrC(aName) : TPtrC(aNumber));
-		Plate(aGc, TPoint(Sc(11), aR.iTl.iY + (aR.Height() - iPlate) / 2), aName.Length() ? TPtrC(aName) : TPtrC(_L("#")), EFalse);
+		Plate(aGc, TPoint(Sc(11), aR.iTl.iY + (aR.Height() - iPlate) / 2), aName.Length() ? TPtrC(aName) : TPtrC(_L("#")), EFalse,
+			aName.Length() ? iFaces->Face(KNullContactId, aNumber, iPlate) : NULL);
 		Text(aGc, EFRow, who, TRect(Sc(63), aR.iTl.iY + Sc(9), iW - Sc(11) - aEnd, aR.iTl.iY + Sc(30)), KRgbWhite);
 		}
 	void DrawList(CBitmapContext& aGc, const TRect& aStrip) const
@@ -665,6 +677,7 @@ private:
 
 	CEtTalks* iTalks = NULL;
 	CEtBook* iBook = NULL;
+	CEtFaces* iFaces = NULL;
 	CEtCall* iCall = NULL;
 	CEtAnswer* iAnswer = NULL;
 	TPage iPage = EList;

@@ -24,6 +24,7 @@
 #include <msvuids.h>
 #include <msvstore.h>
 #include <smut.h>
+#include <smuthdr.h>
 #include <txtrich.h>
 #include <aknutils.h>
 #include <calsession.h>
@@ -91,7 +92,7 @@ public:
 	TBool iAllDay = EFalse;
 	TBuf<64> iTitle;
 	TBuf<160> iText;
-	TBuf<100> iNumber;		// a missed call's
+	TBuf<100> iNumber;		// a missed call's and a text message's
 	HBufC* iBody = NULL;	// a message's whole text
 	TBool iSms = EFalse;	// a text message: the shell's own Messages knows no other kind
 private:
@@ -111,7 +112,7 @@ public:
 	virtual void EventsChanged() = 0;
 	virtual void EventsOpen(CEtEvent::TKind aKind, TInt aId) = 0;			// 0: several of them
 	virtual void EventsAsk(const CEtEvent& aEvent) = 0;		// a touch on an entry in edit mode
-	virtual void EventsIcon(CBitmapContext& aGc, CEtEvent::TKind aKind, const TRect& aR) const = 0;
+	virtual void EventsIcon(CBitmapContext& aGc, CEtEvent::TKind aKind, const TRect& aR, const CEtEvent* aOne) const = 0;		// aOne: the row is this one alone
 	};
 
 class CEtEvents : public CActive, public MMsvSessionObserver
@@ -218,6 +219,13 @@ public:
 
 	TBool Asking() const { return IsActive(); }			// the calls are on their way: EventsChanged follows
 	// what came since the last call of this. The first call only notes what is there
+	const CEtEvent* Entry(CEtEvent::TKind aKind, TInt aId) const
+		{
+		for (TInt i = 0; aId && i < iItems.Count(); i++)
+			if (iItems[i]->iKind == aKind && iItems[i]->iId == aId)
+				return iItems[i];
+		return NULL;
+		}
 	TBool TakeNew(CEtEvent::TKind& aKind, TInt& aId, TDes& aTitle, TDes& aText)
 		{
 		TBool any = EFalse;
@@ -469,7 +477,7 @@ private:
 				continue;
 			e->iSms = t.iMtm == KUidMsgTypeSMS;
 			// the index has only the beginning. A message without a text of its own (pictures) shows what the index says
-			TRAPD(r, e->iBody = BodyL(aFolder.Session(), t.Id()));
+			TRAPD(r, e->iBody = BodyL(aFolder.Session(), t.Id(), e->iSms, e->iNumber));
 			if (r != KErrNone || !e->iBody || !e->iBody->Length())
 				{
 				delete e->iBody;
@@ -481,7 +489,7 @@ private:
 			}
 		CleanupStack::PopAndDestroy(sel);
 		}
-	static HBufC* BodyL(CMsvSession& aSession, TMsvId aId)
+	static HBufC* BodyL(CMsvSession& aSession, TMsvId aId, TBool aSms, TDes& aFrom)
 		{
 		CMsvEntry* const e = aSession.GetEntryL(aId);
 		CleanupStack::PushL(e);
@@ -497,6 +505,8 @@ private:
 			CRichText* const body = CRichText::NewL(para, letters);
 			CleanupStack::PushL(body);
 			store->RestoreBodyTextL(*body);
+			if (aSms)
+				TRAP_IGNORE(FromL(*store, aFrom));
 			const TInt n = body->DocumentLength();
 			text = HBufC::NewL(n);
 			TPtr p(text->Des());
@@ -510,6 +520,21 @@ private:
 			}
 		CleanupStack::PopAndDestroy(2, e);
 		return text;
+		}
+
+	static void FromL(CMsvStore& aStore, TDes& aFrom)
+		{
+		CParaFormatLayer* const para = CParaFormatLayer::NewL();
+		CleanupStack::PushL(para);
+		CCharFormatLayer* const letters = CCharFormatLayer::NewL();
+		CleanupStack::PushL(letters);
+		CRichText* const body = CRichText::NewL(para, letters);		// the header reads its text into this
+		CleanupStack::PushL(body);
+		CSmsHeader* const h = CSmsHeader::NewL(CSmsPDU::ESmsDeliver, *body);
+		CleanupStack::PushL(h);
+		h->RestoreL(aStore);
+		aFrom = h->FromAddress().Left(aFrom.MaxLength());
+		CleanupStack::PopAndDestroy(4, para);
 		}
 
 	void ReadCalendarL()
@@ -851,7 +876,7 @@ private:
 			}
 		const TInt icon = Dp(44), left = r.iTl.iX + TextLeft(aRow.iNested);
 		if (!aRow.iNested)
-			iOwner.EventsIcon(aGc, (CEtEvent::TKind)aRow.iKind, TRect(TPoint(r.iTl.iX, r.iTl.iY + Dp(9)), TSize(icon, icon)));
+			iOwner.EventsIcon(aGc, (CEtEvent::TKind)aRow.iKind, TRect(TPoint(r.iTl.iX, r.iTl.iY + Dp(9)), TSize(icon, icon)), aRow.iType == EItem ? iItems[aRow.iItem] : NULL);
 		TBuf<64> title;
 		TBuf<160> text;
 		TBuf<24> meta;

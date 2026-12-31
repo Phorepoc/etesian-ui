@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // etesiancontacts.cpp -- Etesian Contacts: the people of the phone in the look of the design language, one custom-drawn window.
-//   * the list: a search field, a rule with the letter above each group, the initials on a lit plate, the name; the right edge jumps by letter;
+//   * the list: a search field, a rule with the letter above each group, the picture or the initials on a lit plate, the name; the right edge jumps by letter;
 //   * a person: the name, the numbers (a touch calls, the sign beside it writes a message), e-mail, web page, address, dates, note;
 //   * the editor: first and last name, company, numbers, e-mail, web page, note;
 //   * a message to a number, sent from here.
@@ -10,11 +10,12 @@
 #include <apgcli.h>
 #include <badesca.h>
 #include "etbook.h"
+#include "etface.h"
 #include "../etesianhome/etview.h"
 #include "../etesianhome/etcall.h"
 #include "../etesianhome/etanswer.h"
 
-class CEtContactsView : public CEtView, public MEtBook, public MEtCaller
+class CEtContactsView : public CEtView, public MEtBook, public MEtCaller, public MEtFaces
 	{
 public:
 	enum { KUid = 0xE7016B57 };
@@ -25,6 +26,7 @@ public:
 		{
 		delete iCall;
 		delete iAnswer;
+		delete iFaces;
 		delete iBook;
 		delete iTexts;
 		iLines.ResetAndDestroy();
@@ -34,6 +36,7 @@ public:
 		{
 		StartL(aRect);
 		iBook = new (ELeave) CEtBook(*this);
+		iFaces = new (ELeave) CEtFaces(*iBook, *this);
 		TRAP(iError, iBook->OpenL());
 		if (iError != KErrNone)
 			RDebug::Printf("PH: [etesiancontacts] the contacts do not open: %d", iError);
@@ -73,8 +76,16 @@ private:
 
 	// ---- the list -------------------------------------------------------------------------------------------------------------------------------------------
 	struct TRow { TInt iY; TInt iAt; TText iLetter; };		// iAt: the place in the book; -1 = the rule with a letter
+	void FaceReady()
+		{
+		iRoll->Stale();
+		if (iPage == EList || iPage == ECard)
+			DrawBand();
+		}
 	void BookChanged()
 		{
+		if (iFaces)
+			iFaces->Stale();
 		MakeRows();
 		if (iPage == ECard && !iOwnChange)
 			{
@@ -446,9 +457,10 @@ private:
 				continue;
 				}
 			TBool named = EFalse;
-			TRAP_IGNORE(named = iBook->NameL(w.iAt, name));
+			TContactItemId id = KNullContactId;
+			TRAP_IGNORE(named = iBook->NameL(w.iAt, name); id = iBook->IdL(w.iAt));
 			Ground(aGc, i, TRect(0, y, iW, y + h));
-			Plate(aGc, TPoint(Sc(11), y + (h - iPlate) / 2), name, EFalse);
+			Plate(aGc, TPoint(Sc(11), y + (h - iPlate) / 2), name, EFalse, iFaces->Face(id, KNullDesC, iPlate));
 			Text(aGc, EFRow, named ? (const TDesC&)name : (const TDesC&)KNoName, TRect(Sc(11) + iPlate + Sc(12), y, iW - Sc(28), y + h), named ? KRgbWhite : EtRgb(KEtFaint));
 			}
 		}
@@ -458,7 +470,7 @@ private:
 	void DrawCard(CBitmapContext& aGc) const
 		{
 		const TInt y = Band().iTl.iY + Sc(8) - iScroll, x = Sc(11) + iBigPlate + Sc(14);
-		Plate(aGc, TPoint(Sc(11), y), iName, ETrue);
+		Plate(aGc, TPoint(Sc(11), y), iName, ETrue, iFaces->Face(iId, KNullDesC, iBigPlate));
 		const TInt lines = iCompany.Length() ? Sc(20) : 0, nh = Sc(34), top = y + (iBigPlate - nh - lines) / 2;
 		Text(aGc, EFName, iName.Length() ? (const TDesC&)iName : (const TDesC&)KNoName, TRect(x, top, iW - Sc(11), top + nh), KRgbWhite);
 		if (lines)
@@ -679,6 +691,7 @@ private:
 	static const TLitC<9> KNoName;
 
 	CEtBook* iBook = NULL;
+	CEtFaces* iFaces = NULL;
 	CEtCall* iCall = NULL;
 	CEtAnswer* iAnswer = NULL;
 

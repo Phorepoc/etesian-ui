@@ -312,8 +312,14 @@ protected:
 		if (last > 0 && last + 1 < aName.Length() && TChar(aName[0]).IsAlpha())
 			aOut.Append(User::UpperCase(aName[last + 1]));
 		}
-	void Plate(CBitmapContext& aGc, const TPoint& aAt, const TDesC& aName, TBool aBig) const
+	// a person: the picture if there is one, else the initials on a lit plate
+	void Plate(CBitmapContext& aGc, const TPoint& aAt, const TDesC& aName, TBool aBig, const CFbsBitmap* aFace = NULL) const
 		{
+		if (aFace)
+			{
+			aGc.BitBltMasked(aAt, aFace, TRect(TPoint(0, 0), aFace->SizeInPixels()), aBig ? &iBigMask : &iPlateMask, ETrue);
+			return;
+			}
 		const CFbsBitmap& b = aBig ? iBigBmp : iPlateBmp;
 		const TSize s = b.SizeInPixels();
 		aGc.BitBltMasked(aAt, &b, TRect(TPoint(0, 0), s), aBig ? &iBigMask : &iPlateMask, ETrue);

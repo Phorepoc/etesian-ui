@@ -47,6 +47,12 @@ public:
 		iOrder.Close();
 		delete iDb;
 		}
+	// without the list: for a number and a picture now and then
+	void OpenQuietL()
+		{
+		if (!iDb)
+			iDb = CContactDatabase::OpenL();
+		}
 	void OpenL()
 		{
 		TRAPD(r, iDb = CContactDatabase::OpenL());
@@ -167,17 +173,47 @@ public:
 		return aId;
 		}
 	void DeleteL(TContactItemId aId) { iDb->DeleteContactL(aId); }
-	// the name of the person with this number, or nothing; the last digits decide
-	void WhoL(const TDesC& aNumber, TDes& aName)
+	// the small picture of a person, or NULL, and the file it was made from, which may be gone. The caller owns the data
+	HBufC8* PictureL(TContactItemId aId, TDes& aFile)
 		{
+		static const TInt32 KFileField = 0x101F8841;		// the stock Phonebook's field for the file (KUidContactFieldCodImageValue of its private header)
+		aFile.Zero();
+		CContactItem* const item = iDb->ReadContactLC(aId);
+		const CContactItemFieldSet& set = item->CardFields();
+		HBufC8* data = NULL;
+		for (TInt i = 0; i < set.Count(); i++)
+			{
+			const CContactItemField& f = set[i];
+			if (f.ContentType().ContainsFieldType(TUid::Uid(KFileField)))
+				{
+				const TPtrC t = Text(f);
+				if (t.Length() <= aFile.MaxLength())
+					aFile = t;
+				}
+			else if (!data && f.StorageType() == KStorageTypeStore && f.ContentType().ContainsFieldType(KUidContactFieldPicture) && f.StoreStorage()->Thing() && f.StoreStorage()->Thing()->Length())
+				{
+				data = f.StoreStorage()->Thing()->AllocL();
+				CleanupStack::PushL(data);
+				}
+			}
+		if (data)
+			CleanupStack::Pop(data);
+		CleanupStack::PopAndDestroy(item);
+		return data;
+		}
+	// the person with this number and the name, or KNullContactId and nothing; the last digits decide
+	TContactItemId WhoL(const TDesC& aNumber, TDes& aName)
+		{
+		TContactItemId who = KNullContactId;
 		aName.Zero();
 		if (!iDb || aNumber.Length() < 3)
-			return;
+			return who;
 		CContactIdArray* const ids = iDb->MatchPhoneNumberL(aNumber, 8);
 		CleanupStack::PushL(ids);
 		if (ids->Count())
 			{
-			CContactItem* const item = iDb->ReadContactLC((*ids)[0]);
+			who = (*ids)[0];
+			CContactItem* const item = iDb->ReadContactLC(who);
 			const CContactItemFieldSet& set = item->CardFields();
 			static const TInt32 part[] = { KUidContactFieldGivenNameValue, KUidContactFieldFamilyNameValue, KUidContactFieldCompanyNameValue };
 			for (TInt i = 0; i < 3 && !(i == 2 && aName.Length()); i++)
@@ -189,6 +225,7 @@ public:
 			CleanupStack::PopAndDestroy(item);
 			}
 		CleanupStack::PopAndDestroy(ids);
+		return who;
 		}
 
 	// a word of the name begins with what is searched for

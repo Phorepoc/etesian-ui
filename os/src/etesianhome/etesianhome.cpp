@@ -78,6 +78,7 @@
 #include "etbanner.h"
 #include "etstandby.h"
 #include "ethand.h"
+#include "../etesiancontacts/etface.h"
 
 const TUint32 KEtesianPhoneUid = 0xE7016B53;		// the dialler of this package
 const TUid KEtesianHomeUid = { 0xE7016B50 };
@@ -287,10 +288,11 @@ class MEtStatusActions
 public:
 	virtual void StatusLock() = 0;
 	virtual void NewEvent(CEtEvent::TKind aKind, TInt aId, const TDesC& aTitle, const TDesC& aText, TInt aIcon) = 0;
+	virtual void FaceCome() = 0;					// a person's picture is there now
 	virtual void MusicChanged() = 0;
 	};
 
-class CEtHomeContainer : public CCoeControl, public MEtSignalObserver, private MPheLiveViewObserver, private MEtStatusMenu, private MEtEventsOwner, private MEtWidgetsOwner, private MEtSheet, private MEikEdwinObserver, private MEtNews, private MEtWeather, private MEtCallBar, private MEtRolled, private MApaAppListServObserver
+class CEtHomeContainer : public CCoeControl, public MEtSignalObserver, private MPheLiveViewObserver, private MEtStatusMenu, private MEtEventsOwner, private MEtBook, private MEtFaces, private MEtWidgetsOwner, private MEtSheet, private MEikEdwinObserver, private MEtNews, private MEtWeather, private MEtCallBar, private MEtRolled, private MApaAppListServObserver
 	{
 public:
 	CEtHomeContainer() { for (TInt i = 0; i < EFCount; i++) iF[i] = NULL; }
@@ -315,6 +317,8 @@ public:
 		delete iSheet;
 		delete iField;
 		delete iEv;
+		delete iFaces;
+		delete iBook;
 		delete iShapes;
 		delete iIdle;
 		FreeStrip();
@@ -361,6 +365,8 @@ public:
 		iSheet = new (ELeave) CEtSheet(*this, *iShapes);
 		iWeather = CEtWeather::NewL(*this);
 		iAnswer = new (ELeave) CEtAnswer;
+		iBook = new (ELeave) CEtBook(*this);			// opened when the first message or call comes
+		iFaces = new (ELeave) CEtFaces(*iBook, *this);
 		iEv = CEtEvents::NewL(*this, *iShapes);
 		iWidgets = new (ELeave) CEtWidgets(*this, *iShapes, *iEv, *iWeather, *iMusic);
 		LayEvents();
@@ -2747,10 +2753,20 @@ public:
 	TInt LockCardCount() const { return iEv->CardCount(); }
 	TInt LockCount(TInt aKind) const { return iEv->Count(aKind); }
 	void LockCard(TInt aI, TDes& aTitle, TDes& aSub) const { iEv->Card(aI, aTitle, aSub); }
-	void LockCardIcon(CBitmapContext& gc, TInt aI, const TRect& aR) const { EventsIcon(gc, iEv->CardKind(aI), aR); }
+	void LockCardIcon(CBitmapContext& gc, TInt aI, const TRect& aR) const { EventsIcon(gc, iEv->CardKind(aI), aR, NULL); }
 	void LockNext(TDes& aText) const { iEv->Next(aText); }
+	void BookChanged() {}
+	void BannerIcon(CBitmapContext& gc, CEtEvent::TKind aKind, TInt aId, const TRect& aR, TRgb aGround) const { EventsIcon(gc, aKind, aR, iEv->Entry(aKind, aId), aGround); }
+	void FaceReady()
+		{
+		if (iStatusAct)
+			iStatusAct->FaceCome();
+		if (iPage == EPageEvents && iShown)
+			DrawNow();
+		}
 	void RefreshEvents()
 		{
+		iFaces->Stale();
 		iEv->Refresh();
 		if ((iPage == EPageEvents || (iPage == EPageWidgets && iWidgets->Has(CEtWidgets::EWeather))) && iShown)
 			iWeather->Refresh();
@@ -2948,11 +2964,38 @@ public:
 		else
 			LaunchUid(aKind == CEtEvent::ECalendar ? KCalendarAppUid : KMessagesAppUid);
 		}
-	void EventsIcon(CBitmapContext& gc, CEtEvent::TKind aKind, const TRect& aR) const
+	// the application an entry belongs to: text messages to the shell's own one, where it is there
+	const CEtApp* EventsApp(CEtEvent::TKind aKind, const CEtEvent* aOne) const
 		{
+		if (aKind == CEtEvent::EMissed)
+			return FindApp(KLogsAppUid);
+		const CEtApp* const own = aKind == CEtEvent::EMessage && (!aOne || aOne->iSms) ? FindApp(KEtesianMessagesUid) : NULL;
+		return own ? own : FindApp(KMessagesAppUid);
+		}
+	void EventsIcon(CBitmapContext& gc, CEtEvent::TKind aKind, const TRect& aR, const CEtEvent* aOne) const { EventsIcon(gc, aKind, aR, aOne, Rgb(KColBg)); }
+	void EventsIcon(CBitmapContext& gc, CEtEvent::TKind aKind, const TRect& aR, const CEtEvent* aOne, TRgb aGround) const
+		{
+		// a person with a picture: the picture, the application small on its corner with a rim of the ground between them
+		const TInt side = iEvSize * 94 / 100;
+		const CFbsBitmap* const face = aOne && aOne->iNumber.Length() ? iFaces->Face(KNullContactId, aOne->iNumber, side) : NULL;
+		const CFbsBitmap* const cut = face ? iShapes->SquircleMask(side) : NULL;
+		if (cut)
+			{
+			gc.SetBrushStyle(CGraphicsContext::ENullBrush);
+			gc.BitBltMasked(aR.iTl, face, TRect(TPoint(0, 0), TSize(side, side)), cut, ETrue);
+			const TInt small = iEvSize * 42 / 100, rim = Max(1, iEvSize * 35 / 1000);
+			const TRect at(TPoint(aR.iTl.iX + iEvSize - small, aR.iTl.iY + iEvSize - small), TSize(small, small));
+			TRect round(at);
+			round.Grow(rim, rim);
+			iShapes->Squircle(gc, round, 0, aGround);
+			const CEtApp* const from = EventsApp(aKind, aOne);
+			if (from)
+				DrawIcon(gc, *from, at, 100);
+			return;
+			}
 		// a lit 44 dp squircle with the application's icon
 		gc.SetBrushStyle(CGraphicsContext::ENullBrush);
-		const CEtApp* const app = FindApp(aKind == CEtEvent::EMissed ? KLogsAppUid : KMessagesAppUid);
+		const CEtApp* const app = EventsApp(aKind, aOne);
 		const TBool wrap = !app || Wrap(*app);
 		if (wrap)
 			gc.BitBltMasked(aR.iTl, &iEvTile, TRect(TPoint(0, 0), TSize(iEvSize, iEvSize)), &iEvMask, ETrue);
@@ -4480,6 +4523,8 @@ private:
 	TBuf<64> iAskName;
 	TBool iPlacing = EFalse;			// the field asks for the weather's place
 	CEtEvents* iEv = NULL;
+	CEtBook* iBook = NULL;
+	CEtFaces* iFaces = NULL;
 	CEtWidgets* iWidgets = NULL;
 	enum { EMost = 8 };
 	TUid iMost[EMost] = {}, iMostOf[EMost] = {};		// the most used applications; whose pictures are in iMostBmp
@@ -5911,7 +5956,8 @@ public:
 			iBanner->Show(aKind, aId, aTitle, aText, aIcon);
 		}
 	void BannerTouched(CEtEvent::TKind aKind, TInt aId) { if (iView) iView->EventsOpen(aKind, aId); }
-	void BannerIcon(CBitmapContext& aGc, CEtEvent::TKind aKind, const TRect& aR) { if (iView) iView->EventsIcon(aGc, aKind, aR); }
+	void BannerIcon(CBitmapContext& aGc, CEtEvent::TKind aKind, TInt aId, const TRect& aR, TRgb aGround) { if (iView) iView->BannerIcon(aGc, aKind, aId, aR, aGround); }
+	void FaceCome() { if (iBanner) iBanner->Again(); }
 	TInt BannerMode(CWsScreenDevice& aDevice)
 		{
 		UseNativeMode(aDevice);

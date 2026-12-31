@@ -303,6 +303,8 @@ static void PeopleL(TInt aCount)
 			AddFieldL(*c, KUidContactFieldCompanyName, KUidContactFieldVCardMapORG, KNullUid, _L("Harbour Works"));
 		t.Format(_L("+44 20 7946 %04d"), i);
 		AddFieldL(*c, KUidContactFieldPhoneNumber, KUidContactFieldVCardMapTEL, KUidContactFieldVCardMapCELL, t);
+		if (i < 2)			// the sender of the simulated modem's text messages, and the number the tests let call
+			AddFieldL(*c, KUidContactFieldPhoneNumber, KUidContactFieldVCardMapTEL, KUidContactFieldVCardMapHOME, i ? TPtrC(_L("5551234")) : TPtrC(_L("+358410121112")));
 		if (i % 2)
 			{
 			t.Format(_L("020 7946 9%03d"), i);
@@ -320,6 +322,56 @@ static void PeopleL(TInt aCount)
 		}
 	RDebug::Printf("PH: [eteventstest] %d people in %u ms, %d in the phone", aCount, User::NTickCount() - t0, db->CountL());
 	CleanupStack::PopAndDestroy(db);
+	}
+
+// "faces": two people of three get a picture out of C:\\face1.jpg, face2.jpg ... in turn, every fourth of them with the name of the file as well, as the stock
+// Phonebook writes it
+static void FacesL(RFs& aFs)
+	{
+	CContactDatabase* const db = CContactDatabase::OpenL();
+	CleanupStack::PushL(db);
+	const CContactIdArray* const all = db->SortedItemsL();		// the engine's own
+	TInt files = 0, done = 0;
+	TFileName name;
+	TEntry e;
+	do
+		{
+		files++;
+		name.Format(_L("C:\\face%d.jpg"), files);
+		}
+	while (aFs.Entry(name, e) == KErrNone);
+	files--;
+	if (!files)
+		User::Leave(KErrNotFound);
+	CContactIdArray* const ids = CContactIdArray::NewLC(all);
+	for (TInt i = 0; i < ids->Count(); i++)
+		{
+		if (i % 3 == 2)
+			continue;
+		name.Format(_L("C:\\face%d.jpg"), 1 + done % files);
+		RFile f;
+		User::LeaveIfError(f.Open(aFs, name, EFileRead));
+		CleanupClosePushL(f);
+		TInt size = 0;
+		User::LeaveIfError(f.Size(size));
+		HBufC8* const data = HBufC8::NewLC(size);
+		TPtr8 to(data->Des());
+		User::LeaveIfError(f.Read(to));
+		CContactItem* const c = db->OpenContactL((*ids)[i]);
+		CleanupStack::PushL(c);
+		CContactItemField* const p = CContactItemField::NewLC(KStorageTypeStore, KUidContactFieldPicture);
+		p->SetMapping(KUidContactFieldVCardMapPHOTO);
+		p->StoreStorage()->SetThingL(*data);
+		c->AddFieldL(*p);
+		CleanupStack::Pop(p);
+		if (done % 4 == 0)
+			AddFieldL(*c, TUid::Uid(0x101F8841), KUidContactFieldVCardMapNotRequired, KNullUid, name);
+		db->CommitContactL(*c);
+		CleanupStack::PopAndDestroy(3, &f);
+		done++;
+		}
+	RDebug::Printf("PH: [eteventstest] %d pictures from %d files, %d people", done, files, ids->Count());
+	CleanupStack::PopAndDestroy(2, db);
 	}
 
 // "log": what the log engine finds with each filter ("logadd" stores one missed call before that)
@@ -463,6 +515,13 @@ static void MainL()
 		if (l.Val(n) != KErrNone)
 			n = 44;
 		PeopleL(n);
+		CleanupStack::PopAndDestroy(2, as);
+		return;
+		}
+	if (arg.FindF(_L("faces")) >= 0)
+		{
+		TRAPD(r, FacesL(fs));
+		RDebug::Printf("PH: [eteventstest] faces: %d", r);
 		CleanupStack::PopAndDestroy(2, as);
 		return;
 		}
