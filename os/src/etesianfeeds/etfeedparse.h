@@ -85,6 +85,13 @@ public:
 	virtual bool Item(const TItem& aItem) = 0;			// false: no more of them
 	};
 
+// what List() finds, one after another
+class MFeeds
+	{
+public:
+	virtual bool Feed(const TText<500>& aUrl, const TText<200>& aTitle) = 0;			// false: no more of them
+	};
+
 struct TName
 	{
 	const char* name;
@@ -568,6 +575,56 @@ public:
 		return false;
 		}
 	// an address as a page writes it, seen from the page's own
+	// a list of feeds as readers give it away (OPML): how many are in it, -1 when the text is no such list
+	int List(const char* aText, int aLength, MFeeds& aFeeds)
+		{
+		oneByte = false;
+		const char* const e = aText + aLength;
+		bool list = false;
+		int n = 0;
+		for (const char* p = aText; p < e;)
+			{
+			if (*p != '<')
+				{
+				p++;
+				continue;
+				}
+			if (TPiece(p, e).Starts("<!--"))
+				{
+				const char* const x = TPiece(p + 4, e).Find("-->");
+				if (!x)
+					break;
+				p = x + 3;
+				continue;
+				}
+			TPiece name, attributes, value;
+			bool empty = false;
+			const char* const after = Tag(p, e, name, attributes, empty);
+			if (!after)
+				break;
+			p = after;
+			if (name.Is("?xml"))
+				Encoding(attributes);
+			else if (name.Is("opml"))
+				list = true;
+			else if (!list && !name.Starts("!") && !name.Starts("?"))
+				return -1;
+			else if (name.Is("outline") && Attribute(attributes, "xmlUrl", value))
+				{
+				TText<500> url;
+				TText<200> title;
+				Raw(value, url);
+				if (!IsWeb(url.s, url.n))
+					continue;
+				if (Attribute(attributes, "title", value) || Attribute(attributes, "text", value))
+					Plain(value, title);
+				n++;
+				if (!aFeeds.Feed(url, title))
+					break;
+				}
+			}
+		return list ? n : -1;
+		}
 	static bool Resolve(const char* aBase, const TText<500>& aTo, TText<500>& aOut)
 		{
 		aOut.Clear();

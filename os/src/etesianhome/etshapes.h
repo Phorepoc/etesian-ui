@@ -60,6 +60,14 @@ public:
 			Blit(aGc, aR.iTl, *m, TRect(TPoint(0, 0), m->iMask.SizeInPixels()));
 		}
 
+	// the way round of the refresh sign, in the square aR: a circle of two fifths of its side, open on the right above the middle, with round ends
+	void Turn(CBitmapContext& aGc, const TRect& aR, TInt aWidth, TRgb aColour)
+		{
+		const CMask* const m = Mask(ETurn, aR.Width(), aR.Width(), aWidth, aColour);
+		if (m)
+			Blit(aGc, aR.iTl, *m, TRect(TPoint(0, 0), m->iMask.SizeInPixels()));
+		}
+
 	// a line with round ends
 	void Line(CBitmapContext& aGc, const TPoint& aFrom, const TPoint& aTo, TInt aWidth, TRgb aColour)
 		{
@@ -70,7 +78,7 @@ public:
 		}
 
 private:
-	enum TKind { ECorners, ESquircle, ELine, EStar };
+	enum TKind { ECorners, ESquircle, ELine, EStar, ETurn };
 	class CMask : public CBase
 		{
 	public:
@@ -91,6 +99,21 @@ private:
 			{
 		case ECorners:			// a circle: the four corners side by side
 			return Root((aX - aM.iA) * (aX - aM.iA) + (aY - aM.iA) * (aY - aM.iA)) - aM.iA;
+		case ETurn:
+			{
+			// the opening lies between these two directions, clockwise from 27 degrees above to 20 degrees below the horizontal
+			static const TReal ax = 0.891, ay = -0.454, bx = 0.940, by = 0.342;
+			const TReal x = aX - aM.iA / 2.0, y = aY - aM.iA / 2.0, r = aM.iA / 5.0;
+			TReal d;
+			if (ax * y - ay * x > 0 && x * by - y * bx > 0)
+				{
+				const TReal da = Root((x - r * ax) * (x - r * ax) + (y - r * ay) * (y - r * ay)), db = Root((x - r * bx) * (x - r * bx) + (y - r * by) * (y - r * by));
+				d = da < db ? da : db;
+				}
+			else
+				d = Abs(Root(x * x + y * y) - r);
+			return d - aM.iWidth / 2.0;
+			}
 		case EStar:
 			{
 			// the corners around the middle: points at 38 % of the side, notches at 17 %; 3 % more all around rounds the points
@@ -146,7 +169,7 @@ private:
 		m->iB = aB;
 		m->iWidth = aWidth;
 		m->iColour = aColour;
-		const TSize s = aKind == ECorners ? TSize(2 * aA, 2 * aA) : (aKind == ESquircle || aKind == EStar ? TSize(aA, aB) : TSize((aA < 0 ? -aA : aA) + 2 * aWidth, (aB < 0 ? -aB : aB) + 2 * aWidth));
+		const TSize s = aKind == ECorners ? TSize(2 * aA, 2 * aA) : (aKind == ESquircle || aKind == EStar || aKind == ETurn ? TSize(aA, aB) : TSize((aA < 0 ? -aA : aA) + 2 * aWidth, (aB < 0 ? -aB : aB) + 2 * aWidth));
 		if (s.iWidth <= 0 || s.iHeight <= 0)
 			User::Leave(KErrArgument);
 		User::LeaveIfError(m->iBmp.Create(s, EColor16MU));
@@ -173,7 +196,7 @@ private:
 					continue;
 					}
 				TReal d = Distance(*m, x + 0.5, y + 0.5);
-				if (aWidth && aKind != ELine)
+				if (aWidth && aKind != ELine && aKind != ETurn)
 					d = Abs(d + aWidth / 2.0) - aWidth / 2.0;		// the ring of that width inside the edge
 				const TReal cover = 0.5 - d;
 				a[y * strideM + x] = (TUint8)(cover <= 0 ? 0 : (cover >= 1 ? 255 : (TInt)(cover * 255 + 0.5)));

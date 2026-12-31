@@ -31,6 +31,7 @@ public:
 		{
 		delete iCall;
 		delete iAnswer;
+		delete iGiven;
 		delete iTalks;
 		delete iFaces;
 		delete iBook;
@@ -52,8 +53,24 @@ public:
 		ActivateL();
 		}
 	// the shell shows a conversation
+	// a number: the conversation with it; "text:" and a text: a new message that begins with it, the person is still to be chosen
 	void AskedL(const TDesC8& aNumber)
 		{
+		_LIT8(KText, "text:");
+		if (aNumber.Left(KText().Length()) == KText)
+			{
+			HBufC* const text = CnvUtfConverter::ConvertToUnicodeFromUtf8L(aNumber.Mid(KText().Length()));
+			if (text->Length() > KLongest)
+				text->Des().SetLength(KLongest);
+			CleanupStack::PushL(text);
+			NewL();
+			CleanupStack::Pop(text);
+			delete iGiven;
+			iGiven = text;
+			return;
+			}
+		delete iGiven;
+		iGiven = NULL;
 		TBuf<48> number;
 		CnvUtfConverter::ConvertToUnicodeFromUtf8(number, aNumber.Left(48));
 		TBuf<64> name;
@@ -99,6 +116,11 @@ private:
 		Still();
 		if (iPage == EList && aPage != EList)
 			iListAt = iScroll;
+		if (iPage == ENew && aPage == EList)
+			{
+			delete iGiven;
+			iGiven = NULL;
+			}
 		CloseField();
 		iWriting = EFalse;
 		iGrow = 0;
@@ -286,7 +308,13 @@ private:
 		if (iWriting)
 			return;
 		iWriting = ETrue;
-		OpenFieldL(KNullDesC, KLongest, EAknEditorTextCase);
+		OpenFieldL(iGiven ? TPtrC(*iGiven) : TPtrC(), KLongest, EAknEditorTextCase);
+		if (iGiven)
+			{
+			delete iGiven;
+			iGiven = NULL;
+			FieldChanged();			// as many lines as it needs
+			}
 		DrawNow();
 		}
 	void Send()
@@ -518,7 +546,7 @@ private:
 			if (fresh)
 				{
 				const TInt s = Sc(9);
-				iShapes->Fill(aGc, TRect(TPoint(iW - Sc(12) - s, r.iTl.iY + Sc(35)), TSize(s, s)), s / 2, EtRgb(KEtAccent));
+				iShapes->Squircle(aGc, TRect(TPoint(iW - Sc(12) - s, r.iTl.iY + Sc(35)), TSize(s, s)), 0, EtRgb(KEtAccent));
 				}
 			}
 		}
@@ -680,6 +708,7 @@ private:
 	CEtFaces* iFaces = NULL;
 	CEtCall* iCall = NULL;
 	CEtAnswer* iAnswer = NULL;
+	HBufC* iGiven = NULL;			// the beginning of the next new message, from another program
 	TPage iPage = EList;
 	TInt iListAt = 0, iError = KErrNone;
 	TBuf<48> iNumber, iPicked;

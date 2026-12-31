@@ -190,6 +190,32 @@ int main()
 	Is("no date", At("yesterday"), 0);
 	Is("no month", At("2024-13-01"), 0);
 	Is("nothing", At(""), 0);
+	// lists of feeds
+		{
+		class CList : public MFeeds
+			{
+		public:
+			bool Feed(const TText<500>& aUrl, const TText<200>& aTitle)
+				{
+				all += std::string(aUrl.s, aUrl.n) + "=" + std::string(aTitle.s, aTitle.n) + ";";
+				return true;
+				}
+			std::string all;
+			};
+		TParser* const o = new TParser;
+		CList l, none;
+		const std::string opml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!-- made by a reader --><opml version=\"2.0\"><head><title>Mine</title></head><body><outline text=\"News\">"
+			"<outline type=\"rss\" text=\"A &amp; B\" xmlUrl=\"https://a.example/feed?x=1&amp;y=2\" htmlUrl=\"https://a.example\"/></outline>"
+			"<outline title='Title &lt;3' text='Text' xmlurl='http://b.example/rss'></outline><outline text=\"no address\"/><outline text=\"x\" xmlUrl=\"file:///c/x\"/></body></opml>";
+		Is("list, how many", o->List(opml.data(), (int)opml.size(), l), 2);
+		Is("list", l.all.c_str(), "https://a.example/feed?x=1&y=2=A & B;http://b.example/rss=Title <3;");
+		Is("a feed is no list", o->List(rss.data(), (int)rss.size(), none), -1);
+		Is("nor is a page", o->List("<html><outline xmlUrl='http://x'/>", 35, none), -1);
+		Is("nor nothing", o->List("", 0, none), -1);
+		for (size_t n = 0; n < opml.size(); n++)
+			o->List(opml.data(), (int)n, none);
+		delete o;
+		}
 	// cut off anywhere, and with every byte changed: no crash, no endless loop
 	for (size_t n = 0; n < rss.size(); n++)
 		{

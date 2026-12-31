@@ -64,6 +64,13 @@ public:
 		iHave = iFs.Entry(KEtFindList, e) == KErrNone && e.iSize > 0;
 		}
 	TBool Have() const { return iHave; }
+	TInt Days() const			// how old the list is
+		{
+		TEntry e;
+		TTime now;
+		now.UniversalTime();
+		return iFs.Entry(KEtFindList, e) == KErrNone && now > e.iModified ? now.DaysFrom(e.iModified).Int() : 0;
+		}
 	TState State() const { return iState; }
 	TBool Loading() const { return iState == EFetch || iState == EUnpack || iState == ERead; }
 	TInt Error() const { return iError; }			// of the last loading

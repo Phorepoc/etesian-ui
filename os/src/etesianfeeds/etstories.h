@@ -60,7 +60,7 @@ public:
 	virtual void FeedAdded(TInt aError, TInt aFeed) = 0;		// what became of Add()
 	};
 
-class CEtStories : public CActive, public EtFeed::MItems
+class CEtStories : public CActive, public EtFeed::MItems, public EtFeed::MFeeds
 	{
 public:
 	enum { KKeep = 100, KLongestUrl = 480 };
@@ -222,6 +222,39 @@ public:
 		const TInt r = Fetch(*iAdding);
 		if (r != KErrNone)
 			User::Leave(r);
+		}
+	// the feeds of a list (OPML) that are not followed yet, how many: leaves with KErrNotSupported when the file is no such list
+	TInt ImportL(const TDesC& aFile)
+		{
+		RFile file;
+		User::LeaveIfError(file.Open(iFs, aFile, EFileRead | EFileShareReadersOnly));
+		CleanupClosePushL(file);
+		TInt size = 0;
+		User::LeaveIfError(file.Size(size));
+		if (size > KMostBytes)
+			User::Leave(KErrTooBig);
+		HBufC8* const text = HBufC8::NewLC(size);
+		TPtr8 to(text->Des());
+		User::LeaveIfError(file.Read(to));
+		if (!iParser)
+			iParser = new (ELeave) EtFeed::TParser;
+		const TInt before = iFeeds.Count();
+		iTakeError = KErrNone;
+		const TInt n = iParser->List((const char*)text->Ptr(), text->Length(), *this);
+		CleanupStack::PopAndDestroy(2, &file);
+		const TInt added = iFeeds.Count() - before;
+		RDebug::Printf("PH: [etesianfeeds] a list of %d feeds, %d new: %d", n, added, iTakeError);
+		if (added)
+			{
+			iNew = ETrue;
+			Save();
+			Refresh(EAsked);
+			iOwner.StoriesChanged();
+			}
+		User::LeaveIfError(iTakeError);
+		if (n < 0)
+			User::Leave(KErrNotSupported);
+		return added;
 		}
 	void Stop()
 		{
@@ -523,6 +556,30 @@ private:
 					Drop(i--);
 		RDebug::Printf("PH: [etesianfeeds] %d stories in the feed, %d in all", iTaken, iStories.Count());
 		User::LeaveIfError(iTakeError);
+		}
+	bool Feed(const EtFeed::TText<500>& aUrl, const EtFeed::TText<200>& aTitle)
+		{
+		TRAP(iTakeError, FeedL(Of(aUrl.s, aUrl.n), Of(aTitle.s, aTitle.n)));
+		return iTakeError == KErrNone;
+		}
+	void FeedL(const TDesC8& aUrl, const TDesC8& aTitle)
+		{
+		if (aUrl.Length() > KLongestUrl)
+			return;
+		for (TInt i = 0; i < iFeeds.Count(); i++)
+			if (*iFeeds[i]->iUrl == aUrl)
+				return;
+		CEtFeed* const f = new (ELeave) CEtFeed;
+		CleanupStack::PushL(f);
+		f->iUrl = aUrl.AllocL();
+		f->iId = iNextId;
+		CnvUtfConverter::ConvertToUnicodeFromUtf8(f->iTitle, aTitle);
+		f->iNamed = f->iTitle.Length() > 0;			// it is called what the list calls it
+		if (!f->iNamed)
+			f->iTitle.Copy(aUrl.Left(f->iTitle.MaxLength()));
+		iFeeds.AppendL(f);
+		CleanupStack::Pop(f);
+		iNextId++;
 		}
 	bool Item(const EtFeed::TItem& aItem)
 		{

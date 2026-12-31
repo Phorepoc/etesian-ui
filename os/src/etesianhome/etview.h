@@ -50,7 +50,7 @@ class CEtView : public CCoeControl, public MEtRolled, public MEtSheet, public ME
 	{
 public:
 	enum TFont { EFHead, EFName, EFRow, EFBody, EFSum, EFLetter, EFBig, EFonts };
-	enum TSign { EBack, EPlus, EPen, EBin, EHandset, ESearch, ECross };
+	enum TSign { EBack, EPlus, EPen, EBin, EHandset, ESearch, ECross, ERefresh };
 
 	~CEtView()
 		{
@@ -353,13 +353,14 @@ protected:
 		{
 		static const TInt8 back[] = { 60, 25, 40, 50, 60, 75 }, plusA[] = { 25, 50, 75, 50 }, plusB[] = { 50, 25, 50, 75 }, crossA[] = { 36, 36, 64, 64 }, crossB[] = { 36, 64, 64, 36 },
 			pen[] = { 30, 62, 66, 26, 75, 35, 37, 71, 28, 72, 30, 62 }, binA[] = { 27, 34, 73, 34 }, binB[] = { 43, 27, 57, 27 }, binC[] = { 32, 34, 36, 74, 64, 74, 68, 34 }, binD[] = { 50, 43, 50, 65 },
-			glass[] = { 59, 59, 71, 71 }, phone[] = { 32, 29, 40, 27, 45, 40, 39, 45, 55, 61, 60, 55, 73, 60, 71, 68, 63, 73, 45, 65, 35, 55, 27, 37, 32, 29 };
+			glass[] = { 59, 59, 71, 71 }, tip[] = { 68, 27, 68, 41, 54, 41 }, phone[] = { 32, 29, 40, 27, 45, 40, 39, 45, 55, 61, 60, 55, 73, 60, 71, 68, 63, 73, 45, 65, 35, 55, 27, 37, 32, 29 };
 		const TInt thick = Sc(2), thin = Max(1, Sc(3) / 2);
 		switch (aSign)
 			{
 		case EBack: Way(aGc, aR, back, 3, thick, aColour); break;
 		case EPlus: Way(aGc, aR, plusA, 2, thick, aColour); Way(aGc, aR, plusB, 2, thick, aColour); break;
 		case ECross: Way(aGc, aR, crossA, 2, thick, aColour); Way(aGc, aR, crossB, 2, thick, aColour); break;
+		case ERefresh: iShapes->Turn(aGc, aR, thick, aColour); Way(aGc, aR, tip, 3, thick, aColour); break;
 		case EPen: Way(aGc, aR, pen, 6, thin, aColour); break;
 		case EHandset: Way(aGc, aR, phone, 13, thin, aColour); break;
 		case ESearch:
