@@ -6,7 +6,7 @@
 // those of the Etesian launcher's status menu, in dp of a 320 dp wide screen; a lying screen has two columns.
 //
 // A row's state stands under its name. A touch switches Bluetooth; the internet connection and the battery open the Control Panel. The strip switches mobile
-// data (asks first, off, on), flight mode, the turning of the screen, single hand mode and the torch. A row or switch is only there when the device has the thing.
+// data (asks first, off, on), flight mode, the turning of the screen, single hand mode, the torch and the location. A row or switch is only there when the device has the thing.
 #ifndef ETSTATUS_H
 #define ETSTATUS_H
 
@@ -28,6 +28,7 @@
 #include "pheorient.h"
 #include "etshapes.h"
 #include "etmusic.h"
+#include "etlocation.h"
 #include "ethand.h"
 
 class MEtStatusMenu
@@ -146,7 +147,7 @@ public:
 		for (TInt r = EInternet; r <= EBattery; r++)
 			if (!iBox[r].IsEmpty())
 				Row(aGc, r);
-		for (TInt s = EData; s <= EHand; s++)
+		for (TInt s = EData; s <= ELocation; s++)
 			if (!iBox[s].IsEmpty())
 				Switch(aGc, s);
 		if (!iBox[EMusic].IsEmpty())
@@ -171,8 +172,8 @@ private:
 			return gauge[0];
 		return (iBattery + 1) * 100 / 8;
 		}
-	enum TItem { ESilent, EBeep, ERinging, EVolume, EInternet, EBluetooth, EBattery, EData, EFlight, ERotate, EHand, ETorch, EMusic, EBrightness, ESettings, ELock, EItems, ENothing = -1 };
-	enum { EGlyphs = ETorch - EInternet + 1 };
+	enum TItem { ESilent, EBeep, ERinging, EVolume, EInternet, EBluetooth, EBattery, EData, EFlight, ERotate, EHand, ETorch, ELocation, EMusic, EBrightness, ESettings, ELock, EItems, ENothing = -1 };
+	enum { EGlyphs = ELocation - EInternet + 1 };
 	enum { EGeneralId = 0, ESilentId = 1, EMeetingId = 2, EOfflineId = 5 };		// the profile engine's own
 	enum { KRingingSteps = 10, KVolumeSteps = 15 };
 
@@ -224,14 +225,14 @@ private:
 			y += label + bar;
 			}
 		TInt switches = 0;
-		for (TInt s = EData; s <= ETorch; s++)
+		for (TInt s = EData; s <= ELocation; s++)
 			switches += iThere[s - EInternet] ? 1 : 0;
 		if (switches)
 			{
 			// side by side over the whole width, the outer ones flush with the rows above
 			y += Dp(wide ? 4 : 10);
 			const TInt all = aUnder.Width() - 2 * mar, w = Min(all / switches, Dp(92));
-			for (TInt s = EData, n = 0; s <= ETorch; s++)
+			for (TInt s = EData, n = 0; s <= ELocation; s++)
 				if (iThere[s - EInternet])
 					iBox[s] = TRect(TPoint(x1 + n++ * (all - w) / Max(1, switches - 1), y), TSize(w, Dp(58)));
 			y += Dp(58);
@@ -250,7 +251,7 @@ private:
 		const TInt size = Dp(24);
 		if (iGlyphSize == size)
 			return;
-		static const TText* const KNames[EGlyphs] = { _S("internet"), _S("bluetooth"), _S("battery"), _S("data"), _S("flight"), _S("rotate"), _S("hand"), _S("torch") };
+		static const TText* const KNames[EGlyphs] = { _S("internet"), _S("bluetooth"), _S("battery"), _S("data"), _S("flight"), _S("rotate"), _S("hand"), _S("torch"), _S("location") };
 		for (TInt i = 0; i < EGlyphs; i++)
 			{
 			delete iGlyph[i];
@@ -298,6 +299,8 @@ private:
 		iHand = TEtHand::Now();
 		iThere[EHand - EInternet] = iHand >= 0;
 		iThere[ETorch - EInternet] = TorchThere();
+		iLocation = TEtLocation::Now();
+		iThere[ELocation - EInternet] = iLocation >= 0;
 		iThere[EBattery - EInternet] = iBattery >= 0;
 		}
 	// the bright LED beside the camera
@@ -503,6 +506,11 @@ private:
 			TRAP(r, TorchL());
 			RDebug::Printf("PH: [etesianhome] torch %d: %d", iTorch != NULL, r);
 			break;
+		case ELocation:
+			r = TEtLocation::Set(iLocation != TEtLocation::EOn);
+			iLocation = TEtLocation::Now();
+			RDebug::Printf("PH: [etesianhome] location %d: %d", iLocation, r);
+			break;
 		case EInternet:
 		case EBattery:
 		case ESettings:
@@ -628,6 +636,10 @@ private:
 			on = iTorch != NULL;
 			word.Set(_L("Torch"));
 			break;
+		case ELocation:
+			on = iLocation == TEtLocation::EOn;
+			word.Set(_L("Location"));
+			break;
 		default:
 			on = iHand > 0;
 			word.Set(_L("Single hand"));
@@ -663,7 +675,7 @@ private:
 	CBTEngSettings* iBt = NULL;
 	CHWRMLight* iTorch = NULL;			// only while it is on
 	TInt iProfile = EGeneralId, iBefore = EGeneralId, iRinging = 7;
-	TInt iVolume = -1, iBrightness = -1, iBattery = -1, iOrientation = 0, iHand = -1, iData = -1;
+	TInt iVolume = -1, iBrightness = -1, iBattery = -1, iOrientation = 0, iHand = -1, iData = -1, iLocation = -1;
 	TBool iBtOn = EFalse, iOnline = EFalse, iCharging = EFalse;
 	TBool iThere[EGlyphs] = {};
 	TBuf<40> iNetwork;
