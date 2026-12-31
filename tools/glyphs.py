@@ -34,6 +34,7 @@ GLYPHS = {
     # a phone and the small screen in its lower corner
     "hand": [("stroke", "M7.5,2.5h9a1.5,1.5 0,0 1,1.5 1.5v16a1.5,1.5 0,0 1,-1.5 1.5h-9a1.5,1.5 0,0 1,-1.5 -1.5v-16a1.5,1.5 0,0 1,1.5 -1.5z"),
              ("fill", "M10.5,11h5.5v8.5h-5.5z")],
+    "torch": [("fill", "M6,2h12v3H6zM6,7v1l2,3v11h8V11l2,-3V7H6zM12,15.5a1.5,1.5 0,0 1,0 -3a1.5,1.5 0,0 1,0 3z")],
     # a screen and the arrow round its corner
     "rotate": [("stroke", "M4.5,9.5h7a1.5,1.5 0,0 1,1.5 1.5v9a1.5,1.5 0,0 1,-1.5 1.5h-7a1.5,1.5 0,0 1,-1.5 -1.5v-9a1.5,1.5 0,0 1,1.5 -1.5z"
                           "M11.5,4.5A8,8 0,0 1,19.5,12.5"),

@@ -6,7 +6,7 @@
 // those of the Etesian launcher's status menu, in dp of a 320 dp wide screen; a lying screen has two columns.
 //
 // A row's state stands under its name. A touch switches Bluetooth; the internet connection and the battery open the Control Panel. The strip switches mobile
-// data (asks first, off, on), flight mode, the turning of the screen and single hand mode. A row or switch is only there when the device has the thing.
+// data (asks first, off, on), flight mode, the turning of the screen, single hand mode and the torch. A row or switch is only there when the device has the thing.
 #ifndef ETSTATUS_H
 #define ETSTATUS_H
 
@@ -18,6 +18,7 @@
 #include <gdi.h>
 #include <rconnmon.h>
 #include <btengsettings.h>
+#include <hwrmlight.h>
 #include <proengfactory.h>
 #include <mproengengine.h>
 #include <mproengprofile.h>
@@ -52,6 +53,7 @@ public:
 		if (iProfiles)
 			iProfiles->Release();
 		delete iBt;
+		delete iTorch;
 		}
 
 	TBool Visible() const { return iVisible; }
@@ -169,8 +171,8 @@ private:
 			return gauge[0];
 		return (iBattery + 1) * 100 / 8;
 		}
-	enum TItem { ESilent, EBeep, ERinging, EVolume, EInternet, EBluetooth, EBattery, EData, EFlight, ERotate, EHand, EMusic, EBrightness, ESettings, ELock, EItems, ENothing = -1 };
-	enum { EGlyphs = EHand - EInternet + 1 };
+	enum TItem { ESilent, EBeep, ERinging, EVolume, EInternet, EBluetooth, EBattery, EData, EFlight, ERotate, EHand, ETorch, EMusic, EBrightness, ESettings, ELock, EItems, ENothing = -1 };
+	enum { EGlyphs = ETorch - EInternet + 1 };
 	enum { EGeneralId = 0, ESilentId = 1, EMeetingId = 2, EOfflineId = 5 };		// the profile engine's own
 	enum { KRingingSteps = 10, KVolumeSteps = 15 };
 
@@ -222,14 +224,14 @@ private:
 			y += label + bar;
 			}
 		TInt switches = 0;
-		for (TInt s = EData; s <= EHand; s++)
+		for (TInt s = EData; s <= ETorch; s++)
 			switches += iThere[s - EInternet] ? 1 : 0;
 		if (switches)
 			{
 			// side by side over the whole width, the outer ones flush with the rows above
 			y += Dp(wide ? 4 : 10);
 			const TInt all = aUnder.Width() - 2 * mar, w = Min(all / switches, Dp(92));
-			for (TInt s = EData, n = 0; s <= EHand; s++)
+			for (TInt s = EData, n = 0; s <= ETorch; s++)
 				if (iThere[s - EInternet])
 					iBox[s] = TRect(TPoint(x1 + n++ * (all - w) / Max(1, switches - 1), y), TSize(w, Dp(58)));
 			y += Dp(58);
@@ -248,7 +250,7 @@ private:
 		const TInt size = Dp(24);
 		if (iGlyphSize == size)
 			return;
-		static const TText* const KNames[EGlyphs] = { _S("internet"), _S("bluetooth"), _S("battery"), _S("data"), _S("flight"), _S("rotate"), _S("hand") };
+		static const TText* const KNames[EGlyphs] = { _S("internet"), _S("bluetooth"), _S("battery"), _S("data"), _S("flight"), _S("rotate"), _S("hand"), _S("torch") };
 		for (TInt i = 0; i < EGlyphs; i++)
 			{
 			delete iGlyph[i];
@@ -295,7 +297,29 @@ private:
 		iThere[EData - EInternet] = iData >= 0;
 		iHand = TEtHand::Now();
 		iThere[EHand - EInternet] = iHand >= 0;
+		iThere[ETorch - EInternet] = TorchThere();
 		iThere[EBattery - EInternet] = iBattery >= 0;
+		}
+	// the bright LED beside the camera
+	static TBool TorchThere()
+		{
+		enum { KPowerLed = 0x4C45, KTorch = 1 };		// phhal.h EPhHalPowerLed, KPhLedTorch; the second value only asks
+		return UserSvr::HalFunction(EHalGroupPower, KPowerLed, (TAny*)KTorch, (TAny*)(TUintPtr)0xFFFFFFFF) > 0;
+		}
+	// it is on as long as the light object lives: it goes off with this program, whatever happens
+	void TorchL()
+		{
+		if (iTorch)
+			{
+			delete iTorch;
+			iTorch = NULL;
+			return;
+			}
+		CHWRMLight* const light = CHWRMLight::NewL();
+		CleanupStack::PushL(light);
+		light->LightOnL(CHWRMLight::ECustomTarget2, KHWRMInfiniteDuration);
+		CleanupStack::Pop(light);
+		iTorch = light;
 		}
 	static TUid KVolumeCategory() { return TUid::Uid(0xE70157A1); }		// the volume keys' service
 	static TUid KLightSettings() { return TUid::Uid(0x10200C8C); }			// HWRMLightDomainCRKeys.h: KCRUidLightSettings
@@ -475,6 +499,10 @@ private:
 			iHand = TEtHand::Now();
 			Hide();
 			break;
+		case ETorch:
+			TRAP(r, TorchL());
+			RDebug::Printf("PH: [etesianhome] torch %d: %d", iTorch != NULL, r);
+			break;
 		case EInternet:
 		case EBattery:
 		case ESettings:
@@ -596,6 +624,10 @@ private:
 			on = iOrientation == EPheOrientAuto;
 			word.Set(on ? _L("Turns") : (iOrientation == EPheOrientPortrait ? _L("Upright") : _L("Sideways")));
 			break;
+		case ETorch:
+			on = iTorch != NULL;
+			word.Set(_L("Torch"));
+			break;
 		default:
 			on = iHand > 0;
 			word.Set(_L("Single hand"));
@@ -629,6 +661,7 @@ private:
 	TInt iHeld = ENothing;
 	MProEngEngine* iProfiles = NULL;
 	CBTEngSettings* iBt = NULL;
+	CHWRMLight* iTorch = NULL;			// only while it is on
 	TInt iProfile = EGeneralId, iBefore = EGeneralId, iRinging = 7;
 	TInt iVolume = -1, iBrightness = -1, iBattery = -1, iOrientation = 0, iHand = -1, iData = -1;
 	TBool iBtOn = EFalse, iOnline = EFalse, iCharging = EFalse;
