@@ -401,6 +401,24 @@ static void NewL(TInt aNew)
 	CleanupStack::PopAndDestroy(repo);
 	}
 
+// "set KEY VALUE": a setting of the shell (the Etesian shell application creates each one when it is first changed there)
+static void SetL(const TDesC& aArg)
+	{
+	TInt key = 0, value = 0;
+	TLex l(aArg);
+	l.SkipSpace();
+	User::LeaveIfError(l.Val(key));
+	l.SkipSpace();
+	User::LeaveIfError(l.Val(value));
+	CRepository* const repo = CRepository::NewLC(TUid::Uid(0xE7015A01));
+	TInt r = repo->Set(key, value);
+	if (r == KErrNotFound)
+		r = repo->Create(key, value);
+	User::LeaveIfError(r);
+	CleanupStack::PopAndDestroy(repo);
+	RDebug::Printf("PH: [eteventstest] setting %d is %d", key, value);
+	}
+
 static void MainL()
 	{
 	CActiveScheduler* const as = new (ELeave) CActiveScheduler;
@@ -420,6 +438,14 @@ static void MainL()
 		if (!name.Length())
 			name.Set(_L("etesian"));
 		ShellL(name);
+		CleanupStack::PopAndDestroy(2, as);
+		return;
+		}
+	if (arg.FindF(_L("set ")) == 0)
+		{
+		TRAPD(r, SetL(arg.Mid(4)));
+		if (r != KErrNone)
+			RDebug::Printf("PH: [eteventstest] setting: %d", r);
 		CleanupStack::PopAndDestroy(2, as);
 		return;
 		}
