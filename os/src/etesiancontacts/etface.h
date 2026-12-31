@@ -30,47 +30,87 @@ public:
 		iFs.Close();
 		}
 	// the picture of a person, by id or by number (then the id is KNullContactId); NULL = none, or not yet
-	const CFbsBitmap* Face(TContactItemId aId, const TDesC& aNumber, TInt aSide)
+	// aTop: one of the favourites
+	const CFbsBitmap* Face(TContactItemId aId, const TDesC& aNumber, TInt aSide, TBool* aTop = NULL)
 		{
+		if (aTop)
+			*aTop = EFalse;
 		if (aSide <= 0 || (aId == KNullContactId && aNumber.Length() < 3))
 			return NULL;
 		for (TInt i = 0; i < iFaces.Count(); i++)
 			{
 			CFace* const f = iFaces[i];
-			if (f->iSide != aSide || f->iId != aId || (aId == KNullContactId && f->iNumber != aNumber.Left(f->iNumber.MaxLength())))
+			if (f->iFile || f->iSide != aSide || f->iId != aId || (aId == KNullContactId && f->iNumber != aNumber.Left(f->iNumber.MaxLength())))
 				continue;
 			f->iUsed = ++iClock;
 			if (f->iRound != iRound)
 				Wake();
+			if (aTop)
+				*aTop = f->iTop;
 			return f->iBmp;
 			}
 		TRAP_IGNORE(NewFaceL(aId, aNumber, aSide));
 		Wake();
 		return NULL;
 		}
+	// the picture in a file
+	const CFbsBitmap* Picture(const TDesC& aFile, TInt aSide)
+		{
+		if (aSide <= 0 || !aFile.Length())
+			return NULL;
+		for (TInt i = 0; i < iFaces.Count(); i++)
+			if (iFaces[i]->iSide == aSide && iFaces[i]->iFile && *iFaces[i]->iFile == aFile)
+				{
+				iFaces[i]->iUsed = ++iClock;
+				return iFaces[i]->iBmp;
+				}
+		TRAP_IGNORE(NewFaceL(KNullContactId, KNullDesC, aSide, &aFile));
+		Wake();
+		return NULL;
+		}
+	// that page is closed
+	void DropPictures()
+		{
+		for (TInt i = iFaces.Count() - 1; i >= 0; i--)
+			if (iFaces[i]->iFile && iFaces[i] != iNow)
+				{
+				delete iFaces[i];
+				iFaces.Remove(i);
+				}
+		}
 	// the contacts have changed: every picture is read again, the old one stays until then
 	void Stale() { iRound++; }
 
 private:
-	enum { KFaces = 96, KLargest = 4096 };
+	enum { KFaces = 96, KBytes = 8 << 20, KLargest = 4096 };
 	class CFace : public CBase
 		{
 	public:
-		~CFace() { delete iBmp; }
+		~CFace()
+			{
+			delete iBmp;
+			delete iFile;
+			}
 		TContactItemId iId;
 		TBuf<48> iNumber;
+		HBufC* iFile;			// a picture out of a file: neither id nor number
 		TInt iSide, iRound, iUsed;
 		CFbsBitmap* iBmp;
+		TBool iTop;
 		};
 
-	void NewFaceL(TContactItemId aId, const TDesC& aNumber, TInt aSide)
+	void NewFaceL(TContactItemId aId, const TDesC& aNumber, TInt aSide, const TDesC* aFile = NULL)
 		{
-		if (iFaces.Count() >= KFaces)			// the one not drawn for the longest time goes
+		TInt bytes = 4 * aSide * aSide;
+		for (TInt i = 0; i < iFaces.Count(); i++)
+			bytes += 4 * iFaces[i]->iSide * iFaces[i]->iSide;
+		while (iFaces.Count() >= KFaces || (bytes > KBytes && iFaces.Count() > 1))			// the one not drawn for the longest time goes
 			{
 			TInt old = -1;
 			for (TInt i = 0; i < iFaces.Count(); i++)
 				if (iFaces[i] != iNow && (old < 0 || iFaces[i]->iUsed < iFaces[old]->iUsed))
 					old = i;
+			bytes -= 4 * iFaces[old]->iSide * iFaces[old]->iSide;
 			delete iFaces[old];
 			iFaces.Remove(old);
 			}
@@ -79,6 +119,8 @@ private:
 		f->iId = aId;
 		if (aId == KNullContactId)
 			f->iNumber = aNumber.Left(f->iNumber.MaxLength());
+		if (aFile)
+			f->iFile = aFile->AllocL();
 		f->iSide = aSide;
 		f->iRound = iRound - 1;
 		f->iUsed = ++iClock;
@@ -147,7 +189,8 @@ private:
 		Drop();
 		if (aErr != KErrNone)
 			RDebug::Printf("PH: [etface] a picture cannot be shown: %d", aErr);
-		const TBool news = aBmp || iNow->iBmp;
+		const TBool news = aBmp || iNow->iBmp || iNow->iTop != iTop;
+		iNow->iTop = iTop;
 		delete iNow->iBmp;
 		iNow->iBmp = aBmp;
 		iNow->iRound = iNowRound;
@@ -158,6 +201,14 @@ private:
 	// EFalse = this person has no picture
 	TBool BeginL()
 		{
+		iTop = EFalse;
+		if (!iFs.Handle())
+			User::LeaveIfError(iFs.Connect());
+		if (iNow->iFile)
+			{
+			FileL(*iNow->iFile);
+			return DecodeL();
+			}
 		iBook.OpenQuietL();
 		TContactItemId id = iNow->iId;
 		if (id == KNullContactId)
@@ -167,13 +218,13 @@ private:
 			if (id == KNullContactId)
 				return EFalse;
 			}
-		if (!iFs.Handle())
-			User::LeaveIfError(iFs.Connect());
 		TFileName file;
-		iData = iBook.PictureL(id, file);
+		iData = iBook.PictureL(id, file, iTop);
 		if (iData)
 			{
-			iDec = CImageDecoder::DataNewL(iFs, *iData);
+			TRAPD(turned, iDec = CImageDecoder::DataNewL(iFs, *iData, CImageDecoder::EOptionAutoRotate));
+			if (turned != KErrNone)
+				iDec = CImageDecoder::DataNewL(iFs, *iData);
 			const TSize s = iDec->FrameInfo(0).iOverallSizeInPixels;
 			if (file.Length() && Min(s.iWidth, s.iHeight) * 3 < iNow->iSide * 2)
 				{
@@ -182,8 +233,10 @@ private:
 			}
 		else if (file.Length())
 			FileL(file);
-		if (!iDec)
-			return EFalse;
+		return iDec && DecodeL();
+		}
+	TBool DecodeL()
+		{
 		const TSize s = iDec->FrameInfo(0).iOverallSizeInPixels;
 		if (s.iWidth <= 0 || s.iHeight <= 0)
 			User::Leave(KErrCorrupt);
@@ -203,32 +256,47 @@ private:
 		}
 	void FileL(const TDesC& aFile)
 		{
-		CImageDecoder* const d = CImageDecoder::FileNewL(iFs, aFile, CImageDecoder::EOptionAlwaysThread);
+		CImageDecoder* const d = OpenL(iFs, aFile);
 		delete iDec;
 		iDec = d;
 		}
 	// the middle square of the picture at the size of the plate
 	static CFbsBitmap* SquareL(CFbsBitmap& aFrom, TInt aSide)
 		{
+		const TSize s = aFrom.SizeInPixels();
+		const TInt side = Min(s.iWidth, s.iHeight);
+		return ScaledL(aFrom, TRect(TPoint((s.iWidth - side) / 2, (s.iHeight - side) / 2), TSize(side, side)), TSize(aSide, aSide));
+		}
+public:
+	// a photo that lies on its side and says so is decoded upright, by a decoder that can; the size it reports is the upright one
+	static CImageDecoder* OpenL(RFs& aFs, const TDesC& aFile)
+		{
+		CImageDecoder* d = NULL;
+		TRAPD(r, d = CImageDecoder::FileNewL(aFs, aFile, (CImageDecoder::TOptions)(CImageDecoder::EOptionAlwaysThread | CImageDecoder::EOptionAutoRotate)));
+		if (r != KErrNone)
+			d = CImageDecoder::FileNewL(aFs, aFile, CImageDecoder::EOptionAlwaysThread);
+		return d;
+		}
+	// a part of a picture (32 bits a point) at another size
+	static CFbsBitmap* ScaledL(CFbsBitmap& aFrom, const TRect& aPart, const TSize& aTo)
+		{
 		CFbsBitmap* const to = new (ELeave) CFbsBitmap;
 		CleanupStack::PushL(to);
-		User::LeaveIfError(to->Create(TSize(aSide, aSide), EColor16MU));
-		const TSize s = aFrom.SizeInPixels();
-		const TInt side = Min(s.iWidth, s.iHeight), x0 = (s.iWidth - side) / 2, y0 = (s.iHeight - side) / 2;
-		const TInt step = (side << 8) / aSide;
+		User::LeaveIfError(to->Create(aTo, EColor16MU));
+		const TInt x0 = aPart.iTl.iX, y0 = aPart.iTl.iY, stepX = (aPart.Width() << 8) / aTo.iWidth, stepY = (aPart.Height() << 8) / aTo.iHeight;
 		aFrom.LockHeap();
 		const TUint8* const from = (const TUint8*)aFrom.DataAddress();
 		TUint8* const out = (TUint8*)to->DataAddress();
 		const TInt sf = aFrom.DataStride(), st = to->DataStride();
-		for (TInt y = 0; y < aSide; y++)
+		for (TInt y = 0; y < aTo.iHeight; y++)
 			{
-			const TInt fy = Max(0, y * step + step / 2 - 128), y1 = fy >> 8, wy = fy & 255, y2 = Min(y1 + 1, side - 1);
+			const TInt fy = Max(0, y * stepY + stepY / 2 - 128), y1 = fy >> 8, wy = fy & 255, y2 = Min(y1 + 1, aPart.Height() - 1);
 			const TUint32* const a = (const TUint32*)(from + (y0 + y1) * sf) + x0;
 			const TUint32* const b = (const TUint32*)(from + (y0 + y2) * sf) + x0;
 			TUint32* const line = (TUint32*)(out + y * st);
-			for (TInt x = 0; x < aSide; x++)
+			for (TInt x = 0; x < aTo.iWidth; x++)
 				{
-				const TInt fx = Max(0, x * step + step / 2 - 128), x1 = fx >> 8, wx = fx & 255, x2 = Min(x1 + 1, side - 1);
+				const TInt fx = Max(0, x * stepX + stepX / 2 - 128), x1 = fx >> 8, wx = fx & 255, x2 = Min(x1 + 1, aPart.Width() - 1);
 				TUint32 c = 0xFF000000;
 				for (TInt k = 0; k < 24; k += 8)
 					{
@@ -244,6 +312,7 @@ private:
 		return to;
 		}
 
+private:
 	CEtBook& iBook;
 	MEtFaces& iOwner;
 	RFs iFs;
@@ -253,7 +322,7 @@ private:
 	CFbsBitmap* iRaw = NULL;
 	HBufC8* iData = NULL;
 	TInt iRound = 0, iNowRound = 0, iClock = 0;
-	TBool iBusy = EFalse;
+	TBool iBusy = EFalse, iTop = EFalse;
 	};
 
 #endif

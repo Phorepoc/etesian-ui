@@ -3,29 +3,33 @@
 
 // etesiancontacts.cpp -- Etesian Contacts: the people of the phone in the look of the design language, one custom-drawn window.
 //   * the list: a search field, a rule with the letter above each group, the picture or the initials on a lit plate, the name; the right edge jumps by letter;
-//   * a person: the name, the numbers (a touch calls, the sign beside it writes a message), e-mail, web page, address, dates, note;
+//   * a person: the name, a star for the favourites of the phonebook, the numbers (a touch calls, the sign beside it writes a message), e-mail, web page, address, dates, note;
 //   * the editor: first and last name, company, numbers, e-mail, web page, note;
-//   * a message to a number, sent from here.
+//   * a message to a number, sent from here;
+//   * a picture for a person, out of the Images folders (etpics.h).
 // Data: etbook.h (the contacts engine; the same people as in the stock Phonebook).
 #include <apgcli.h>
 #include <badesca.h>
 #include "etbook.h"
 #include "etface.h"
+#include "etpics.h"
 #include "../etesianhome/etview.h"
 #include "../etesianhome/etcall.h"
 #include "../etesianhome/etanswer.h"
 
-class CEtContactsView : public CEtView, public MEtBook, public MEtCaller, public MEtFaces
+class CEtContactsView : public CEtView, public MEtBook, public MEtCaller, public MEtFaces, public MEtPictures
 	{
 public:
 	enum { KUid = 0xE7016B57 };
-	enum TPage { EList, ECard, EEdit, EWrite };
-	enum TSheet { ESheetDelete = 1, ESheetDiscard };
+	enum TPage { EList, ECard, EEdit, EWrite, EPick };
+	enum TSheet { ESheetDelete = 1, ESheetDiscard, ESheetPicture };
 
 	~CEtContactsView()
 		{
 		delete iCall;
 		delete iAnswer;
+		delete iSmall;
+		delete iPics;
 		delete iFaces;
 		delete iBook;
 		delete iTexts;
@@ -46,7 +50,7 @@ public:
 private:
 	TInt RowH() const { return Sc(53); }
 	TRect Band() const { return TRect(0, iPage == EList ? iHeadH + Sc(48) : iHeadH, iW, iH - iToolH); }
-	TBool Rolls() const { return iPage == EList || iPage == ECard; }
+	TBool Rolls() const { return iPage == EList || iPage == ECard || iPage == EPick; }
 	void LaidOut() { MakeRows(); }
 	TBool StepBack()
 		{
@@ -54,7 +58,7 @@ private:
 			CloseSearch();
 		else if (iPage == ECard)
 			Go(EList);
-		else if (iPage == EWrite)
+		else if (iPage == EWrite || iPage == EPick)
 			Go(ECard);
 		else if (iPage == EEdit)
 			{
@@ -79,7 +83,7 @@ private:
 	void FaceReady()
 		{
 		iRoll->Stale();
-		if (iPage == EList || iPage == ECard)
+		if (Rolls())
 			DrawBand();
 		}
 	void BookChanged()
@@ -142,6 +146,8 @@ private:
 			return iListH;
 		if (iPage == ECard)
 			return CardTop() + iLines.Count() * RowH() + Sc(8);
+		if (iPage == EPick)
+			return Sc(16) + (PicCount() + PicCols() - 1) / PicCols() * (PicSide() + Sc(4));
 		return iPage == EEdit ? ESlotCount * SlotH() + Sc(8) : Band().Height();
 		}
 	TInt RowAt(TInt aY) const
@@ -188,6 +194,12 @@ private:
 		Still();
 		if (iPage == EList && aPage != EList)
 			iListAt = iScroll;
+		if (iPage == EPick && aPage != EPick)
+			{
+			iFaces->DropPictures();
+			delete iPics;
+			iPics = NULL;
+			}
 		CloseField();
 		iSearching = aPage == EList && iQuery.Length() > 0;
 		iPage = aPage;
@@ -200,7 +212,131 @@ private:
 			TRAP_IGNORE(OpenFieldL(TBuf<KQuery>(iQuery), KQuery, EAknEditorLowerCase));
 		DrawNow();
 		}
-	void ReadCardL() { iBook->ReadL(iId, iName, iCompany, iLines); }
+	void ReadCardL()
+		{
+		iBook->ReadL(iId, iName, iCompany, iLines);
+		TFileName file;
+		HBufC8* const small = iBook->PictureL(iId, file, iTop);
+		iHasPicture = small || file.Length();
+		delete small;
+		}
+	void SetTop()
+		{
+		iOwnChange = ETrue;
+		TRAPD(r, iBook->SetTopL(iId, !iTop));
+		iOwnChange = EFalse;
+		RDebug::Printf("PH: [etesiancontacts] favourite %d: %d", !iTop, r);
+		if (r == KErrNone)
+			iTop = !iTop;
+		else
+			iNote.Format(_L("Not saved (%d)"), r);
+		iRoll->Stale();
+		DrawNow();
+		}
+
+	// ---- a picture for this person -------------------------------------------------------------------------------------------------------------------------
+	TInt PicCount() const { return iPics ? iPics->Count() : 0; }
+	TInt PicCols() const { return Max(3, (iW - Sc(22) + Sc(4)) / Sc(92)); }
+	TInt PicSide() const { return (iW - Sc(22) - (PicCols() - 1) * Sc(4)) / PicCols(); }
+	TRect PicRect(TInt aAt) const
+		{
+		const TInt n = PicCols(), s = PicSide() + Sc(4);
+		return TRect(TPoint(Sc(11) + aAt % n * s, Band().iTl.iY + Sc(8) + aAt / n * s - iScroll), TSize(PicSide(), PicSide()));
+		}
+	TInt PicAt(const TPoint& aP) const
+		{
+		for (TInt i = 0; i < PicCount(); i++)
+			if (PicRect(i).Contains(aP))
+				return i;
+		return -1;
+		}
+	TRect PlateRect() const { return TRect(TPoint(Sc(11), Band().iTl.iY + Sc(8) - iScroll), TSize(iBigPlate, iBigPlate)); }
+	void PicturesCome()
+		{
+		iRoll->Stale();
+		DrawNow();
+		}
+	void ChooseL()
+		{
+		if (!iHasPicture)
+			{
+			PickL();
+			return;
+			}
+		TBuf<48> t;
+		iShort = iName.Left(iShort.MaxLength());
+		t.Format(_L("Picture of %S"), &iShort);
+		iSheet->Begin(ESheetPicture, t);
+		iSheet->Row(_L("Choose another"));
+		iSheet->Row(_L("Remove"));
+		iSheet->Row(_L("Cancel"));
+		ShowSheet();
+		DrawNow();
+		}
+	void PickL()
+		{
+		delete iPics;
+		iPics = NULL;
+		iPics = new (ELeave) CEtPictures(*this);
+		iPics->StartL();
+		Go(EPick);
+		}
+	void Take(TInt aAt)
+		{
+		iTakeFor = iId;
+		TRAPD(r, if (!iSmall) iSmall = new (ELeave) CEtSmall(*this); iSmall->StartL(iPics->File(aAt)));
+		if (r != KErrNone)
+			SmallDone(r, KNullDesC8, KNullDesC);
+		}
+	void SmallDone(TInt aErr, const TDesC8& aData, const TDesC& aFile)
+		{
+		if (aData.Length() && (iPage != EPick || iTakeFor != iId))		// left meanwhile, perhaps for another person
+			return;
+		if (aErr == KErrNone)
+			{
+			iOwnChange = ETrue;
+			TRAP(aErr, iBook->SetPictureL(iId, aData, aFile));
+			iOwnChange = EFalse;
+			RDebug::Printf("PH: [etesiancontacts] picture kept: %d", aErr);
+			}
+		if (aErr == KErrNone)
+			{
+			iFaces->Stale();
+			OpenCard(iId);
+			return;
+			}
+		iNote.Format(aErr == KErrDiskFull ? _L("Not saved: the disk is full") : _L("This picture cannot be used (%d)"), aErr);
+		DrawNow();
+		}
+	void DrawPictures(CBitmapContext& aGc, const TRect& aStrip) const
+		{
+		if (!PicCount())
+			{
+			Text(aGc, EFBody, iPics && iPics->Ready() ? _L("No pictures on this device") : _L("Loading ..."), Band(), EtRgb(KEtDim), CGraphicsContext::ECenter);
+			return;
+			}
+		for (TInt i = 0; i < PicCount(); i++)
+			{
+			const TRect r = PicRect(i);
+			if (r.iTl.iY >= aStrip.iBr.iY)
+				break;
+			if (r.iBr.iY <= aStrip.iTl.iY)
+				continue;
+			const CFbsBitmap* const b = iFaces->Picture(iPics->File(i), PicSide());
+			if (b)
+				aGc.BitBlt(r.iTl, b);
+			else
+				Bar(aGc, r, EtRgb(KEtField));
+			if (i == iSel)
+				{
+				const TInt w = Sc(3);
+				Bar(aGc, TRect(r.iTl, TSize(r.Width(), w)), EtRgb(KEtAccent));
+				Bar(aGc, TRect(r.iTl.iX, r.iBr.iY - w, r.iBr.iX, r.iBr.iY), EtRgb(KEtAccent));
+				Bar(aGc, TRect(r.iTl, TSize(w, r.Height())), EtRgb(KEtAccent));
+				Bar(aGc, TRect(r.iBr.iX - w, r.iTl.iY, r.iBr.iX, r.iBr.iY), EtRgb(KEtAccent));
+				}
+			}
+		}
 	void OpenCard(TContactItemId aId)
 		{
 		iId = aId;
@@ -383,6 +519,12 @@ private:
 			else
 				iNote.Format(_L("Not deleted (%d)"), r);
 			}
+		else if (aSheet == ESheetPicture && aRow == 0)
+			{
+			TRAP_IGNORE(PickL());
+			}
+		else if (aSheet == ESheetPicture && aRow == 1)
+			SmallDone(KErrNone, KNullDesC8, KNullDesC);
 		else if (aSheet == ESheetDiscard)
 			{
 			if (aRow == 0)
@@ -460,11 +602,16 @@ private:
 			TContactItemId id = KNullContactId;
 			TRAP_IGNORE(named = iBook->NameL(w.iAt, name); id = iBook->IdL(w.iAt));
 			Ground(aGc, i, TRect(0, y, iW, y + h));
-			Plate(aGc, TPoint(Sc(11), y + (h - iPlate) / 2), name, EFalse, iFaces->Face(id, KNullDesC, iPlate));
-			Text(aGc, EFRow, named ? (const TDesC&)name : (const TDesC&)KNoName, TRect(Sc(11) + iPlate + Sc(12), y, iW - Sc(28), y + h), named ? KRgbWhite : EtRgb(KEtFaint));
+			TBool top = EFalse;
+			const CFbsBitmap* const face = iFaces->Face(id, KNullDesC, iPlate, &top);
+			Plate(aGc, TPoint(Sc(11), y + (h - iPlate) / 2), name, EFalse, face);
+			if (top)
+				Star(aGc, TRect(TPoint(iW - Sc(46), y + (h - Sc(16)) / 2), TSize(Sc(16), Sc(16))), ETrue, EtRgb(KEtStar));
+			Text(aGc, EFRow, named ? (const TDesC&)name : (const TDesC&)KNoName, TRect(Sc(11) + iPlate + Sc(12), y, iW - (top ? Sc(52) : Sc(28)), y + h), named ? KRgbWhite : EtRgb(KEtFaint));
 			}
 		}
 	TInt CardTop() const { return iBigPlate + Sc(24); }
+	TRect StarKey() const { return TRect(TPoint(iW - Sc(11) - iTb, Band().iTl.iY + Sc(8) + (iBigPlate - iTb) / 2 - iScroll), TSize(iTb, iTb)); }
 	TRect LineRect(TInt aLine) const { const TInt y = Band().iTl.iY + CardTop() + aLine * RowH() - iScroll; return TRect(0, y, iW, y + RowH()); }
 	TRect MessageKey(TInt aLine) const { const TRect r = LineRect(aLine); return TRect(TPoint(iW - Sc(11) - iTb, r.iTl.iY + (r.Height() - iTb) / 2), TSize(iTb, iTb)); }
 	void DrawCard(CBitmapContext& aGc) const
@@ -472,9 +619,13 @@ private:
 		const TInt y = Band().iTl.iY + Sc(8) - iScroll, x = Sc(11) + iBigPlate + Sc(14);
 		Plate(aGc, TPoint(Sc(11), y), iName, ETrue, iFaces->Face(iId, KNullDesC, iBigPlate));
 		const TInt lines = iCompany.Length() ? Sc(20) : 0, nh = Sc(34), top = y + (iBigPlate - nh - lines) / 2;
-		Text(aGc, EFName, iName.Length() ? (const TDesC&)iName : (const TDesC&)KNoName, TRect(x, top, iW - Sc(11), top + nh), KRgbWhite);
+		Text(aGc, EFName, iName.Length() ? (const TDesC&)iName : (const TDesC&)KNoName, TRect(x, top, StarKey().iTl.iX - Sc(8), top + nh), KRgbWhite);
+		KeyGround(aGc, StarKey());
+		TRect star(StarKey());
+		star.Shrink(iTb * 22 / 100, iTb * 22 / 100);
+		Star(aGc, star, iTop, iTop ? EtRgb(KEtStar) : KRgbWhite);
 		if (lines)
-			Text(aGc, EFBody, iCompany, TRect(x, top + nh, iW - Sc(11), top + nh + lines), EtRgb(KEtDim));
+			Text(aGc, EFBody, iCompany, TRect(x, top + nh, StarKey().iTl.iX - Sc(8), top + nh + lines), EtRgb(KEtDim));
 		for (TInt i = 0; i < iLines.Count(); i++)
 			{
 			const CEtLine& l = *iLines[i];
@@ -530,6 +681,7 @@ private:
 			{
 		case EList: return _L("Contacts");
 		case ECard: return _L("Contact");
+		case EPick: return _L("Choose a picture");
 		case EWrite: return TPtrC(iName);
 		default: return iId == KNullContactId ? _L("New contact") : _L("Edit contact");
 			}
@@ -541,6 +693,7 @@ private:
 		case EList: DrawList(aGc, aStrip); break;
 		case ECard: DrawCard(aGc); break;
 		case EEdit: DrawEditor(aGc); break;
+		case EPick: DrawPictures(aGc, aStrip); break;
 		default: DrawWriter(aGc); break;
 			}
 		}
@@ -569,7 +722,7 @@ private:
 			Key(aGc, MidKey(), EPen);
 			Key(aGc, RightKey(), EBin);
 			}
-		else
+		else if (iPage != EPick)
 			CEtView::Go(aGc, iPage == EEdit ? _L("Save") : _L("Send"));
 		}
 
@@ -585,7 +738,7 @@ private:
 		ShowSheet();
 		DrawNow();
 		}
-	TInt Hit(const TPoint& aP) const { return iPage == EList ? RowAt(aP.iY) : iPage == ECard ? LineAt(aP) : -1; }
+	TInt Hit(const TPoint& aP) const { return iPage == EList ? RowAt(aP.iY) : iPage == ECard ? LineAt(aP) : iPage == EPick ? PicAt(aP) : -1; }
 	TBool Grab(const TPoint& aP) { return iPage == EList && iListH > Band().Height() && aP.iX >= iW - Sc(24); }
 	void Grabbed(const TPoint& aP) { Jump(aP.iY); }
 	void Released() { iJump = 0; }
@@ -623,7 +776,26 @@ private:
 				}
 			else if (enter && iSel >= 0)
 				Act(iSel);
-			return up || down || enter;
+			else if (c == '*')
+				SetTop();
+			return up || down || enter || c == '*';
+			}
+		if (iPage == EPick)
+			{
+			const TInt by = up ? -PicCols() : down ? PicCols() : c == EKeyLeftArrow ? -1 : c == EKeyRightArrow ? 1 : 0;
+			if (by && PicCount())
+				{
+				const TInt to = iSel < 0 ? 0 : iSel + by;
+				if (to >= 0 && to < PicCount())
+					iSel = to;
+				const TInt top = Sc(8) + iSel / PicCols() * (PicSide() + Sc(4));
+				Show(top, top + PicSide());
+				iRoll->Stale();
+				DrawBand();
+				}
+			else if (enter && iSel >= 0)
+				Take(iSel);
+			return by || enter;
 			}
 		if (iPage == EEdit && (up || down || enter))
 			{
@@ -663,6 +835,10 @@ private:
 				OpenEditorL(iId);
 			else if (RightKey().Contains(aP))
 				AskDelete();
+			else if (PlateRect().Contains(aP) && Band().Contains(aP))
+				ChooseL();
+			else if (StarKey().Contains(aP) && Band().Contains(aP))
+				SetTop();
 			else if (aHeld >= 0 && aHeld == LineAt(aP))
 				{
 				if (iLines[aHeld]->iKind == CEtLine::EPhone && MessageKey(aHeld).Contains(aP))
@@ -670,6 +846,11 @@ private:
 				else
 					Act(aHeld);
 				}
+			}
+		else if (iPage == EPick)
+			{
+			if (aHeld >= 0 && aHeld == PicAt(aP))
+				Take(aHeld);
 			}
 		else if (GoKey().Contains(aP))
 			{
@@ -688,10 +869,14 @@ private:
 		}
 
 	enum { KQuery = 32 };
+	static const TUint32 KEtStar = 0xF2B111;
 	static const TLitC<9> KNoName;
 
 	CEtBook* iBook = NULL;
 	CEtFaces* iFaces = NULL;
+	CEtPictures* iPics = NULL;
+	CEtSmall* iSmall = NULL;
+	TContactItemId iTakeFor = KNullContactId;		// whose picture is being made
 	CEtCall* iCall = NULL;
 	CEtAnswer* iAnswer = NULL;
 
@@ -699,7 +884,7 @@ private:
 	RArray<TRow> iRows;
 	TInt iListH = 0, iListAt = 0, iError = KErrNone;
 	TBuf<KQuery> iQuery;
-	TBool iSearching = EFalse, iOwnChange = EFalse;
+	TBool iSearching = EFalse, iOwnChange = EFalse, iTop = EFalse, iHasPicture = EFalse;
 	TText iJump = 0;
 
 	TContactItemId iId = KNullContactId;

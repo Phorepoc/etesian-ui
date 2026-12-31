@@ -346,6 +346,7 @@ protected:
 		for (TInt i = 1; i < aCount; i++)
 			iShapes->Line(aGc, aR.iTl + TPoint(aPoints[2 * i - 2] * w / 100, aPoints[2 * i - 1] * w / 100), aR.iTl + TPoint(aPoints[2 * i] * w / 100, aPoints[2 * i + 1] * w / 100), aPen, aColour);
 		}
+	void Star(CBitmapContext& aGc, const TRect& aR, TBool aFull, TRgb aColour) const { iShapes->Star(aGc, aR, aFull ? 0 : Max(1, Sc(3) / 2), aColour); }
 	void Sign(CBitmapContext& aGc, const TRect& aR, TSign aSign, TRgb aColour) const
 		{
 		static const TInt8 back[] = { 60, 25, 40, 50, 60, 75 }, plusA[] = { 25, 50, 75, 50 }, plusB[] = { 50, 25, 50, 75 }, crossA[] = { 36, 36, 64, 64 }, crossB[] = { 36, 64, 64, 36 },

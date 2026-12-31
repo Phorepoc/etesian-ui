@@ -2793,6 +2793,7 @@ public:
 	void BannerIcon(CBitmapContext& gc, CEtEvent::TKind aKind, TInt aId, const TRect& aR, TRgb aGround) const { EventsIcon(gc, aKind, aR, iEv->Entry(aKind, aId), aGround); }
 	void FaceReady()
 		{
+		iEv->Again();
 		if (iStatusAct)
 			iStatusAct->FaceCome();
 		if (iPage == EPageEvents && iShown)
@@ -2997,6 +2998,13 @@ public:
 			LaunchUid(KLogsAppUid, _L8("missed"));			// (LogsUiCmdStarterConsts::KMissedView: the page of the missed calls)
 		else
 			LaunchUid(aKind == CEtEvent::ECalendar ? KCalendarAppUid : KMessagesAppUid);
+		}
+	TBool EventsFirst(const CEtEvent& aEvent) const
+		{
+		TBool top = EFalse;
+		if (aEvent.iNumber.Length())
+			iFaces->Face(KNullContactId, aEvent.iNumber, iEvSize * 94 / 100, &top);
+		return top;
 		}
 	// the application an entry belongs to: text messages to the shell's own one, where it is there
 	const CEtApp* EventsApp(CEtEvent::TKind aKind, const CEtEvent* aOne) const

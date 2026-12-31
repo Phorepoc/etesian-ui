@@ -111,6 +111,7 @@ class MEtEventsOwner
 public:
 	virtual void EventsChanged() = 0;
 	virtual void EventsOpen(CEtEvent::TKind aKind, TInt aId) = 0;			// 0: several of them
+	virtual TBool EventsFirst(const CEtEvent& aEvent) const = 0;		// from one of the favourites
 	virtual void EventsAsk(const CEtEvent& aEvent) = 0;		// a touch on an entry in edit mode
 	virtual void EventsIcon(CBitmapContext& aGc, CEtEvent::TKind aKind, const TRect& aR, const CEtEvent* aOne) const = 0;		// aOne: the row is this one alone
 	};
@@ -218,7 +219,8 @@ public:
 		}
 
 	TBool Asking() const { return IsActive(); }			// the calls are on their way: EventsChanged follows
-	// what came since the last call of this. The first call only notes what is there
+	// who is a favourite is known now, or has changed
+	void Again() { Build(); }
 	const CEtEvent* Entry(CEtEvent::TKind aKind, TInt aId) const
 		{
 		for (TInt i = 0; aId && i < iItems.Count(); i++)
@@ -226,6 +228,7 @@ public:
 				return iItems[i];
 		return NULL;
 		}
+	// what came since the last call of this. The first call only notes what is there
 	TBool TakeNew(CEtEvent::TKind& aKind, TInt& aId, TDes& aTitle, TDes& aText)
 		{
 		TBool any = EFalse;
@@ -738,7 +741,13 @@ private:
 			}
 		}
 	// every message with all its lines; whoever wrote last stands first, the others of that person right below
+	// first those of the favourites
 	void BuildMessages()
+		{
+		BuildMessages(ETrue);
+		BuildMessages(EFalse);
+		}
+	void BuildMessages(TBool aTop)
 		{
 		const TInt width = iWidth - TextLeft(EFalse) - (iEditing ? Dp(38) : 0), line = iFace[EText]->HeightInPixels();
 		for (TInt i = 0; i < iItems.Count(); i++)
@@ -750,6 +759,8 @@ private:
 				before--;
 			if (before >= 0)
 				continue;				// stands with the first one of this person
+			if (iOwner.EventsFirst(*iItems[i]) != aTop)
+				continue;
 			for (TInt j = i; j < iItems.Count(); j++)
 				{
 				CEtEvent& e = *iItems[j];

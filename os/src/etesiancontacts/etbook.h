@@ -173,10 +173,36 @@ public:
 		return aId;
 		}
 	void DeleteL(TContactItemId aId) { iDb->DeleteContactL(aId); }
-	// the small picture of a person, or NULL, and the file it was made from, which may be gone. The caller owns the data
-	HBufC8* PictureL(TContactItemId aId, TDes& aFile)
+	// another picture (a small JPEG and the file it is from), or none: no data
+	void SetPictureL(TContactItemId aId, const TDesC8& aData, const TDesC& aFile)
 		{
-		static const TInt32 KFileField = 0x101F8841;		// the stock Phonebook's field for the file (KUidContactFieldCodImageValue of its private header)
+		CContactItem* const item = iDb->OpenContactL(aId);
+		CleanupStack::PushL(item);
+		TRAPD(r, PutPictureL(*item, aData, aFile); iDb->CommitContactL(*item));
+		if (r != KErrNone)
+			{
+			TRAP_IGNORE(iDb->CloseContactL(aId));
+			User::Leave(r);
+			}
+		CleanupStack::PopAndDestroy(item);
+		}
+	// one of the favourites of the phonebook, or not: the same mark as the stock Phonebook sets, a field with the place in their order
+	void SetTopL(TContactItemId aId, TBool aTop)
+		{
+		CContactItem* const item = iDb->OpenContactL(aId);
+		CleanupStack::PushL(item);
+		TRAPD(r, PutTopL(*item, aTop); iDb->CommitContactL(*item));
+		if (r != KErrNone)
+			{
+			TRAP_IGNORE(iDb->CloseContactL(aId));
+			User::Leave(r);
+			}
+		CleanupStack::PopAndDestroy(item);
+		}
+	// the small picture of a person, or NULL, and the file it was made from, which may be gone. The caller owns the data
+	HBufC8* PictureL(TContactItemId aId, TDes& aFile, TBool& aTop)
+		{
+		aTop = EFalse;
 		aFile.Zero();
 		CContactItem* const item = iDb->ReadContactLC(aId);
 		const CContactItemFieldSet& set = item->CardFields();
@@ -184,7 +210,9 @@ public:
 		for (TInt i = 0; i < set.Count(); i++)
 			{
 			const CContactItemField& f = set[i];
-			if (f.ContentType().ContainsFieldType(TUid::Uid(KFileField)))
+			if (f.ContentType().ContainsFieldType(TUid::Uid(KTopField)))
+				aTop = ETrue;
+			else if (f.ContentType().ContainsFieldType(TUid::Uid(KFileField)))
 				{
 				const TPtrC t = Text(f);
 				if (t.Length() <= aFile.MaxLength())
@@ -272,6 +300,53 @@ public:
 		}
 
 private:
+	enum { KTopField = 0x200100E3 };		// KUidContactFieldTopContactValue of the virtual phonebook
+	enum { KFileField = 0x101F8841 };		// the stock Phonebook's field for the file (KUidContactFieldCodImageValue of its private header)
+	static void PutPictureL(CContactItem& aItem, const TDesC8& aData, const TDesC& aFile)
+		{
+		for (TInt i = aItem.CardFields().Count() - 1; i >= 0; i--)
+			{
+			const CContentType& t = aItem.CardFields()[i].ContentType();
+			if (t.ContainsFieldType(KUidContactFieldPicture) || t.ContainsFieldType(TUid::Uid(KFileField)))
+				aItem.RemoveField(i);
+			}
+		if (!aData.Length())
+			return;
+		CContactItemField* const p = CContactItemField::NewLC(KStorageTypeStore, KUidContactFieldPicture);
+		p->SetMapping(KUidContactFieldVCardMapPHOTO);
+		p->StoreStorage()->SetThingL(aData);
+		aItem.AddFieldL(*p);
+		CleanupStack::Pop(p);
+		CContactItemField* const f = CContactItemField::NewLC(KStorageTypeText, TUid::Uid(KFileField));
+		f->SetMapping(KUidContactFieldVCardMapNotRequired);
+		f->TextStorage()->SetTextL(aFile);
+		aItem.AddFieldL(*f);
+		CleanupStack::Pop(f);
+		}
+	static TInt TopField(const CContactItemFieldSet& aSet)
+		{
+		for (TInt i = 0; i < aSet.Count(); i++)
+			if (aSet[i].ContentType().ContainsFieldType(TUid::Uid(KTopField)))
+				return i;
+		return KErrNotFound;
+		}
+	static void PutTopL(CContactItem& aItem, TBool aTop)
+		{
+		const TInt at = TopField(aItem.CardFields());
+		if (!aTop)
+			{
+			if (at != KErrNotFound)
+				aItem.RemoveField(at);
+			return;
+			}
+		if (at != KErrNotFound)
+			return;
+		CContactItemField* const f = CContactItemField::NewLC(KStorageTypeText, TUid::Uid(KTopField));
+		f->SetMapping(KUidContactFieldVCardMapNotRequired);
+		f->TextStorage()->SetTextL(_L("9999"));			// behind those the stock Phonebook has put in order
+		aItem.AddFieldL(*f);
+		CleanupStack::Pop(f);
+		}
 	void HandleContactViewEvent(const CContactViewBase&, const TContactViewEvent& aEvent)
 		{
 		if (aEvent.iEventType == TContactViewEvent::EReady)

@@ -52,6 +52,14 @@ public:
 		return m ? &m->iMask : NULL;
 		}
 
+	// a star with five points, slightly rounded, in the square aR; aWidth 0 = filled
+	void Star(CBitmapContext& aGc, const TRect& aR, TInt aWidth, TRgb aColour)
+		{
+		const CMask* const m = Mask(EStar, aR.Width(), aR.Width(), aWidth, aColour);
+		if (m)
+			Blit(aGc, aR.iTl, *m, TRect(TPoint(0, 0), m->iMask.SizeInPixels()));
+		}
+
 	// a line with round ends
 	void Line(CBitmapContext& aGc, const TPoint& aFrom, const TPoint& aTo, TInt aWidth, TRgb aColour)
 		{
@@ -62,7 +70,7 @@ public:
 		}
 
 private:
-	enum TKind { ECorners, ESquircle, ELine };
+	enum TKind { ECorners, ESquircle, ELine, EStar };
 	class CMask : public CBase
 		{
 	public:
@@ -83,6 +91,26 @@ private:
 			{
 		case ECorners:			// a circle: the four corners side by side
 			return Root((aX - aM.iA) * (aX - aM.iA) + (aY - aM.iA) * (aY - aM.iA)) - aM.iA;
+		case EStar:
+			{
+			// the corners around the middle: points at 38 % of the side, notches at 17 %; 3 % more all around rounds the points
+			static const TReal px[] = { 0, 0.1, 0.361, 0.162, 0.223, 0, -0.223, -0.162, -0.361, -0.1 }, py[] = { -0.38, -0.138, -0.117, 0.053, 0.307, 0.17, 0.307, 0.053, -0.117, -0.138 };
+			const TReal x = aX / aM.iA - 0.5, y = aY / aM.iA - 0.52;
+			TReal best = 4;
+			TBool in = EFalse;
+			for (TInt i = 0, j = 9; i < 10; j = i++)
+				{
+				const TReal dx = px[j] - px[i], dy = py[j] - py[i], wx = x - px[i], wy = y - py[i];
+				TReal t = (wx * dx + wy * dy) / (dx * dx + dy * dy);
+				t = t < 0 ? 0 : (t > 1 ? 1 : t);
+				const TReal d2 = (wx - t * dx) * (wx - t * dx) + (wy - t * dy) * (wy - t * dy);
+				best = d2 < best ? d2 : best;
+				if ((py[i] > y) != (py[j] > y) && x < px[i] + dx * (y - py[i]) / dy)
+					in = !in;
+				}
+			best = Root(best);
+			return ((in ? -best : best) - 0.03) * aM.iA;
+			}
 		default:
 			{
 			const TReal dx = aM.iA, dy = aM.iB, w = aM.iWidth;
@@ -118,7 +146,7 @@ private:
 		m->iB = aB;
 		m->iWidth = aWidth;
 		m->iColour = aColour;
-		const TSize s = aKind == ECorners ? TSize(2 * aA, 2 * aA) : (aKind == ESquircle ? TSize(aA, aB) : TSize((aA < 0 ? -aA : aA) + 2 * aWidth, (aB < 0 ? -aB : aB) + 2 * aWidth));
+		const TSize s = aKind == ECorners ? TSize(2 * aA, 2 * aA) : (aKind == ESquircle || aKind == EStar ? TSize(aA, aB) : TSize((aA < 0 ? -aA : aA) + 2 * aWidth, (aB < 0 ? -aB : aB) + 2 * aWidth));
 		if (s.iWidth <= 0 || s.iHeight <= 0)
 			User::Leave(KErrArgument);
 		User::LeaveIfError(m->iBmp.Create(s, EColor16MU));
