@@ -3014,6 +3014,12 @@ public:
 		const CEtApp* const own = aKind == CEtEvent::EMessage && (!aOne || aOne->iSms) ? FindApp(KEtesianMessagesUid) : NULL;
 		return own ? own : FindApp(KMessagesAppUid);
 		}
+	void EventsSign(CBitmapContext& gc, const CEtEvent& aEvent, const TRect& aR) const
+		{
+		const CEtApp* const app = EventsApp(aEvent.iKind, &aEvent);
+		if (app)
+			DrawIcon(gc, *app, aR, 100);
+		}
 	void EventsIcon(CBitmapContext& gc, CEtEvent::TKind aKind, const TRect& aR, const CEtEvent* aOne) const { EventsIcon(gc, aKind, aR, aOne, Rgb(KColBg)); }
 	void EventsIcon(CBitmapContext& gc, CEtEvent::TKind aKind, const TRect& aR, const CEtEvent* aOne, TRgb aGround) const
 		{

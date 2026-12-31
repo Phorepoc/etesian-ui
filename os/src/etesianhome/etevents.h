@@ -96,6 +96,8 @@ public:
 	TBuf<100> iNumber;		// a missed call's and a text message's
 	HBufC* iBody = NULL;	// a message's whole text
 	TBool iSms = EFalse;	// a text message: the shell's own Messages knows no other kind
+	TBool iFirst = EFalse;	// from one of the favourites
+	TBool iTop = EFalse;	// stands in a favourite's group
 private:
 	void WrapL(const CFont& aFont, TInt aWidth)
 		{
@@ -114,6 +116,7 @@ public:
 	virtual void EventsOpen(CEtEvent::TKind aKind, TInt aId) = 0;			// 0: several of them
 	virtual TBool EventsFirst(const CEtEvent& aEvent) const = 0;		// from one of the favourites
 	virtual void EventsAsk(const CEtEvent& aEvent) = 0;		// a touch on an entry in edit mode
+	virtual void EventsSign(CBitmapContext& aGc, const CEtEvent& aEvent, const TRect& aR) const = 0;		// the application's icon, small
 	virtual void EventsIcon(CBitmapContext& aGc, CEtEvent::TKind aKind, const TRect& aR, const CEtEvent* aOne) const = 0;		// aOne: the row is this one alone
 	};
 
@@ -352,7 +355,7 @@ public:
 				return EFalse;
 			case EGroup:
 				if (aEdit && aP.iX >= r.iRect.iBr.iX - Dp(38))
-					PutAway(r.iKind, NULL);
+					PutAway(r.iKind, NULL, ETrue);
 				else
 					iOpen[r.iKind] = !iOpen[r.iKind];
 				Build();
@@ -654,10 +657,10 @@ private:
 		}
 
 	// ---- put away
-	void PutAway(TInt aKind, const CEtEvent* aOne)
+	void PutAway(TInt aKind, const CEtEvent* aOne, TBool aRest = EFalse)
 		{
 		for (TInt i = iItems.Count() - 1; i >= 0; i--)
-			if (iItems[i]->iKind == aKind && (!aOne || iItems[i] == aOne))
+			if (iItems[i]->iKind == aKind && (!aOne || iItems[i] == aOne) && !(aRest && iItems[i]->iTop))
 				{
 				TGone g;
 				g.iKind = aKind;
@@ -735,10 +738,10 @@ private:
 		if (!iWidth)
 			return;
 		const TInt head = Dp(36);
-		TBool any = EFalse;
+		TBool any = BuildPeople(head);
 		for (TInt k = 0; k < CEtEvent::EKinds; k++)
 			{
-			const TInt n = Of(k);
+			const TInt n = Rest(k);
 			if (!n)
 				continue;
 			if (k == CEtEvent::ECalendar || !any)
@@ -755,39 +758,85 @@ private:
 			if (group && !iOpen[k])
 				continue;
 			for (TInt i = 0; i < iItems.Count(); i++)
-				if (iItems[i]->iKind == k)
-					Push(EItem, k, i, group, k == CEtEvent::ECalendar ? Dp(34) : Dp(group ? 52 : 62) + (Lines(*iItems[i], group) > 1 ? iFace[EText]->HeightInPixels() : 0));
+				if (iItems[i]->iKind == k && !iItems[i]->iTop)
+					PushItem(i, group);
 			}
 		}
-	// every message with all its lines; whoever wrote last stands first, the others of that person right below
-	// first those of the favourites
-	void BuildMessages()
+	TInt Rest(TInt aKind) const		// of a kind, without those that stand with a favourite
 		{
-		BuildMessages(ETrue);
-		BuildMessages(EFalse);
+		TInt n = 0;
+		for (TInt i = 0; i < iItems.Count(); i++)
+			n += iItems[i]->iKind == aKind && !iItems[i]->iTop;
+		return n;
 		}
-	void BuildMessages(TBool aTop)
+	void PushItem(TInt aItem, TBool aNested)
 		{
-		const TInt width = iWidth - TextLeft(EFalse) - (iEditing ? Dp(38) : 0), line = iFace[EText]->HeightInPixels();
+		CEtEvent& e = *iItems[aItem];
+		TInt h = Dp(aNested ? 52 : 62);
+		if (e.iKind == CEtEvent::ECalendar)
+			h = Dp(34);
+		else if (e.iKind == CEtEvent::EMessage)
+			{
+			e.Wrap(*iFace[EText], iWidth - TextLeft(EFalse) - (iEditing ? Dp(38) : 0));
+			h += Max(0, e.LineCount() - 1) * iFace[EText]->HeightInPixels();
+			}
+		else if (Lines(e, aNested) > 1)
+			h += iFace[EText]->HeightInPixels();
+		Push(EItem, e.iKind, aItem, aNested, h);
+		}
+	// the favourites of the phonebook first, each of them once: everything that came from this person, whatever the application, the newest on top.
+	// A mail has no number: it belongs to the person whose name it carries. ETrue: there was one, and the list has its heading
+	TBool BuildPeople(TInt aHead)
+		{
 		for (TInt i = 0; i < iItems.Count(); i++)
 			{
-			if (iItems[i]->iKind != CEtEvent::EMessage)
+			CEtEvent& e = *iItems[i];
+			e.iTop = EFalse;
+			e.iFirst = e.iKind != CEtEvent::ECalendar && iOwner.EventsFirst(e);
+			}
+		for (TBool any = EFalse;; any = ETrue)
+			{
+			const TInt one = Newest(NULL);
+			if (one < 0)
+				return any;
+			if (!any)
+				Push(EHead, iItems[one]->iKind, -1, EFalse, aHead);
+			for (TInt i = one; i >= 0; i = Newest(iItems[one]))
+				{
+				iItems[i]->iTop = ETrue;
+				PushItem(i, i != one);
+				}
+			}
+		}
+	// the newest entry that stands nowhere yet: of a favourite, or of the person of aOf
+	TInt Newest(const CEtEvent* aOf) const
+		{
+		TInt at = -1;
+		for (TInt i = 0; i < iItems.Count(); i++)
+			{
+			const CEtEvent& e = *iItems[i];
+			if (e.iKind == CEtEvent::ECalendar || e.iTop || (at >= 0 && e.iTime <= iItems[at]->iTime))
+				continue;
+			if (aOf ? e.iTitle.CompareF(aOf->iTitle) == 0 || (e.iNumber.Length() && e.iNumber == aOf->iNumber) : e.iFirst)
+				at = i;
+			}
+		return at;
+		}
+	// every message with all its lines; whoever wrote last stands first, the others of that person right below
+	void BuildMessages()
+		{
+		for (TInt i = 0; i < iItems.Count(); i++)
+			{
+			if (iItems[i]->iKind != CEtEvent::EMessage || iItems[i]->iTop)
 				continue;
 			TInt before = i - 1;
-			while (before >= 0 && !(iItems[before]->iKind == CEtEvent::EMessage && iItems[before]->iTitle == iItems[i]->iTitle))
+			while (before >= 0 && !(iItems[before]->iKind == CEtEvent::EMessage && !iItems[before]->iTop && iItems[before]->iTitle == iItems[i]->iTitle))
 				before--;
 			if (before >= 0)
 				continue;				// stands with the first one of this person
-			if (iOwner.EventsFirst(*iItems[i]) != aTop)
-				continue;
 			for (TInt j = i; j < iItems.Count(); j++)
-				{
-				CEtEvent& e = *iItems[j];
-				if (e.iKind != CEtEvent::EMessage || (j != i && e.iTitle != iItems[i]->iTitle))
-					continue;
-				e.Wrap(*iFace[EText], width);
-				Push(EItem, CEtEvent::EMessage, j, j != i, Dp(j != i ? 52 : 62) + Max(0, e.LineCount() - 1) * line);
-				}
+				if (iItems[j]->iKind == CEtEvent::EMessage && !iItems[j]->iTop && (j == i || iItems[j]->iTitle == iItems[i]->iTitle))
+					PushItem(j, j != i);
 			}
 		}
 	TInt TextLeft(TBool) const { return Dp(44) + Dp(12); }
@@ -796,14 +845,14 @@ private:
 		return iFace[EText]->TextWidthInPixels(aE.iText) > iWidth - TextLeft(aNested) ? 2 : 1;
 		}
 	// "2 missed calls" and who they are from
-	void Heading(TInt aKind, TDes& aTitle, TDes& aText) const
+	void Heading(TInt aKind, TDes& aTitle, TDes& aText, TBool aRest = EFalse) const
 		{
-		const TInt n = Of(aKind);
+		const TInt n = aRest ? Rest(aKind) : Of(aKind);
 		aTitle.Zero();
 		aText.Zero();
 		TInt first = -1;
 		for (TInt i = 0; i < iItems.Count(); i++)
-			if (iItems[i]->iKind == aKind)
+			if (iItems[i]->iKind == aKind && !(aRest && iItems[i]->iTop))
 				{
 				if (first < 0)
 					first = i;
@@ -912,8 +961,8 @@ private:
 		TBuf<24> meta;
 		if (aRow.iType == EGroup)
 			{
-			Heading(aRow.iKind, title, text);
-			meta.Num(Of(aRow.iKind));
+			Heading(aRow.iKind, title, text, ETrue);
+			meta.Num(Rest(aRow.iKind));
 			}
 		else
 			{
@@ -924,6 +973,9 @@ private:
 		const TInt ht = iFace[ETitle]->HeightInPixels(), hx = iFace[EText]->HeightInPixels();
 		const TInt mw = iFace[EMeta]->TextWidthInPixels(meta);
 		TInt y = r.iTl.iY + Dp(aRow.iNested ? 6 : 10);
+		const TBool top = aRow.iType == EItem && iItems[aRow.iItem]->iTop;
+		if (top && aRow.iNested)			// which application this one of the person came from
+			iOwner.EventsSign(aGc, *iItems[aRow.iItem], TRect(TPoint(r.iTl.iX + icon - Dp(20), y + (ht - Dp(20)) / 2), TSize(Dp(20), Dp(20))));
 		if (aRow.iType == EGroup)
 			{
 			const TInt h = Dp(20), w = Max(Dp(24), mw + 2 * Dp(7));
@@ -935,7 +987,11 @@ private:
 		else
 			{
 			Text(aGc, *iFace[EMeta], meta, TRect(r.iBr.iX - mw - 2, y, r.iBr.iX, y + ht), grey, CGraphicsContext::ERight);
-			Text(aGc, *iFace[ETitle], title, TRect(left, y, r.iBr.iX - mw - Dp(8), y + ht), white);
+			const TInt star = top && !aRow.iNested ? Dp(16) : 0;
+			const TInt right = r.iBr.iX - mw - Dp(8) - (star ? star + Dp(6) : 0);
+			Text(aGc, *iFace[ETitle], title, TRect(left, y, right, y + ht), white);
+			if (star)
+				iShapes.Star(aGc, TRect(TPoint(Min(left + iFace[ETitle]->TextWidthInPixels(title), right) + Dp(6), y + (ht - star) / 2), TSize(star, star)), 0, TRgb(0xF2, 0xB1, 0x11));
 			}
 		y += ht + Dp(2);
 		if (aRow.iType == EItem && iItems[aRow.iItem]->LineCount())
