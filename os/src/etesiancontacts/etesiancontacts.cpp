@@ -209,7 +209,7 @@ private:
 		iScroll = aPage == EList ? Min(iListAt, MaxScroll()) : 0;
 		iRoll->Stale();
 		if (iSearching)
-			TRAP_IGNORE(OpenFieldL(TBuf<KQuery>(iQuery), KQuery, EAknEditorLowerCase));
+			TRAP_IGNORE(OpenFieldL(TBuf<KQuery>(iQuery), KQuery, EAknEditorLowerCase, EFalse, EFalse));
 		DrawNow();
 		}
 	void ReadCardL()

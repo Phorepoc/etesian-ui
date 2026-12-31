@@ -1753,6 +1753,7 @@ public:
 	// the on-screen keyboard, on a device that has one
 	void AskKeyboard()
 		{
+		CCoeEnv::Static()->SyncNotifyFocusObserversOfChangeInFocus();			// or the input method hears of the field after the request, and drops it
 		MCoeFepAwareTextEditor* const text = iField->InputCapabilities().FepAwareTextEditor();
 		MCoeFepAwareTextEditor_Extension1* const ext = text ? text->Extension1() : NULL;
 		CAknEdwinState* const state = ext ? static_cast<CAknEdwinState*>(ext->State(KNullUid)) : NULL;

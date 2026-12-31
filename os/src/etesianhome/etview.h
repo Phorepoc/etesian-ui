@@ -199,7 +199,8 @@ protected:
 	// ---- the text field ----------------------------------------------------------------------------------------------------------------------------------------
 	TBool FieldThere() const { return iField && !iSheet->Visible() && FieldWanted(); }
 	// a new one for every kind of input: a field that took digits keeps their letter case for the text that follows
-	void OpenFieldL(const TDesC& aText, TInt aLimit, TInt aCase, TBool aNumber = EFalse)
+	// aAsk: with the on-screen keyboard, which covers the page. Not when a page comes back with what was typed before
+	void OpenFieldL(const TDesC& aText, TInt aLimit, TInt aCase, TBool aNumber = EFalse, TBool aAsk = ETrue)
 		{
 		CloseField();
 		CEikEdwin* const f = new (ELeave) CEikEdwin;
@@ -226,7 +227,8 @@ protected:
 		iField->SetEdwinObserver(this);
 		iField->SetFocus(ETrue);
 		iField->SetCursorPosL(aText.Length(), EFalse);
-		AskKeyboard();
+		if (aAsk)
+			AskKeyboard();
 		}
 	void CloseField()
 		{
@@ -492,6 +494,7 @@ private:
 
 	void AskKeyboard()
 		{
+		CCoeEnv::Static()->SyncNotifyFocusObserversOfChangeInFocus();			// or the input method hears of the field after the request, and drops it
 		MCoeFepAwareTextEditor* const text = iField->InputCapabilities().FepAwareTextEditor();
 		MCoeFepAwareTextEditor_Extension1* const ext = text ? text->Extension1() : NULL;
 		CAknEdwinState* const state = ext ? static_cast<CAknEdwinState*>(ext->State(KNullUid)) : NULL;
