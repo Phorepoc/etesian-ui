@@ -5341,13 +5341,14 @@ private:
 			self->StandbyTick();
 			return 0;
 			}
-		const TBool locked = self->iKl.IsKeyLockEnabled();
+		const TBool locked = self->iKl.IsKeyLockEnabled() || HasCode();
 		TInt on = 1;
 		HAL::Get(HAL::EDisplayState, on);
 		if (on == 0)
 			{
 			// the display is off: nothing is drawn (a redraw every tick kept the phone busy). The lock follows the blank, as on the N9: an inactivity
 			// blank locks the phone just as the power key does.
+			self->iAsking = EFalse;
 			if (!self->iDispOff)
 				{
 				self->iDispOff = ETrue;
@@ -5368,7 +5369,9 @@ private:
 			self->iDispOff = EFalse;
 			self->iDrawn = EFalse;				// the display is back: draw the layer again once
 			}
-		if (locked && !self->iShown)
+		if (!locked)
+			self->iAsking = EFalse;
+		if (locked && !self->iShown && !self->iAsking)
 			self->Show();
 		else if (self->iShown)
 			{
@@ -5737,9 +5740,29 @@ private:
 public:
 	void Unlock()
 		{
+		if (HasCode())
+			{
+			// the lock with a code: only the system's autolock program can open it, and it asks for the code at this key. This layer stays away until
+			// the phone is open or its display has gone dark, or it would cover the question
+			RDebug::Printf("PH: [etesianlock] the lock code is asked for");
+			iAsking = ETrue;
+			iKl.DisableKeyLock();				// (the key guard only: it would take the taps on the question)
+			Hide();
+			TKeyEvent k = { EKeyDeviceF, EStdKeyDeviceF, 0, 0 };
+			iWs.SimulateKeyEvent(k);
+			iWs.Flush();
+			return;
+			}
 		RDebug::Printf("PH: [etesianlock] unlock");
 		iKl.DisableKeyLock();
 		Hide();
+		}
+	// locked with the lock code (KCoreAppUIsAutolockStatus: what the system's autolock program publishes), not only by the key guard
+	static TBool HasCode()
+		{
+		static const TUid KCoreUis = { 0x101F8767 };
+		TInt v = 0;
+		return RProperty::Get(KCoreUis, 0x501, v) == KErrNone && v > 1;
 		}
 private:
 	MEtLockSource& iSrc;
@@ -5761,7 +5784,7 @@ private:
 	TSize iScreen;
 	TPoint iDown;
 	TRect iMusicBox;				// the music's card, empty when nothing plays
-	TBool iShown = EFalse, iDrawn = EFalse, iDispOff = EFalse, iAside = EFalse;
+	TBool iShown = EFalse, iDrawn = EFalse, iDispOff = EFalse, iAside = EFalse, iAsking = EFalse;
 	TInt iLastMin = -1, iTick = 0;
 	TTime iDownTime;
 	};
@@ -5866,9 +5889,10 @@ public:
 	void PowerLock() { StatusLock(); }
 	void PowerCall()
 		{
+		const TBool code = CEtLock::HasCode();	// (the question for the lock code has its own key for an emergency call)
 		if (iLock && iLock->Shown())
 			iLock->Unlock();
-		if (iView)
+		if (iView && !code)
 			iView->LaunchUid(TUint32(KEtesianPhoneUid));
 		}
 	void NewEvent(CEtEvent::TKind aKind, TInt aId, const TDesC& aTitle, const TDesC& aText, TInt aIcon)
