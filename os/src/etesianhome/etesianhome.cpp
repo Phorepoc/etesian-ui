@@ -69,6 +69,7 @@
 #include "etweather.h"
 #include "etanswer.h"
 #include "etcallbar.h"
+#include "etsigns.h"
 #include "etnative.h"
 #include "etvolume.h"
 #include "etpower.h"
@@ -307,6 +308,7 @@ public:
 		delete iAppTimer;
 		delete iSignal;
 		delete iCallBar;
+		delete iSigns;
 		delete iClock;
 		delete iWatch;
 		delete iPreviewTimer;
@@ -396,6 +398,7 @@ public:
 		iClock->Start(15000000, 15000000, TCallBack(ClockTick, this));
 		TRAP_IGNORE(iSignal = CEtSignal::NewL(*this));
 		TRAP_IGNORE(iCallBar = CEtCallBar::NewL(*this));
+		iSigns = new CEtSigns(TCallBack(SignsChanged, this));
 		ReadBattery();
 		iMenuTimer = CPeriodic::NewL(CActive::EPriorityHigh);
 		iCloseTimer = CPeriodic::NewL(CActive::EPriorityLow);
@@ -3548,8 +3551,8 @@ public:
 		{
 		iShapes->Squircle(gc, aR, Sc(2), Rgb(KColAccent));
 		}
-	// the battery (a rounded body, 7 levels) and the signal bars, right to left from aRight
-	void DrawIndicators(CWindowGc& gc, TInt aRight) const
+	// the battery (a rounded body, 7 levels), the signal bars with the kind of network, and the small signs, right to left from aRight to aLeft
+	void DrawIndicators(CWindowGc& gc, TInt aLeft, TInt aRight) const
 		{
 		const TInt bh = Sc(9), bw = Sc(18), cy = iStatusH / 2;
 		gc.SetPenStyle(CGraphicsContext::ENullPen);
@@ -3589,8 +3592,14 @@ public:
 				gc.DrawText(kind, TRect(x - f->TextWidthInPixels(kind) - 1, 0, x, iStatusH), (iStatusH + f->AscentInPixels() - f->DescentInPixels()) / 2, CGraphicsContext::ERight);
 				gc.DiscardFont();
 				gc.SetPenStyle(CGraphicsContext::ENullPen);
+				aRight = x - f->TextWidthInPixels(kind);
 				}
+			else
+				aRight -= 5 * step;
+			aRight -= Sc(6);
 			}
+		if (iSigns)
+			iSigns->Draw(gc, aLeft, aRight, cy, Sc(13), Sc(5));
 		}
 	// the status menu (a tap on the status bar, guide 20-phone): etstatus.h
 	void SetStatusActions(MEtStatusActions* aAct) { iStatusAct = aAct; }
@@ -3915,9 +3924,9 @@ public:
 		TRAP_IGNORE(now.FormatL(ts, _L("%J%:1%T%+B")));
 		gc.SetPenColor(Rgb(KColFg));
 		gc.DrawText(ts, TRect(iW / 2, 0, iW - iMargin, iStatusH), sb, CGraphicsContext::ERight);
-		const TInt tw = f->TextWidthInPixels(ts);
+		const TInt tw = f->TextWidthInPixels(ts), name = Min(iW / 2, iMargin + f->TextWidthInPixels(left));
 		gc.DiscardFont();
-		DrawIndicators(gc, iW - iMargin - tw - Sc(10));
+		DrawIndicators(gc, name + Sc(8), iW - iMargin - tw - Sc(10));
 		if (iMenu && iMenu->Visible())
 			iMenu->Draw(gc);
 		if (iSheet->Visible() && !iEditApps && !iEditEv && !iEditWi)
@@ -4507,6 +4516,7 @@ public:
 				return TPtrC();
 			}
 		}
+	static TInt SignsChanged(TAny* aSelf) { static_cast<CEtHomeContainer*>(aSelf)->CallBarChanged(); return 0; }
 	void CallBarChanged()
 		{
 		if (iShown)
@@ -4666,6 +4676,7 @@ private:
 	TPoint iDragPos;
 	CEtSignal* iSignal = NULL;
 	CEtCallBar* iCallBar = NULL;
+	CEtSigns* iSigns = NULL;
 	};
 
 // ---- edge gestures (guide 20-phone.md section 1 and 23-phone-behaviour.md "Edge swipes over an app") ----
