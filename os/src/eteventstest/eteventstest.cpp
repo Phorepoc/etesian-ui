@@ -4,6 +4,8 @@
 // eteventstest -- test utility, not in the package: fills what the Events page lists. Three missed calls (two of them of one caller), two unread text
 // messages, one of them long, and three calendar entries of today, one for the whole day. "eteventstest clear" sets the number of missed calls to 0. "new N" sets
 // it to N; "logadd", "log" and "logclear" store one missed call, list what the event log finds with each filter, and empty the event log.
+// "miss NUMBER NAME" stores one missed call of that person.
+// "undo" removes what the run without an argument stored, and nothing else. An argument that is not known stores nothing.
 #include <e32base.h>
 #include <e32debug.h>
 #include <f32file.h>
@@ -19,6 +21,8 @@
 #include <msvuids.h>
 #include <calsession.h>
 #include <calentryview.h>
+#include <calinstance.h>
+#include <calinstanceview.h>
 #include <calentry.h>
 #include <caltime.h>
 #include <cntdb.h>
@@ -446,10 +450,128 @@ static void LogClearL(RFs& aFs)
 	CleanupStack::PopAndDestroy(2, logs);
 	}
 
+// the calls of CallsL: found by their numbers
+static TInt UndoCallsL(RFs& aFs)
+	{
+	static const TText* const KNumbers[] = { _S("+495550101"), _S("+495550199") };
+	TInt n = 0;
+	CLogClient* const logs = CLogClient::NewL(aFs);
+	CleanupStack::PushL(logs);
+	CWaitFor* const w = new (ELeave) CWaitFor;
+	CleanupStack::PushL(w);
+	for (TInt i = 0; i < 2; i++)
+		{
+		RArray<TInt> ids;
+		CleanupClosePushL(ids);
+		CLogViewEvent* const v = CLogViewEvent::NewL(*logs);
+		CleanupStack::PushL(v);
+		CLogFilter* const f = CLogFilter::NewL();
+		CleanupStack::PushL(f);
+		const TPtrC number(KNumbers[i]);
+		f->SetEventType(KLogCallEventTypeUid);
+		f->SetNumber(number);
+		TBool more = v->SetFilterL(*f, w->iStatus);
+		while (more)
+			{
+			w->WaitL();
+			if (v->Event().Number() == number)
+				ids.AppendL(v->Event().Id());
+			more = v->NextL(w->iStatus);
+			}
+		CleanupStack::PopAndDestroy(2, v);		// f, v
+		for (TInt k = 0; k < ids.Count(); k++, n++)
+			{
+			logs->DeleteEvent(ids[k], w->iStatus);
+			w->WaitL();
+			}
+		CleanupStack::PopAndDestroy(&ids);
+		}
+	CleanupStack::PopAndDestroy(2, logs);
+	return n;
+	}
+
+// the messages of MessagesL: found by their senders, in the inbox only
+static TInt UndoMessagesL()
+	{
+	TInt n = 0;
+	CSilent* const o = new (ELeave) CSilent;
+	CleanupStack::PushL(o);
+	CMsvSession* const s = CMsvSession::OpenSyncL(*o);
+	CleanupStack::PushL(s);
+	CMsvEntry* const inbox = CMsvEntry::NewL(*s, KMsvGlobalInBoxIndexEntryId, TMsvSelectionOrdering());
+	CleanupStack::PushL(inbox);
+	CMsvEntrySelection* const all = inbox->ChildrenL();
+	CleanupStack::PushL(all);
+	for (TInt i = 0; i < all->Count(); i++)
+		{
+		const TMsvEntry e(inbox->ChildDataL((*all)[i]));
+		if (e.iMtm == KTextMessageType && (e.iDetails == _L("Bert Example") || e.iDetails == _L("Clara Example")))
+			{
+			inbox->DeleteL((*all)[i]);
+			n++;
+			}
+		}
+	CleanupStack::PopAndDestroy(4, o);
+	return n;
+	}
+
+// the entries of CalendarL: found by their texts and by an identifier that is only a number (EntryL), of the last 90 days
+static TInt UndoCalendarL()
+	{
+	CCalSession* const s = CCalSession::NewL();
+	CleanupStack::PushL(s);
+	s->OpenL(KNullDesC);
+	CCalInstanceView* const v = CCalInstanceView::NewL(*s);
+	CleanupStack::PushL(v);
+	RArray<TCalLocalUid> ids;
+	CleanupClosePushL(ids);
+	TTime now;
+	now.HomeTime();
+	TCalTime from, to;
+	from.SetTimeLocalL(now - TTimeIntervalDays(90));
+	to.SetTimeLocalL(now + TTimeIntervalDays(2));
+	RPointerArray<CCalInstance> found;
+	v->FindInstanceL(found, CalCommon::EIncludeAll, CalCommon::TCalTimeRange(from, to));
+	for (TInt i = 0; i < found.Count(); i++)
+		{
+		CCalEntry& e = found[i]->Entry();
+		const TPtrC what(e.SummaryL());
+		TInt64 number;
+		TLex8 l(e.UidL());
+		if ((what == _L("Holiday") || what == _L("Dentist") || what == _L("Call the workshop about the bicycle and its new wheel"))
+			&& l.Val(number) == KErrNone && l.Eos() && ids.Find(e.LocalUidL()) < 0)
+			ids.AppendL(e.LocalUidL());
+		}
+	found.ResetAndDestroy();
+	TInt n = 0;
+	if (ids.Count())
+		{
+		CCalEntryView* const w = CCalEntryView::NewL(*s);
+		CleanupStack::PushL(w);
+		w->DeleteL(ids, n);
+		CleanupStack::PopAndDestroy(w);
+		}
+	CleanupStack::PopAndDestroy(3, s);
+	return n;
+	}
+
 static void NewL(TInt aNew)
 	{
 	CRepository* const repo = CRepository::NewLC(KLogsRepository);
 	User::LeaveIfError(repo->Set(KNewMissedCalls, aNew));
+	CleanupStack::PopAndDestroy(repo);
+	}
+
+static void MissL(RFs& aFs, const TDesC& aWho, const TDesC& aNumber)
+	{
+	CLogClient* const logs = CLogClient::NewL(aFs);
+	CleanupStack::PushL(logs);
+	CallL(*logs, aWho, aNumber);
+	CleanupStack::PopAndDestroy(logs);
+	CRepository* const repo = CRepository::NewLC(KLogsRepository);
+	TInt n = 0;
+	repo->Get(KNewMissedCalls, n);
+	User::LeaveIfError(repo->Set(KNewMissedCalls, n + 1));
 	CleanupStack::PopAndDestroy(repo);
 	}
 
@@ -479,7 +601,7 @@ static void MainL()
 	RFs fs;
 	User::LeaveIfError(fs.Connect());
 	CleanupClosePushL(fs);
-	TBuf<32> arg;
+	TBuf<80> arg;
 	User::CommandLine(arg);
 	const TInt shell = arg.FindF(_L("shell"));
 	if (shell >= 0)
@@ -561,7 +683,34 @@ static void MainL()
 		CleanupStack::PopAndDestroy(2, as);
 		return;
 		}
+	if (arg.FindF(_L("miss ")) == 0)
+		{
+		// "miss NUMBER NAME": one more missed call, of this person
+		const TPtrC rest(arg.Mid(5));
+		const TInt gap = rest.Locate(' ');
+		TRAPD(r, MissL(fs, gap < 0 ? TPtrC(KNullDesC) : rest.Mid(gap + 1), gap < 0 ? rest : rest.Left(gap)));
+		RDebug::Printf("PH: [eteventstest] missed call stored: %d", r);
+		CleanupStack::PopAndDestroy(2, as);
+		return;
+		}
+	if (arg.FindF(_L("undo")) == 0)
+		{
+		TInt calls = 0, messages = 0, entries = 0;
+		TRAPD(c, calls = UndoCallsL(fs));
+		TRAPD(m, messages = UndoMessagesL());
+		TRAPD(k, entries = UndoCalendarL());
+		TRAPD(z, NewL(0));
+		RDebug::Printf("PH: [eteventstest] removed: %d calls (%d), %d messages (%d), %d calendar entries (%d), counter %d", calls, c, messages, m, entries, k, z);
+		CleanupStack::PopAndDestroy(2, as);
+		return;
+		}
 	const TBool clear = arg.FindF(_L("clear")) >= 0;
+	if (arg.Length() && !clear)
+		{
+		RDebug::Print(_L("PH: [eteventstest] not known, nothing done: %S"), &arg);
+		CleanupStack::PopAndDestroy(2, as);
+		return;
+		}
 	TRAPD(c, CallsL(fs, clear ? 0 : 3));
 	RDebug::Printf("PH: [eteventstest] calls: %d", c);
 	if (!clear)
