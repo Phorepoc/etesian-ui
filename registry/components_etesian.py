@@ -18,7 +18,9 @@ _SRC = os.path.join(OS_ROOT, "src", "etesianhome")
 
 COMPONENTS = {
     "etesianlaunch": dict(mmp=os.path.join(_SRC, "etesianlaunch.mmp"), sis=True),
-    "etesianhome": dict(mmp=os.path.join(_SRC, "etesianhome.mmp"), sis=True, flags=["-I", os.path.join(OS_ROOT, "inc"), "-I", os.path.join(OS_ROOT, "src", "phedevmenu")]),
+    # + what a backup of the phone saves: the order of the icons, folders, the row of applications, widgets, the place of the weather
+    "etesianhome": dict(mmp=os.path.join(_SRC, "etesianhome.mmp"), sis=True, flags=["-I", os.path.join(OS_ROOT, "inc"), "-I", os.path.join(OS_ROOT, "src", "phedevmenu")],
+                        rom_data=["private\\e7016b50\\backup_registration.xml=" + os.path.join(_SRC, "data", "backup_registration.xml")]),
     # "Etesian shell": the visible app that chooses the shell for the next start (CenRep key 10), no Control Panel plug-in needed
     "etesianshell": dict(mmp=os.path.join(os.path.dirname(_SRC), "etesianshell", "etesianshell.mmp"), sis=True),
     # the sound of the start-up animation (shell/etesian.txt, bootend=)
@@ -29,8 +31,9 @@ COMPONENTS = {
     "etesiancontacts": dict(mmp=os.path.join(os.path.dirname(_SRC), "etesiancontacts", "etesiancontacts.mmp"), sis=True),
     # the text messages
     "etesianmessages": dict(mmp=os.path.join(os.path.dirname(_SRC), "etesianmessages", "etesianmessages.mmp"), sis=True),
-    # the clock and its alarms
-    "etesianclock": dict(mmp=os.path.join(os.path.dirname(_SRC), "etesianclock", "etesianclock.mmp"), sis=True),
+    # the clock and its alarms; a backup saves the cities of the world clock
+    "etesianclock": dict(mmp=os.path.join(os.path.dirname(_SRC), "etesianclock", "etesianclock.mmp"), sis=True,
+                         rom_data=["private\\e7016b59\\backup_registration.xml=" + os.path.join(os.path.dirname(_SRC), "etesianclock", "data", "backup_registration.xml")]),
     # the calculator
     "etesiancalc": dict(mmp=os.path.join(os.path.dirname(_SRC), "etesiancalc", "etesiancalc.mmp"), sis=True),
     # the calendar
