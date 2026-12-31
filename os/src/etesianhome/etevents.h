@@ -89,6 +89,7 @@ public:
 	const TKind iKind;
 	const TInt iId;
 	TTime iTime;			// local
+	TTime iUtc;				// the same moment, whatever the time zone of the day is
 	TBool iAllDay = EFalse;
 	TBuf<64> iTitle;
 	TBuf<160> iText;
@@ -403,6 +404,7 @@ private:
 	public:
 		TInt iKind;
 		TInt iId;
+		TInt64 iUtc;			// the message server gives the number of a deleted message again after a restart: only the time tells them apart. 0: not known (older file)
 		};
 
 	CEtEvents(MEtEventsOwner& aOwner, CEtShapes& aShapes) : CActive(EPriorityLow), iOwner(aOwner), iShapes(aShapes) { CActiveScheduler::Add(this); }
@@ -413,10 +415,12 @@ private:
 	static const TDesC& Or(const TDesC& aText, const TDesC& aOther) { return aText.Length() ? aText : aOther; }
 	CEtEvent* AddL(CEtEvent::TKind aKind, TInt aId, const TDesC& aTitle, const TDesC& aText, TTime aLocal, TBool aAllDay = EFalse)
 		{
+		const TTime utc(aLocal - User::UTCOffset());
 		for (TInt i = 0; i < iGone.Count(); i++)
-			if (iGone[i].iKind == aKind && iGone[i].iId == aId)
+			if (iGone[i].iKind == aKind && iGone[i].iId == aId && (iGone[i].iUtc == 0 || iGone[i].iUtc == utc.Int64()))
 				return NULL;
 		CEtEvent* const e = new (ELeave) CEtEvent(aKind, aId, aTitle, aText, aLocal);
+		e->iUtc = utc;
 		e->iAllDay = aAllDay;
 		// the newest first; the calendar in the day's order
 		TInt at = 0;
@@ -658,6 +662,7 @@ private:
 				TGone g;
 				g.iKind = aKind;
 				g.iId = iItems[i]->iId;
+				g.iUtc = iItems[i]->iUtc.Int64();
 				if (iGone.Count() >= KRemembered)
 					iGone.Remove(0);
 				iGone.Append(g);
@@ -666,29 +671,43 @@ private:
 				}
 		Save();
 		}
-	void Name(TFileName& aName) const
+	void Name(TFileName& aName, const TDesC& aFile) const
 		{
 		iFs().PrivatePath(aName);
 		aName.Insert(0, _L("C:"));
-		aName.Append(_L("events.dat"));
+		aName.Append(aFile);
 		}
 	void Load()
 		{
 		TFileName n;
-		Name(n);
+		Name(n, _L("eventsgone.dat"));
 		RFile f;
+		TInt size = sizeof(TGone);
 		if (f.Open(iFs(), n, EFileRead) != KErrNone)
-			return;
+			{
+			// up to 0.7.0: the kind and the number alone
+			Name(n, _L("events.dat"));
+			if (f.Open(iFs(), n, EFileRead) != KErrNone)
+				return;
+			size = 2 * sizeof(TInt);
+			}
 		TGone g;
-		TPckg<TGone> p(g);
-		while (iGone.Count() < KRemembered && f.Read(p) == KErrNone && p.Length() == sizeof(TGone))
+		TPtr8 p((TUint8*)&g, sizeof(TGone));
+		for (;;)
+			{
+			g.iUtc = 0;
+			if (iGone.Count() >= KRemembered || f.Read(p, size) != KErrNone || p.Length() != size)
+				break;
 			iGone.Append(g);
+			}
 		f.Close();
 		}
 	void Save()
 		{
 		TFileName n;
-		Name(n);
+		Name(n, _L("events.dat"));
+		iFs().Delete(n);
+		Name(n, _L("eventsgone.dat"));
 		iFs().MkDirAll(n);
 		RFile f;
 		if (f.Replace(iFs(), n, EFileWrite) != KErrNone)
