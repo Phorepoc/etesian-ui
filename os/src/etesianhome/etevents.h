@@ -80,15 +80,18 @@ public:
 			iLines = NULL;
 			}
 		}
-	TInt LineCount() const { return iLines ? iLines->Count() : 0; }
+	TInt LineCount() const { return iLines ? Min(iLines->Count(), iKind == EFeed ? (TInt)KFeedLines : KMaxTInt) : 0; }
 	TPtrC Line(TInt aAt) const
 		{
+		if (iKind == EFeed && aAt == KFeedLines - 1 && iLines->Count() > KFeedLines)
+			return iBody->Mid((*iLines)[aAt].Ptr() - iBody->Ptr());			// all the rest: it is cut where the row ends
 		const TPtrC l((*iLines)[aAt]);
 		TInt n = l.Length();
 		while (n > 0 && (l[n - 1] < ' ' || l[n - 1] == 0x2028 || l[n - 1] == 0x2029))
 			n--;
 		return l.Left(n);
 		}
+	enum { KFeedLines = 4 };		// of a story; a message is shown whole
 	const TKind iKind;
 	const TInt iId;
 	TTime iTime;			// local
