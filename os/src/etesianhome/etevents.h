@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // etevents.h -- what the Events page lists under the date, as in the Etesian launcher: Notifications (the missed calls with who called and when, the
-// unread messages with sender and text, the unread mail), then Calendar (what is left of today). Several of a kind are one row with a number; a touch
-// opens the row, another one an entry of it. A long press shows a cross on every row to put it away, and a touch beside the cross then asks what to do
+// unread messages with sender and their whole text, the unread mail), then Calendar (what is left of today). Messages are never folded: what somebody
+// wrote is read here, and those of one person stand together. Several calls or mails are one row with a number; a touch opens the row, another one an
+// entry of it. A long press shows a cross on every row to put it away, and a touch beside the cross then asks what to do
 // with the entry; Clear puts all of them away. What was put away stays unread in its own application, it is only not listed here again.
 //
 // The sources are the system's own: the log engine's list of missed calls, the message server, the calendar server.
@@ -21,6 +22,9 @@
 #include <msvapi.h>
 #include <msvids.h>
 #include <msvuids.h>
+#include <msvstore.h>
+#include <txtrich.h>
+#include <aknutils.h>
 #include <calsession.h>
 #include <calinstanceview.h>
 #include <calinstance.h>
@@ -39,11 +43,46 @@ public:
 	CEtEvent(TKind aKind, TInt aId, const TDesC& aTitle, const TDesC& aText, TTime aTime) : iKind(aKind), iId(aId), iTime(aTime)
 		{
 		iTitle.Copy(aTitle.Left(iTitle.MaxLength()));
+		Short(aText);
+		}
+	// the text in one line, for the banner and the cards
+	void Short(const TDesC& aText)
+		{
 		iText.Copy(aText.Left(iText.MaxLength()));
 		// a message's line ends are spaces here
 		for (TInt i = 0; i < iText.Length(); i++)
 			if (iText[i] < 0x20 || iText[i] == 0x2028 || iText[i] == 0x2029)
 				iText[i] = ' ';
+		}
+	~CEtEvent()
+		{
+		delete iLines;
+		delete iBody;
+		}
+	// the whole text in lines of this width; the lines point into it
+	void Wrap(const CFont& aFont, TInt aWidth)
+		{
+		if (!iBody || (iLines && iLinesWidth == aWidth && iLinesFont == &aFont))
+			return;
+		delete iLines;
+		iLines = NULL;
+		iLinesWidth = aWidth;
+		iLinesFont = &aFont;
+		TRAPD(e, WrapL(aFont, aWidth));
+		if (e != KErrNone)
+			{
+			delete iLines;
+			iLines = NULL;
+			}
+		}
+	TInt LineCount() const { return iLines ? iLines->Count() : 0; }
+	TPtrC Line(TInt aAt) const
+		{
+		const TPtrC l((*iLines)[aAt]);
+		TInt n = l.Length();
+		while (n > 0 && (l[n - 1] < ' ' || l[n - 1] == 0x2028 || l[n - 1] == 0x2029))
+			n--;
+		return l.Left(n);
 		}
 	const TKind iKind;
 	const TInt iId;
@@ -52,6 +91,16 @@ public:
 	TBuf<64> iTitle;
 	TBuf<160> iText;
 	TBuf<100> iNumber;		// a missed call's
+	HBufC* iBody = NULL;	// a message's whole text
+private:
+	void WrapL(const CFont& aFont, TInt aWidth)
+		{
+		iLines = new (ELeave) CArrayFixFlat<TPtrC>(4);
+		AknTextUtils::WrapToArrayL(*iBody, aWidth, aFont, *iLines);
+		}
+	CArrayFixFlat<TPtrC>* iLines = NULL;
+	TInt iLinesWidth = 0;
+	const CFont* iLinesFont = NULL;
 	};
 
 class MEtEventsOwner
@@ -242,6 +291,14 @@ public:
 		aText.Append(what.Left(aText.MaxLength() - aText.Length()));
 		}
 
+	// the crosses take room from the text: before Draw and Tap
+	void Edit(TBool aEdit)
+		{
+		if (!aEdit == !iEditing)
+			return;
+		iEditing = aEdit;
+		Build();
+		}
 	void Draw(CBitmapContext& aGc, TInt aScroll, const TRect& aView, TBool aEdit) const
 		{
 		for (TInt i = 0; i < iRows.Count(); i++)
@@ -249,7 +306,7 @@ public:
 			TRow r = iRows[i];
 			r.iRect.Move(0, -aScroll);
 			if (r.iRect.Intersects(aView))
-				DrawRow(aGc, r, aEdit);
+				DrawRow(aGc, r, aEdit, aView);
 			}
 		}
 	// a touch at a point of the list; ETrue: draw again
@@ -394,11 +451,54 @@ private:
 		CleanupStack::PushL(sel);
 		for (TInt i = 0; i < sel->Count() && Of(aKind) < KMost; i++)
 			{
-			const TMsvEntry& t = aFolder.ChildDataL(sel->At(i));
-			if (t.Unread())
-				AddL(aKind, t.Id(), Or(t.iDetails, _L("Message")), t.iDescription, Local(t.iDate));
+			const TMsvEntry t = aFolder.ChildDataL(sel->At(i));
+			if (!t.Unread())
+				continue;
+			CEtEvent* const e = AddL(aKind, t.Id(), Or(t.iDetails, _L("Message")), t.iDescription, Local(t.iDate));
+			if (!e || aKind != CEtEvent::EMessage)
+				continue;
+			// the index has only the beginning. A message without a text of its own (pictures) shows what the index says
+			TRAPD(r, e->iBody = BodyL(aFolder.Session(), t.Id()));
+			if (r != KErrNone || !e->iBody || !e->iBody->Length())
+				{
+				delete e->iBody;
+				e->iBody = NULL;
+				e->iBody = t.iDescription.AllocL();
+				}
+			else
+				e->Short(*e->iBody);
 			}
 		CleanupStack::PopAndDestroy(sel);
+		}
+	static HBufC* BodyL(CMsvSession& aSession, TMsvId aId)
+		{
+		CMsvEntry* const e = aSession.GetEntryL(aId);
+		CleanupStack::PushL(e);
+		CMsvStore* const store = e->ReadStoreL();
+		CleanupStack::PushL(store);
+		HBufC* text = NULL;
+		if (store->HasBodyTextL())
+			{
+			CParaFormatLayer* const para = CParaFormatLayer::NewL();
+			CleanupStack::PushL(para);
+			CCharFormatLayer* const letters = CCharFormatLayer::NewL();
+			CleanupStack::PushL(letters);
+			CRichText* const body = CRichText::NewL(para, letters);
+			CleanupStack::PushL(body);
+			store->RestoreBodyTextL(*body);
+			const TInt n = body->DocumentLength();
+			text = HBufC::NewL(n);
+			TPtr p(text->Des());
+			body->Extract(p, 0, n);
+			// line ends after the last word are no lines
+			TInt l = p.Length();
+			while (l > 0 && (p[l - 1] <= ' ' || p[l - 1] == 0x2028 || p[l - 1] == 0x2029))
+				l--;
+			p.SetLength(l);
+			CleanupStack::PopAndDestroy(3, para);
+			}
+		CleanupStack::PopAndDestroy(2, e);
+		return text;
 		}
 
 	void ReadCalendarL()
@@ -586,6 +686,11 @@ private:
 			if (k == CEtEvent::ECalendar || !any)
 				Push(EHead, k, -1, EFalse, head);
 			any = ETrue;
+			if (k == CEtEvent::EMessage)
+				{
+				BuildMessages();
+				continue;
+				}
 			const TBool group = n > 1 && k != CEtEvent::ECalendar;
 			if (group)
 				Push(EGroup, k, -1, EFalse, Dp(62));
@@ -594,6 +699,29 @@ private:
 			for (TInt i = 0; i < iItems.Count(); i++)
 				if (iItems[i]->iKind == k)
 					Push(EItem, k, i, group, k == CEtEvent::ECalendar ? Dp(34) : Dp(group ? 52 : 62) + (Lines(*iItems[i], group) > 1 ? iFace[EText]->HeightInPixels() : 0));
+			}
+		}
+	// every message with all its lines; whoever wrote last stands first, the others of that person right below
+	void BuildMessages()
+		{
+		const TInt width = iWidth - TextLeft(EFalse) - (iEditing ? Dp(38) : 0), line = iFace[EText]->HeightInPixels();
+		for (TInt i = 0; i < iItems.Count(); i++)
+			{
+			if (iItems[i]->iKind != CEtEvent::EMessage)
+				continue;
+			TInt before = i - 1;
+			while (before >= 0 && !(iItems[before]->iKind == CEtEvent::EMessage && iItems[before]->iTitle == iItems[i]->iTitle))
+				before--;
+			if (before >= 0)
+				continue;				// stands with the first one of this person
+			for (TInt j = i; j < iItems.Count(); j++)
+				{
+				CEtEvent& e = *iItems[j];
+				if (e.iKind != CEtEvent::EMessage || (j != i && e.iTitle != iItems[i]->iTitle))
+					continue;
+				e.Wrap(*iFace[EText], width);
+				Push(EItem, CEtEvent::EMessage, j, j != i, Dp(j != i ? 52 : 62) + Max(0, e.LineCount() - 1) * line);
+				}
 			}
 		}
 	TInt TextLeft(TBool) const { return Dp(44) + Dp(12); }
@@ -669,7 +797,7 @@ private:
 		iShapes.Line(aGc, TPoint(x.iTl.iX + m, x.iTl.iY + m), TPoint(x.iBr.iX - m, x.iBr.iY - m), Dp(2), TRgb(0xFF, 0xFF, 0xFF));
 		iShapes.Line(aGc, TPoint(x.iBr.iX - m, x.iTl.iY + m), TPoint(x.iTl.iX + m, x.iBr.iY - m), Dp(2), TRgb(0xFF, 0xFF, 0xFF));
 		}
-	void DrawRow(CBitmapContext& aGc, const TRow& aRow, TBool aEdit) const
+	void DrawRow(CBitmapContext& aGc, const TRow& aRow, TBool aEdit, const TRect& aView) const
 		{
 		const TRgb white(0xFF, 0xFF, 0xFF), grey(0xC8, 0xC8, 0xC8), accent(0x45, 0x91, 0xFF);
 		TRect r = aRow.iRect;
@@ -744,6 +872,14 @@ private:
 			Text(aGc, *iFace[ETitle], title, TRect(left, y, r.iBr.iX - mw - Dp(8), y + ht), white);
 			}
 		y += ht + Dp(2);
+		if (aRow.iType == EItem && iItems[aRow.iItem]->LineCount())
+			{
+			const CEtEvent& e = *iItems[aRow.iItem];
+			for (TInt i = 0; i < e.LineCount(); i++, y += hx)
+				if (y + hx > aView.iTl.iY && y < aView.iBr.iY)
+					Text(aGc, *iFace[EText], e.Line(i), TRect(left, y, r.iBr.iX, y + hx), grey);
+			return;
+			}
 		if (aRow.iType == EItem && Lines(*iItems[aRow.iItem], aRow.iNested) > 1)
 			{
 			// two lines, broken at a space
@@ -770,6 +906,7 @@ private:
 	RArray<TRow> iRows;
 	RArray<TGone> iGone;
 	TBool iOpen[CEtEvent::EKinds] = {};
+	TBool iEditing = EFalse;
 	TInt iLeft = 0, iWidth = 0, iTop = 0, iUnit = 256, iNew = 0;
 	const CFont* iFace[EFaces] = {};
 	CLogClient* iLogs = NULL;

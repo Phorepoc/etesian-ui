@@ -3440,6 +3440,7 @@ public:
 		gc.DiscardFont();
 		DrawWeather(gc);
 		// no empty section and no filler text (guide 16-os-rules 13): without events the day and the date only
+		iEv->Edit(iEditEv);
 		iEv->Draw(gc, iScroll - iPull, TRect(0, iStatusH, iW, iH), iEditEv);
 		}
 	void Draw(const TRect& aRect) const

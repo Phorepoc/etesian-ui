@@ -13,6 +13,8 @@
 #include <logwraplimits.h>
 #include <logwrap.rsg>
 #include <msvapi.h>
+#include <msvstore.h>
+#include <txtrich.h>
 #include <msvids.h>
 #include <msvuids.h>
 #include <calsession.h>
@@ -98,8 +100,23 @@ static void MessageL(CMsvEntry& aInbox, const TDesC& aFrom, const TDesC& aText)
 	e.SetUnread(ETrue);
 	e.SetVisible(ETrue);
 	e.iDetails.Set(aFrom);
-	e.iDescription.Set(aText);
+	// as the system does: the index has the beginning, the message's store the whole text
+	e.iDescription.Set(aText.Left(40));
 	aInbox.CreateL(e);
+	CMsvEntry* const m = aInbox.Session().GetEntryL(e.Id());
+	CleanupStack::PushL(m);
+	CMsvStore* const store = m->EditStoreL();
+	CleanupStack::PushL(store);
+	CParaFormatLayer* const para = CParaFormatLayer::NewL();
+	CleanupStack::PushL(para);
+	CCharFormatLayer* const letters = CCharFormatLayer::NewL();
+	CleanupStack::PushL(letters);
+	CRichText* const body = CRichText::NewL(para, letters);
+	CleanupStack::PushL(body);
+	body->InsertL(0, aText);
+	store->StoreBodyTextL(*body);
+	store->CommitL();
+	CleanupStack::PopAndDestroy(5, m);
 	}
 
 static void MessagesL()
@@ -111,7 +128,9 @@ static void MessagesL()
 	CMsvEntry* const inbox = CMsvEntry::NewL(*s, KMsvGlobalInBoxIndexEntryId, TMsvSelectionOrdering());
 	CleanupStack::PushL(inbox);
 	MessageL(*inbox, _L("Bert Example"), _L("See you at eight"));
-	MessageL(*inbox, _L("Clara Example"), _L("The train is late again, so I will be there half an hour after we said. Please keep a seat for me near the window."));
+	MessageL(*inbox, _L("Clara Example"), _L("The train is late again, so I will be there half an hour after we said. Please keep a seat for me near the window, "
+		"and order something warm if you like; the soup of the day was good last time.\x2029If it gets later than nine I will call you. Clara"));
+	MessageL(*inbox, _L("Bert Example"), _L("Second thought: half past eight is better, the office closes late today and I still have to bring the parcel to the post."));
 	CleanupStack::PopAndDestroy(3, o);
 	}
 
