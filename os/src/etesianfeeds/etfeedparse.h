@@ -351,8 +351,11 @@ private:
 	char entity[12];
 	};
 
+class TArticle;
+
 class TParser
 	{
+	friend class TArticle;
 public:
 	// ETrue: this was a feed. Items come newest or oldest first, as the feed has them
 	bool Parse(const char* aText, int aLength, MItems& aItems)

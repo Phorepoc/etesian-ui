@@ -1,13 +1,14 @@
 // Copyright The Phorepoc Authors
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// etfetch.h -- one address after another into memory, with the system's HTTP stack, its TLS and its certificate authorities. What is longer than asked for is given up at once: a radio
+// etfetch.h -- one address after another into memory or into a file, with the system's HTTP stack, its TLS and its certificate authorities. What is longer than asked for is given up at once: a radio
 // station has no end. A certificate that cannot be verified ends the fetch; there is nobody to ask. The connection is kept until Close().
 #ifndef ETFETCH_H
 #define ETFETCH_H
 
 #include <e32base.h>
 #include <es_sock.h>
+#include <f32file.h>
 #include <http.h>
 #include <uri8.h>
 
@@ -23,12 +24,16 @@ public:
 		aStatus = KRequestPending;
 		iClient = &aStatus;
 		iAnswer = 0;
+		iGot = 0;
 		iError = KErrNone;
 		iLast = User::NTickCount();
 		TRAPD(r, GetL(aUrl));
 		if (r != KErrNone)
 			Done(r);
 		}
+	// what comes goes there instead, until NULL is given
+	void ToFile(RFile* aFile) { iFile = aFile; }
+	TInt Got() const { return iGot; }						// bytes, of a file
 	HBufC8* Take()
 		{
 		HBufC8* const t = iText;
@@ -139,6 +144,14 @@ private:
 		}
 	void TakeL(const TDesC8& aPart)
 		{
+		if (iFile)
+			{
+			if (iGot + aPart.Length() > iMost)
+				User::Leave(KErrTooBig);
+			User::LeaveIfError(iFile->Write(aPart));
+			iGot += aPart.Length();
+			return;
+			}
 		const TInt have = iText ? iText->Length() : 0, need = have + aPart.Length();
 		if (need > iMost)
 			User::Leave(KErrTooBig);
@@ -172,7 +185,7 @@ private:
 			break;
 			}
 		case THTTPEvent::ESucceeded:
-			Done(iAnswer == 200 && iText ? KErrNone : KErrNotFound);
+			Done(iAnswer == 200 && (iFile ? iGot > 0 : iText != NULL) ? KErrNone : KErrNotFound);
 			break;
 		case THTTPEvent::EFailed:
 			Done(iError != KErrNone ? iError : iAnswer >= 300 ? KErrNotFound : KErrDisconnected);
@@ -200,6 +213,8 @@ private:
 	TRequestStatus* iClient = NULL;
 	TInt iAnswer = 0, iError = KErrNone;
 	TUint32 iLast = 0;
+	RFile* iFile = NULL;
+	TInt iGot = 0;
 	};
 
 #endif

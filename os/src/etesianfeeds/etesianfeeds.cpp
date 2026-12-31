@@ -2,14 +2,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // etesianfeeds.cpp -- Etesian Feeds: the news of the sites somebody follows, in the look of the design language.
-//   * the list: the stories of all feeds, newest first, a dot for what has not been read; a long press marks as read or opens the page;
-//   * a story: title, feed and time, the text the feed gives; a button opens the page in the browser;
-//   * the feeds: how many unread stories each has; a touch shows only its stories, a long press removes it;
-//   * a new feed: an address is typed, that of a feed or of a site that names one.
+//   * the feeds: "All stories" first, then each with the number of unread ones and the time of its last fetch; a long press renames or removes it;
+//   * the stories of one feed or of all, newest first, a dot for what has not been read, a star for what is kept; a field to search in them;
+//   * a story: title, feed and time, the text the feed gives or the readable version of its page (etreadable.h); keys for this, the page in the browser and the star;
+//   * a new feed: an address is typed, that of a feed or of a site that names one, or words to look for in a public list (etfind.h).
 // Started with "-fetch" (etnews.h) it has no window: it fetches what is new for the Events page and ends.
 // Data: etstories.h, and etnews.h for the Events page.
 #include <schemehandler.h>
 #include <utf.h>
+#include "etfind.h"
+#include "etreadable.h"
 #include "etstories.h"
 #include "../etesianhome/etview.h"
 
@@ -49,17 +51,21 @@ private:
 	CEtStories& iStories;
 	};
 
-class CEtFeedsView : public CEtView, public MEtStories
+class CEtFeedsView : public CEtView, public MEtStories, public MEtReadable, public MEtFind
 	{
 public:
 	enum { KUid = 0xE7016B5D };
-	enum TPage { EList, EStory, EFeeds, EAdd };
+	enum TPage { EList, EStory, EFeeds, EAdd, EName };
+	enum { EAll = 0, EStarred = -1 };			// instead of a feed
 	enum TSheet { ESheetStory = 1, ESheetFeed, ESheetRemove };
 
 	~CEtFeedsView()
 		{
 		delete iWanted;
+		delete iReadable;
+		delete iFind;
 		delete iStories;
+		delete iWhole;
 		iRows.Close();
 		iLines.Close();
 		}
@@ -70,6 +76,8 @@ public:
 		iOne.TakeFrom();
 		iStories = new (ELeave) CEtStories(*this);
 		iStories->ConstructL();
+		iReadable = new (ELeave) CEtReadable(*this);
+		iReadable->ConstructL();
 		iWanted = new (ELeave) CEtWanted(*iStories);
 		MakePage();
 		ActivateL();
@@ -85,10 +93,12 @@ public:
 			CEtStory* const s = lex.Val(key, EHex) == KErrNone ? iStories->Named(key) : NULL;
 			if (!s)
 				return;
-			iOnly = 0;
+			iOnly = EAll;
+			iSearching = EFalse;
 			iSerial = s->iSerial;
 			iStories->SetRead(*s, ETrue);
 			Go(EStory);
+			iListAt = 0;
 			return;
 			}
 		if (!EtFeed::TParser::IsWeb((const char*)aText.Ptr(), aText.Length()))
@@ -116,28 +126,52 @@ private:
 		};
 
 	// ---- measures ----------------------------------------------------------------------------------------------------------------------------------------------
-	TInt RowH() const { return iPage == EFeeds ? Sc(58) : Sc(76); }
-	TRect Band() const { return TRect(0, iPage == EAdd ? iHeadH + Sc(48) : iHeadH, iW, iH - iToolH); }
+	TInt RowH() const { return iPage == EList ? Sc(76) : Sc(58); }
+	TRect Band() const { return TRect(0, FieldWanted() ? iHeadH + Sc(48) : iHeadH, iW, iH - iToolH); }
 	void LaidOut() { if (iStories) MakePage(); }
-	TInt Rows() const { return iPage == EList ? iRows.Count() : iPage == EFeeds && iStories ? iStories->Feeds() : 0; }
+	TInt Rows() const { return iPage == EList ? iRows.Count() : iPage == EFeeds && iStories && iStories->Feeds() ? Extra() + iStories->Feeds() : iPage == EAdd && ShowsFound() ? iFind->Count() : 0; }
+	// what is typed for a new feed: words, no address
+	TBool Words() const { return iTyped.Length() && (iTyped.Locate(' ') >= 0 || (iTyped.Locate('.') < 0 && iTyped.Locate(':') < 0)); }
+	TBool ShowsFound() const { return iFind && iFind->Have() && !iFind->Loading() && !iAdding && iAddError == KErrNone && Words(); }
+	TInt Extra() const { return iStories->Stars() ? 2 : 1; }			// the rows above the feeds: all stories, those with a star
 	TInt PageHeight() const { return iPage == EStory ? iStoryH : Rows() ? Rows() * RowH() + Sc(8) : 0; }
 	TRect RowRect(TInt aRow) const { const TInt y = Band().iTl.iY + aRow * RowH() - iScroll; return TRect(0, y, iW, y + RowH()); }
-	TBool FieldWanted() const { return iPage == EAdd; }
+	TBool FieldWanted() const { return iPage == EAdd || iPage == EName || (iPage == EList && iSearching); }
+	TInt FieldEnd() const { return iPage == EList ? SearchEnd().Width() : Sc(14); }
 	TRect FieldBox() const { return SearchRect(); }
 
 	// ---- pages -------------------------------------------------------------------------------------------------------------------------------------------------
 	void Go(TPage aPage)
 		{
 		Still();
-		if (iPage == EList && aPage != EList)
+		const TPage from = iPage;
+		if (from == EList && aPage == EStory)
 			iListAt = iScroll;
+		if (from == EFeeds)
+			iFeedsAt = iScroll;
 		CloseField();
 		iPage = aPage;
+		Short();
+		if (aPage == EFeeds)
+			iSearching = EFalse;
 		iSel = -1;
 		iNote.Zero();
 		MakePage();
-		iScroll = aPage == EList ? Min(iListAt, MaxScroll()) : 0;
+		iScroll = Min(aPage == EList && from == EStory ? iListAt : aPage == EFeeds ? iFeedsAt : 0, MaxScroll());
+		if (aPage == EList && iSearching)
+			TRAP_IGNORE(OpenFieldL(TBuf<KQuery>(iQuery), KQuery, EAknEditorLowerCase, EFalse, !iQuery.Length()));
 		DrawNow();
+		}
+	void SearchL()
+		{
+		iSearching = ETrue;
+		iQuery.Zero();
+		Go(EList);
+		}
+	void NoSearch()
+		{
+		iSearching = EFalse;
+		Go(EList);
 		}
 	TBool StepBack()
 		{
@@ -146,17 +180,64 @@ private:
 			iAdding = EFalse;
 			iStories->Stop();
 			}
-		if (iPage == EList && !iOnly)
+		if (iPage == EAdd && iFind)
+			iFind->Forget();
+		if (iPage == EFeeds)
 			return EFalse;
-		if (iPage == EList)			// the stories of one feed: back to the feeds
-			{
-			iOnly = 0;
-			iListAt = 0;
-			Go(EFeeds);
-			}
+		if (iPage == EList && iSearching)
+			NoSearch();
 		else
-			Go(iPage == EAdd && iStories->Feeds() ? EFeeds : EList);
+			Go(iPage == EStory ? EList : EFeeds);
 		return ETrue;
+		}
+	// the feed's own text again
+	void Short()
+		{
+		iReadable->Cancel();
+		iLines.Reset();
+		delete iWhole;
+		iWhole = NULL;
+		}
+	void TurnReadable()
+		{
+		const CEtStory* const s = Now();
+		if (!s || !s->iLink->Length())
+			return;
+		if (iWhole || iReadable->IsActive())
+			Short();
+		else
+			{
+			TRAPD(r, iWhole = iStories->ReadableL(*s));
+			if (r != KErrNone)
+				{
+				HBufC8* const url = CEtStories::ForServer(*s->iLink);
+				if (url)
+					iReadable->Get(*url);
+				delete url;
+				}
+			}
+		MakePage();
+		iScroll = 0;
+		DrawNow();
+		}
+	void Readable(TInt aError, const TDesC8* aText)
+		{
+		const CEtStory* const s = Now();
+		if (iPage != EStory || !s)
+			return;
+		TInt r = aError;
+		if (aText)
+			{
+			TRAP(r, iWhole = CnvUtfConverter::ConvertToUnicodeFromUtf8L(*aText));
+			TRAP_IGNORE(iStories->KeepReadableL(*s, *aText));
+			}
+		if (r == KErrNotFound)
+			iNote = _L("This page has no readable version");
+		else if (r != KErrNone)
+			iNote = _L("The page cannot be loaded");
+		MakePage();
+		iScroll = r == KErrNone ? 0 : Min(iScroll, MaxScroll());
+		DrawNow();
 		}
 	void MakePage()
 		{
@@ -169,8 +250,12 @@ private:
 		{
 		iRows.Reset();
 		for (TInt i = 0; i < iStories->Count(); i++)
-			if (!iOnly || iStories->Story(i).iFeed == iOnly)
-				iRows.AppendL(i);
+			{
+			const CEtStory& s = iStories->Story(i);
+			if (iOnly == EAll || (iOnly == EStarred ? s.iStar : s.iFeed == iOnly))
+				if (!iSearching || !iQuery.Length() || s.iTitle->FindF(iQuery) >= 0 || s.iText->FindF(iQuery) >= 0)
+					iRows.AppendL(i);
+			}
 		iLines.Reset();
 		iStoryH = 0;
 		if (iPage != EStory)
@@ -179,6 +264,7 @@ private:
 		if (!s)						// the feed has dropped it meanwhile
 			{
 			iPage = EList;
+			iSearching = EFalse;
 			iScroll = Min(iListAt, MaxScroll());
 			return;
 			}
@@ -186,7 +272,7 @@ private:
 		ParagraphsL(*s->iTitle, EFRow, y);
 		iMetaY = y + Sc(2);
 		y = iMetaY + iF[EFSum]->HeightInPixels() + Sc(14);
-		ParagraphsL(*s->iText, EFBody, y);
+		ParagraphsL(iWhole ? *iWhole : *s->iText, EFBody, y);
 		iStoryH = y + Sc(12);
 		}
 	void ParagraphsL(const TDesC& aText, TInt aFont, TInt& aY)
@@ -245,30 +331,114 @@ private:
 		{
 		iAdding = EFalse;
 		iAddError = KErrNone;
+		if (!iFind)
+			{
+			CEtFind* const f = new (ELeave) CEtFind(*this);
+			CleanupStack::PushL(f);
+			f->ConstructL();
+			CleanupStack::Pop(f);
+			iFind = f;
+			}
 		Go(EAdd);
-		OpenFieldL(iTyped, CEtStories::KLongestUrl / 3, EAknEditorLowerCase);
+		OpenFieldL(iTyped, CEtStories::KLongestUrl, EAknEditorLowerCase);
+		Look();
+		DrawNow();
+		}
+	// the words in the list of feeds
+	void Look()
+		{
+		if (Words())
+			iFind->Search(iTyped);
+		else
+			iFind->Forget();
+		}
+	void FindChanged()
+		{
+		if (iPage != EAdd)
+			return;
+		if (iFind->State() == CEtFind::EIdle && iFind->Error() == KErrNone && iFind->Lines() && !iFind->Count() && !iLooked)
+			{
+			iLooked = ETrue;			// the list has just come: now what was typed
+			Look();
+			}
+		iRoll->Stale();
+		iScroll = Max(0, Min(iScroll, MaxScroll()));
+		iSel = Min(iSel, Rows() - 1);
+		if (iHeld >= Rows())
+			iHeld = -1;
 		DrawNow();
 		}
 	void AddL()
 		{
 		if (iAdding || !iField)
 			return;
-		TBuf<CEtStories::KLongestUrl / 3> t;
+		TBuf<CEtStories::KLongestUrl> t;
 		iField->GetText(t);
 		t.Trim();
 		if (!t.Length())
 			return;
 		iTyped = t;
+		if (Words())
+			{
+			if (!iFind->Have() && !iFind->Loading())
+				{
+				iLooked = EFalse;
+				iFind->Load();
+				DrawNow();
+				}
+			return;
+			}
 		TRAP(iAddError, iStories->AddL(t));
 		iAdding = iAddError == KErrNone;
 		DrawNow();
 		}
+	void NameL()
+		{
+		const CEtFeed* const f = iStories->FeedOf(iPicked);
+		if (!f)
+			return;
+		Go(EName);
+		OpenFieldL(f->iTitle, f->iTitle.MaxLength(), EAknEditorTextCase);
+		DrawNow();
+		}
+	void Named()
+		{
+		if (!iField)
+			return;
+		TBuf<120> t;
+		iField->GetText(t);
+		t.Trim();
+		if (t.Length())
+			iStories->Rename(iPicked, t);
+		Go(EFeeds);
+		}
 	void FieldChanged()
 		{
-		if (iAddError != KErrNone)
+		if (iPage == EList)
 			{
-			iAddError = KErrNone;
+			iField->GetText(iQuery);
+			iQuery.Trim();
+			Still();
+			MakePage();
+			iScroll = 0;
+			iSel = iHeld = -1;
 			DrawBand();
+			}
+		if (iPage == EAdd && !iAdding)
+			{
+			const TBool found = Rows(), words = Words();
+			iField->GetText(iTyped);
+			iTyped.Trim();
+			iAddError = KErrNone;
+			Still();
+			iRoll->Stale();
+			iScroll = 0;
+			iSel = iHeld = -1;
+			Look();
+			if (found || words || Words())
+				DrawNow();
+			else
+				DrawBand();
 			}
 		}
 
@@ -290,8 +460,6 @@ private:
 			{
 			iTyped.Zero();
 			iOnly = aFeed;
-			iPage = EFeeds;			// the place in the list of all is not kept for this one
-			iListAt = 0;
 			Go(EList);
 			}
 		else
@@ -312,26 +480,63 @@ private:
 		const CEtFeed* const f = iStories->FeedOf(aFeed);
 		return f ? TPtrC(f->iTitle) : TPtrC();
 		}
+	// the keys of a story: back, readable version, the page in the browser, star
+	enum { KTools = 4 };
+	TRect ToolKey(TInt aI) const { TRect r(LeftKey()); r.Move(aI * (iW - 2 * Sc(11) - iTb) / (KTools - 1), 0); return r; }
+	TRect StarIn(const TRect& aKey) const { TRect r(aKey); r.Shrink(aKey.Width() / 4, aKey.Height() / 4); return r; }
 	void DrawFrame(CWindowGc& aGc) const
 		{
-		static const TInt8 round[] = { 70, 50, 67, 60, 60, 67, 50, 70, 40, 67, 33, 60, 30, 50, 33, 40, 40, 33, 50, 30, 60, 33, 67, 40 }, tip[] = { 68, 27, 68, 41, 54, 41 },
-			rowA[] = { 40, 36, 73, 36 }, rowB[] = { 40, 50, 73, 50 }, rowC[] = { 40, 64, 73, 64 }, dotA[] = { 28, 36, 29, 36 }, dotB[] = { 28, 50, 29, 50 }, dotC[] = { 28, 64, 29, 64 };
-		const TInt thin = Max(1, Sc(3) / 2), thick = Sc(2);
+		static const TInt8 round[] = { 70, 50, 67, 60, 60, 67, 50, 70, 40, 67, 33, 60, 30, 50, 33, 40, 40, 33, 50, 30, 60, 33, 67, 40 }, tip[] = { 68, 27, 68, 41, 54, 41 };
+		const TInt thin = Max(1, Sc(3) / 2);
 		if (iPage == EStory)
 			{
 			Head(aGc, FeedName(Now() ? Now()->iFeed : 0));
 			if (Now() && Now()->iLink->Length())
-				CEtView::Go(aGc, _L("Open page"));
+				{
+				static const TInt8 lines[] = { 41, 39, 59, 39, 41, 47, 59, 47, 41, 55, 59, 55, 41, 63, 52, 63 };
+				const TRgb ink = iWhole || iReadable->IsActive() ? EtRgb(KEtAccent) : KRgbWhite;
+				const TRect a = ToolKey(1), b = ToolKey(2);
+				const TInt w = a.Width();
+				KeyGround(aGc, a);
+				iShapes->Outline(aGc, TRect(a.iTl + TPoint(33 * w / 100, 28 * w / 100), TSize(35 * w / 100, 45 * w / 100)), Sc(3), thin, ink);
+				for (TInt i = 0; i < 4; i++)
+					Way(aGc, a, lines + 4 * i, 2, thin, ink);
+				static const TInt8 mid[] = { 50, 28, 56, 34, 60, 42, 61, 50, 60, 58, 56, 66, 50, 72, 44, 66, 40, 58, 39, 50, 40, 42, 44, 34, 50, 28 }, one[] = { 31, 42, 69, 42 }, two[] = { 31, 58, 69, 58 };
+				KeyGround(aGc, b);
+				const TRect g(b.iTl + TPoint(27 * w / 100, 27 * w / 100), TSize(46 * w / 100, 46 * w / 100));
+				iShapes->Outline(aGc, g, g.Width() / 2, thin, KRgbWhite);
+				Way(aGc, b, mid, 13, thin, KRgbWhite);
+				Way(aGc, b, one, 2, thin, KRgbWhite);
+				Way(aGc, b, two, 2, thin, KRgbWhite);
+				}
+			if (Now())
+				{
+				KeyGround(aGc, RightKey());
+				Star(aGc, StarIn(RightKey()), Now()->iStar, Now()->iStar ? EtRgb(KStar) : KRgbWhite);
+				}
+			}
+		else if (iPage == EName)
+			{
+			Head(aGc, _L("Name of the feed"));
+			iShapes->Ends(aGc, SearchRect(), Sc(22), 0, EtRgb(KEtField));
+			CEtView::Go(aGc, _L("Save"));
 			}
 		else if (iPage == EAdd)
 			{
 			Head(aGc, _L("New feed"));
 			iShapes->Ends(aGc, SearchRect(), Sc(22), 0, EtRgb(KEtField));
-			CEtView::Go(aGc, iAdding ? _L("Wait ...") : _L("Add"));
+			if (iAdding || iFind->Loading())
+				CEtView::Go(aGc, _L("Wait ..."));
+			else if (!Words())
+				CEtView::Go(aGc, _L("Add"));
+			else if (!iFind->Have())
+				CEtView::Go(aGc, _L("Load"));
 			}
 		else
 			{
-			Head(aGc, iPage == EFeeds ? TPtrC(_L("Your feeds")) : iOnly ? FeedName(iOnly) : TPtrC(_L("Feeds")));
+			Head(aGc, iPage == EFeeds ? TPtrC(_L("Feeds")) : iOnly == EAll ? TPtrC(_L("All stories")) : iOnly == EStarred ? TPtrC(_L("Starred")) : FeedName(iOnly));
+			if (FieldWanted())
+				SearchField(aGc, ETrue);
 			if (iStories->Feeds())
 				{
 				const TRgb ink = iStories->Busy() ? EtRgb(KEtAccent) : KRgbWhite;
@@ -339,19 +544,10 @@ private:
 				Way(aGc, MidKey(), round, 12, thin, ink);
 				Way(aGc, MidKey(), tip, 3, thin, ink);
 				}
-			if (iPage == EFeeds || !iStories->Feeds())
+			if (iPage == EFeeds)
 				Key(aGc, RightKey(), EPlus);
-			else if (!iOnly)
-				{
-				const TRect k = RightKey();
-				KeyGround(aGc, k);
-				Way(aGc, k, rowA, 2, thin, KRgbWhite);
-				Way(aGc, k, rowB, 2, thin, KRgbWhite);
-				Way(aGc, k, rowC, 2, thin, KRgbWhite);
-				Way(aGc, k, dotA, 2, thick, KRgbWhite);
-				Way(aGc, k, dotB, 2, thick, KRgbWhite);
-				Way(aGc, k, dotC, 2, thick, KRgbWhite);
-				}
+			else if (!iSearching)
+				Key(aGc, RightKey(), ESearch);
 			}
 		Key(aGc, LeftKey(), EBack);
 		}
@@ -371,6 +567,8 @@ private:
 		{
 		if (iPage == EStory)
 			DrawStory(aGc, aStrip);
+		else if (iPage == EName)
+			Middle(aGc, FeedName(iPicked));
 		else if (iPage == EAdd)
 			{
 			if (iAdding)
@@ -381,8 +579,24 @@ private:
 				Middle(aGc, _L("The site does not answer"));
 			else if (iAddError != KErrNone)
 				Middle(aGc, _L("This address cannot be added"));
+			else if (iFind->Loading())
+				{
+				TBuf<40> n;
+				if (iFind->State() == CEtFind::EFetch)
+					n.Format(_L("%d MB of about 8"), iFind->Megabytes());
+				else if (iFind->Lines())
+					n.Format(_L("%d feeds"), iFind->Lines());
+				Middle(aGc, _L("Loading the list of feeds ..."), n);
+				}
+			else if (!Words())
+				Middle(aGc, _L("The address of a site or of its feed"), _L("or words to look for"));
+			else if (!iFind->Have())
+				Middle(aGc, iFind->Error() == KErrNone ? _L("Look for feeds in a public list?") : iFind->Error() == KErrDiskFull ? _L("There is not enough space for the list") : _L("The list cannot be loaded"),
+					_L("8 MB, once. From rumca-js, CC BY 4.0"));
+			else if (iFind->Count())
+				DrawFound(aGc, aStrip);
 			else
-				Middle(aGc, _L("The address of a site or of its feed"));
+				Middle(aGc, iFind->State() == CEtFind::ESearch ? _L("Looking for feeds ...") : _L("Nothing found"));
 			}
 		else if (iPage == EFeeds)
 			DrawFeeds(aGc, aStrip);
@@ -393,10 +607,7 @@ private:
 		{
 		if (!iRows.Count())
 			{
-			if (!iStories->Feeds())
-				Middle(aGc, _L("No feeds yet"), _L("Add a site to read its news here"));
-			else
-				Middle(aGc, iStories->Busy() ? _L("Loading ...") : _L("No stories"));
+			Middle(aGc, iStories->Busy() ? _L("Loading ...") : iSearching && iQuery.Length() ? _L("Nothing found") : _L("No stories"));
 			return;
 			}
 		const TInt x = Sc(14);
@@ -420,8 +631,28 @@ private:
 				iShapes->Fill(aGc, TRect(TPoint(x, y + (Sc(18) - dot) / 2), TSize(dot, dot)), dot / 2, EtRgb(KEtAccent));
 				from += dot + Sc(7);
 				}
+			if (s.iStar)
+				{
+				const TInt a = Sc(14);
+				Star(aGc, TRect(TPoint(from, y + (Sc(18) - a) / 2), TSize(a, a)), ETrue, EtRgb(KStar));
+				from += a + Sc(6);
+				}
 			Text(aGc, EFSum, FeedName(s.iFeed), TRect(from, y, iW - x - w, y + Sc(18)), EtRgb(KEtFaint));
 			Text(aGc, EFSum, when, TRect(iW - x - w, y, iW - x, y + Sc(18)), EtRgb(KEtFaint), CGraphicsContext::ERight);
+			}
+		}
+	void DrawFound(CBitmapContext& aGc, const TRect& aStrip) const
+		{
+		const TInt x = Sc(14);
+		for (TInt i = 0; i < Rows(); i++)
+			{
+			const TRect r = RowRect(i);
+			if (!r.Intersects(aStrip))
+				continue;
+			const CEtFind::TFound& f = iFind->Found(i);
+			Ground(aGc, i, r);
+			Text(aGc, EFRow, *f.iTitle, TRect(x, r.iTl.iY + Sc(9), iW - x, r.iTl.iY + Sc(30)), KRgbWhite);
+			Text(aGc, EFSum, *f.iAbout, TRect(x, r.iTl.iY + Sc(30), iW - x, r.iTl.iY + Sc(48)), EtRgb(KEtFaint));
 			}
 		}
 	void DrawFeeds(CBitmapContext& aGc, const TRect& aStrip) const
@@ -429,21 +660,38 @@ private:
 		if (!iStories->Feeds())
 			Middle(aGc, _L("No feeds yet"), _L("Add a site to read its news here"));
 		const TInt x = Sc(14);
-		for (TInt i = 0; i < iStories->Feeds(); i++)
+		const TInt extra = Extra();
+		for (TInt i = 0; i < Rows(); i++)
 			{
 			const TRect r = RowRect(i);
 			if (!r.Intersects(aStrip))
 				continue;
-			const CEtFeed& f = iStories->Feed(i);
 			Ground(aGc, i, r);
 			TInt end = iW - x;
+			if (i < extra)
+				{
+				TBuf<40> n;
+				const TInt many = i ? iStories->Stars() : iStories->Unread(EAll);
+				if (i)
+					n.Format(many == 1 ? _L("1 story") : _L("%d stories"), many);
+				else
+					n.Format(many == 1 ? _L("1 unread story") : _L("%d unread stories"), many);
+				Text(aGc, EFRow, i ? _L("Starred") : _L("All stories"), TRect(x, r.iTl.iY + Sc(9), end, r.iTl.iY + Sc(30)), KRgbWhite);
+				Text(aGc, EFSum, n, TRect(x, r.iTl.iY + Sc(30), end, r.iTl.iY + Sc(48)), EtRgb(KEtFaint));
+				continue;
+				}
+			const CEtFeed& f = iStories->Feed(i - extra);
+			TBuf<32> when;
+			if (f.iUpdated.Int64())
+				TRAP_IGNORE(WhenL(f.iUpdated, when));
+			const TInt w = when.Length() ? iF[EFSum]->TextWidthInPixels(when) + Sc(8) : 0;
 			const TInt fresh = iStories->Unread(f.iId);
 			if (fresh)
 				{
 				TBuf<12> n;
 				n.Num(fresh);
 				const TInt h = Sc(22), w = Max(Sc(28), iF[EFLetter]->TextWidthInPixels(n) + Sc(14));
-				const TRect b(TPoint(end - w, r.iTl.iY + (r.Height() - h) / 2), TSize(w, h));
+				const TRect b(TPoint(end - w, r.iTl.iY + Sc(8)), TSize(w, h));
 				iShapes->Fill(aGc, b, Sc(7), EtRgb(KEtAccent));
 				Text(aGc, EFLetter, n, b, KRgbWhite, CGraphicsContext::ECenter);
 				end = b.iTl.iX - Sc(8);
@@ -457,7 +705,8 @@ private:
 				const TInt at = f.iUrl->Find(_L8("://"));
 				below.Copy(f.iUrl->Mid(at < 0 ? 0 : at + 3).Left(below.MaxLength()));
 				}
-			Text(aGc, EFSum, below, TRect(x, r.iTl.iY + Sc(30), end, r.iTl.iY + Sc(48)), EtRgb(f.iError == KErrNone ? KEtFaint : 0xE0544A));
+			Text(aGc, EFSum, below, TRect(x, r.iTl.iY + Sc(30), iW - x - w, r.iTl.iY + Sc(48)), EtRgb(f.iError == KErrNone ? KEtFaint : 0xE0544A));
+			Text(aGc, EFSum, when, TRect(iW - x - w, r.iTl.iY + Sc(30), iW - x, r.iTl.iY + Sc(48)), EtRgb(KEtFaint), CGraphicsContext::ERight);
 			}
 		}
 	void DrawStory(CBitmapContext& aGc, const TRect& aStrip) const
@@ -494,14 +743,21 @@ private:
 			iPicked = s.iSerial;
 			iSheet->Begin(ESheetStory, s.iTitle->Length() ? TPtrC(*s.iTitle) : FeedName(s.iFeed));
 			iSheet->Row(s.iRead ? _L("Mark as unread") : _L("Mark as read"));
+			iSheet->Row(s.iStar ? _L("Remove the star") : _L("Keep with a star"));
 			iSheet->Row(_L("Mark all as read"));
 			}
+		else if (iPage == EAdd)
+			return EFalse;
 		else
 			{
-			iPicked = iStories->Feed(aRow).iId;
-			iSheet->Begin(ESheetFeed, iStories->Feed(aRow).iTitle);
+			if (aRow < Extra())
+				return EFalse;
+			const CEtFeed& f = iStories->Feed(aRow - Extra());
+			iPicked = f.iId;
+			iSheet->Begin(ESheetFeed, f.iTitle);
 			iSheet->Row(_L("Mark all as read"));
-			iSheet->Row(iStories->Feed(aRow).iQuiet ? _L("Show on the Events page") : _L("Keep off the Events page"));
+			iSheet->Row(_L("Rename"));
+			iSheet->Row(f.iQuiet ? _L("Show on the Events page") : _L("Keep off the Events page"));
 			iSheet->Row(_L("Remove"));
 			}
 		iSheet->Row(_L("Cancel"));
@@ -511,19 +767,34 @@ private:
 	void SheetPicked(TInt aSheet, TInt aRow)
 		{
 		iSheet->Hide();
-		if (aSheet == ESheetStory && aRow == 0)
+		if (aSheet == ESheetStory && aRow <= 1)
 			{
 			for (TInt i = 0; i < iStories->Count(); i++)
-				if (iStories->Story(i).iSerial == iPicked)
-					iStories->SetRead(iStories->Story(i), !iStories->Story(i).iRead);
+				{
+				CEtStory& s = iStories->Story(i);
+				if (s.iSerial != iPicked)
+					continue;
+				if (aRow == 0)
+					iStories->SetRead(s, !s.iRead);
+				else
+					iStories->SetStar(s, !s.iStar);
+				}
 			}
-		else if (aSheet == ESheetStory && aRow == 1)
-			iStories->AllRead(iOnly);
+		else if (aSheet == ESheetStory && aRow == 2)			// those that are listed
+			{
+			for (TInt i = 0; i < iRows.Count(); i++)
+				iStories->SetRead(iStories->Story(iRows[i]), ETrue);
+			}
 		else if (aSheet == ESheetFeed && aRow == 0)
 			iStories->AllRead(iPicked);
 		else if (aSheet == ESheetFeed && aRow == 1)
-			iStories->TurnQuiet(iPicked);
+			{
+			TRAP_IGNORE(NameL());
+			return;
+			}
 		else if (aSheet == ESheetFeed && aRow == 2)
+			iStories->TurnQuiet(iPicked);
+		else if (aSheet == ESheetFeed && aRow == 3)
 			{
 			iSheet->Begin(ESheetRemove, _L("Remove this feed and its stories?"));
 			iSheet->Row(_L("Remove"));
@@ -538,12 +809,19 @@ private:
 		{
 		if (iPage == EList)
 			Open(aRow);
-		else
+		else if (iPage == EAdd)			// one of the list: its address is added like a typed one
 			{
-			iOnly = iStories->Feed(aRow).iId;
-			Go(EList);
+			TBuf<CEtStories::KLongestUrl> url;
+			url.Copy(iFind->Found(aRow).iUrl->Left(url.MaxLength()));
+			TRAP(iAddError, iStories->AddL(url));
+			iAdding = iAddError == KErrNone;
 			iScroll = 0;
 			DrawNow();
+			}
+		else
+			{
+			iOnly = aRow >= Extra() ? iStories->Feed(aRow - Extra()).iId : aRow ? (TInt)EStarred : (TInt)EAll;
+			Go(EList);
 			}
 		}
 	void OpenPage()
@@ -570,21 +848,32 @@ private:
 		}
 	void TappedL(const TPoint& aP, TInt aHeld)
 		{
-		const TBool lists = iPage == EList || iPage == EFeeds;
-		if (iPage == EStory && GoKey().Contains(aP))
+		const TBool lists = iPage == EList || iPage == EFeeds, found = iPage == EAdd && Rows();
+		if (iPage == EStory && ToolKey(1).Contains(aP))
+			TurnReadable();
+		else if (iPage == EStory && ToolKey(2).Contains(aP))
 			OpenPage();
 		else if (iPage == EAdd && GoKey().Contains(aP))
 			AddL();
+		else if (iPage == EStory && RightKey().Contains(aP) && Now())
+			{
+			iStories->SetStar(*Now(), !Now()->iStar);
+			DrawNow();
+			}
+		else if (iPage == EName && GoKey().Contains(aP))
+			Named();
+		else if (iPage == EList && iSearching && SearchEnd().Contains(aP))
+			NoSearch();
 		else if (lists && MidKey().Contains(aP))
 			RefreshNow();
 		else if (lists && RightKey().Contains(aP))
 			{
-			if (iPage == EFeeds || !iStories->Feeds())
+			if (iPage == EFeeds)
 				AddPageL();
-			else if (!iOnly)
-				Go(EFeeds);
+			else if (!iSearching)
+				SearchL();
 			}
-		else if (lists && aHeld >= 0 && aHeld == Hit(aP))
+		else if ((lists || found) && aHeld >= 0 && aHeld == Hit(aP))
 			OpenRowL(aHeld);
 		}
 	void RefreshNow()
@@ -597,8 +886,17 @@ private:
 		const TBool up = c == EKeyUpArrow, down = c == EKeyDownArrow, left = c == EKeyLeftArrow, right = c == EKeyRightArrow, enter = c == EKeyEnter || c == EKeyDevice3;
 		if (iPage == EAdd)
 			{
-			if (enter)
+			if (enter && iSel < 0)
 				AddL();
+			if (enter && iSel < 0)
+				return ETrue;
+			if (!Rows())
+				return enter;
+			}
+		if (iPage == EName)
+			{
+			if (enter)
+				Named();
 			return enter;
 			}
 		if (iPage == EStory)
@@ -621,24 +919,29 @@ private:
 			}
 		else if (enter && n)
 			OpenRowL(Max(0, iSel));
-		else if (enter && !iStories->Feeds())
+		else if (enter && iPage == EFeeds)
 			AddPageL();
-		else if (right && iPage == EList && !iOnly && iStories->Feeds())
-			Go(EFeeds);
-		return up || down || right || enter;
+		return up || down || enter;
 		}
 
 	TEtOne iOne;
 	CEtStories* iStories = NULL;
 	CEtWanted* iWanted = NULL;
-	TPage iPage = EList;
+	CEtReadable* iReadable = NULL;
+	CEtFind* iFind = NULL;			// from the first new feed on
+	HBufC* iWhole = NULL;			// the readable version of the story that is read, when it is shown
+	enum { KQuery = 60 };
+	enum { KStar = 0xF2B111 };
+	TPage iPage = EFeeds;
 	RArray<TInt> iRows;				// of the stories, those that are listed
 	RArray<TLine> iLines;			// of the story that is read
-	TInt iStoryH = 0, iMetaY = 0, iListAt = 0;
-	TInt iOnly = 0;					// the list shows this feed alone
+	TInt iStoryH = 0, iMetaY = 0, iListAt = 0, iFeedsAt = 0;
+	TInt iOnly = EAll;				// the list shows this feed alone
+	TBool iSearching = EFalse;		// the list has a field above it
+	TBuf<KQuery> iQuery;
 	TInt iSerial = 0, iPicked = 0, iAddError = KErrNone;
-	TBool iAdding = EFalse;
-	TBuf<CEtStories::KLongestUrl / 3> iTyped;
+	TBool iAdding = EFalse, iLooked = EFalse;
+	TBuf<CEtStories::KLongestUrl> iTyped;
 	};
 
 // "-fetch": no window. Ends when all is fetched, or when the program with the window wants the stories

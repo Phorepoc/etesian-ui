@@ -24,7 +24,9 @@ public:
 	HBufC8* iUrl = NULL;
 	TBuf<120> iTitle;
 	TInt iError = KErrNone;			// of the last fetch
+	TTime iUpdated = TTime(0);		// UTC, the last fetch that brought something
 	TBool iQuiet = EFalse;			// its stories stay off the Events page
+	TBool iNamed = EFalse;			// the name was typed: the feed's own does not replace it
 	};
 
 class CEtStory : public CBase
@@ -47,6 +49,7 @@ public:
 	HBufC8* iKey = NULL;			// the feed's own name for it
 	TTime iTime = TTime(0);			// UTC
 	TBool iRead = EFalse;
+	TBool iStar = EFalse;			// kept, whatever the feed drops
 	TBool iThere = EFalse;			// in what has just been fetched
 	};
 
@@ -112,6 +115,13 @@ public:
 				n++;
 		return n;
 		}
+	TInt Stars() const
+		{
+		TInt n = 0;
+		for (TInt i = 0; i < iStories.Count(); i++)
+			n += iStories[i]->iStar ? 1 : 0;
+		return n;
+		}
 	TBool Busy() const { return IsActive(); }
 
 	void SetRead(CEtStory& aStory, TBool aRead)
@@ -125,6 +135,22 @@ public:
 		for (TInt i = 0; i < iStories.Count(); i++)
 			if (!aFeed || iStories[i]->iFeed == aFeed)
 				SetRead(*iStories[i], ETrue);
+		}
+	void SetStar(CEtStory& aStory, TBool aStar)
+		{
+		aStory.iStar = aStar;
+		iNew = ETrue;
+		}
+	void Rename(TInt aFeed, const TDesC& aName)
+		{
+		for (TInt i = 0; i < iFeeds.Count(); i++)
+			if (iFeeds[i]->iId == aFeed)
+				{
+				iFeeds[i]->iTitle = aName.Left(iFeeds[i]->iTitle.MaxLength());
+				iFeeds[i]->iNamed = ETrue;
+				}
+		iNew = ETrue;
+		Save();
 		}
 	void TurnQuiet(TInt aFeed)
 		{
@@ -204,6 +230,57 @@ public:
 		delete iAdding;
 		iAdding = NULL;
 		iOwner.StoriesChanged();
+		}
+	// an address as it goes to the server: what does not belong into one is written in hexadecimal
+	static HBufC8* ForServer(const TDesC8& aUrl)
+		{
+		HBufC8* const url = HBufC8::New(3 * aUrl.Length());
+		if (!url)
+			return NULL;
+		TPtr8 to(url->Des());
+		for (TInt i = 0; i < aUrl.Length(); i++)
+			{
+			const TUint c = aUrl[i];
+			if (c <= ' ' || c >= 0x7F || c == '"' || c == '\'' || c == '\\' || c == '`' || c == '<' || c == '>')
+				to.AppendFormat(_L8("%%%02X"), c);
+			else
+				to.Append(c);
+			}
+		return url;
+		}
+	// the readable version of a story, a file for each: it opens again without a connection, and goes with the story
+	void KeepReadableL(const CEtStory& aStory, const TDesC8& aText)
+		{
+		TFileName name;
+		ReadableNameL(name, KeyOf(aStory));
+		const TInt r = iFs.MkDirAll(name);
+		if (r != KErrNone && r != KErrAlreadyExists)
+			User::Leave(r);
+		RFile f;
+		User::LeaveIfError(f.Replace(iFs, name, EFileWrite));
+		const TInt w = f.Write(aText);
+		f.Close();
+		if (w != KErrNone)
+			{
+			iFs.Delete(name);
+			User::Leave(w);
+			}
+		}
+	HBufC* ReadableL(const CEtStory& aStory)			// leaves when there is none yet
+		{
+		TFileName name;
+		ReadableNameL(name, KeyOf(aStory));
+		RFile f;
+		User::LeaveIfError(f.Open(iFs, name, EFileRead | EFileShareReadersOnly));
+		CleanupClosePushL(f);
+		TInt size = 0;
+		User::LeaveIfError(f.Size(size));
+		HBufC8* const raw = HBufC8::NewLC(Min(size, 0x20000));
+		TPtr8 p(raw->Des());
+		User::LeaveIfError(f.Read(p));
+		HBufC* const text = CnvUtfConverter::ConvertToUnicodeFromUtf8L(p);
+		CleanupStack::PopAndDestroy(2, &f);
+		return text;
 		}
 	void Save()
 		{
@@ -307,18 +384,9 @@ private:
 		{
 		if (!EtFeed::TParser::IsWeb((const char*)aUrl.Ptr(), aUrl.Length()) || aUrl.Length() > KLongestUrl)
 			return KErrArgument;
-		HBufC8* const url = HBufC8::New(3 * aUrl.Length());
+		HBufC8* const url = ForServer(aUrl);
 		if (!url)
 			return KErrNoMemory;
-		TPtr8 to(url->Des());
-		for (TInt i = 0; i < aUrl.Length(); i++)
-			{
-			const TUint c = aUrl[i];
-			if (c <= ' ' || c >= 0x7F || c == '"' || c == '\'' || c == '\\' || c == '`' || c == '<' || c == '>')
-				to.AppendFormat(_L8("%%%02X"), c);
-			else
-				to.Append(c);
-			}
 		iSeconds = 0;
 		iWatch->Cancel();
 		iWatch->Start(1000000, 1000000, TCallBack(Watch, this));
@@ -423,6 +491,8 @@ private:
 			}
 		CleanupStack::Pop(f);
 		aId = iNextId++;
+		if (iFeeds.Count() == 1)
+			iFetched = iNow;			// all there is has just been fetched
 		return EFalse;
 		}
 
@@ -439,7 +509,8 @@ private:
 		iNow.UniversalTime();
 		if (!iParser->Parse((const char*)aText.Ptr(), aText.Length(), *this))
 			User::Leave(KErrNotSupported);
-		if (iParser->title.n)
+		aFeed.iUpdated = iNow;
+		if (iParser->title.n && !aFeed.iNamed)
 			CnvUtfConverter::ConvertToUnicodeFromUtf8(aFeed.iTitle, TPtrC8((const TUint8*)iParser->title.s, iParser->title.n));
 		if (!aFeed.iTitle.Length())
 			CnvUtfConverter::ConvertToUnicodeFromUtf8(aFeed.iTitle, aFeed.iUrl->Left(aFeed.iTitle.MaxLength()));
@@ -448,7 +519,7 @@ private:
 		TInt n = iTaken;
 		if (iTaken)
 			for (TInt i = 0; i < iStories.Count(); i++)
-				if (iStories[i]->iFeed == aFeed.iId && !iStories[i]->iThere && ++n > KKeep)
+				if (iStories[i]->iFeed == aFeed.iId && !iStories[i]->iThere && !iStories[i]->iStar && ++n > KKeep)
 					Drop(i--);
 		RDebug::Printf("PH: [etesianfeeds] %d stories in the feed, %d in all", iTaken, iStories.Count());
 		User::LeaveIfError(iTakeError);
@@ -509,12 +580,39 @@ private:
 		}
 
 	// ---- the file: feeds.dat in the private folder ------------------------------------------------------------------------------------------------------------
-	enum { KVersion = 1 };
+	enum { KVersion = 2 };
 	void NameL(TDes& aOut, const TDesC& aName) const
 		{
 		User::LeaveIfError(iFs.PrivatePath(aOut));
 		aOut.Insert(0, _L("C:"));
 		aOut.Append(aName);
+		}
+	void ReadableNameL(TDes& aOut, TUint32 aKey) const
+		{
+		NameL(aOut, _L("read\\"));
+		aOut.AppendNumFixedWidth(aKey, EHex, 8);
+		}
+	// readable versions whose story is gone
+	void TidyL()
+		{
+		TFileName name;
+		NameL(name, _L("read\\"));
+		CDir* list = NULL;
+		if (iFs.GetDir(name, KEntryAttNormal, ESortNone, list) != KErrNone)
+			return;
+		CleanupStack::PushL(list);
+		const TInt dir = name.Length();
+		for (TInt i = 0; i < list->Count(); i++)
+			{
+			TUint32 key = 0;
+			TLex lex((*list)[i].iName);
+			if (lex.Val(key, EHex) == KErrNone && Named(key))
+				continue;
+			name.SetLength(dir);
+			name.Append((*list)[i].iName);
+			iFs.Delete(name);
+			}
+		CleanupStack::PopAndDestroy(list);
 		}
 	void ReadL()
 		{
@@ -537,7 +635,11 @@ private:
 			f->iUrl = HBufC8::NewL(in, 4 * KLongestUrl);
 			in >> f->iTitle;
 			f->iError = in.ReadInt32L();
-			f->iQuiet = in.ReadInt32L();
+			const TInt marks = in.ReadInt32L();
+			f->iQuiet = marks & 1;
+			f->iNamed = marks & 2;
+			in >> at;
+			f->iUpdated = at;
 			iFeeds.AppendL(f);
 			CleanupStack::Pop(f);
 			}
@@ -547,7 +649,9 @@ private:
 			CleanupStack::PushL(s);
 			s->iFeed = in.ReadInt32L();
 			s->iSerial = ++iSerials;
-			s->iRead = in.ReadInt32L();
+			const TInt marks = in.ReadInt32L();
+			s->iRead = marks & 1;
+			s->iStar = marks & 2;
 			in >> at;
 			s->iTime = at;
 			s->iTitle = HBufC::NewL(in, KLongestText);
@@ -582,19 +686,21 @@ private:
 			out.WriteInt32L(f.iId);
 			out << *f.iUrl << f.iTitle;
 			out.WriteInt32L(f.iError);
-			out.WriteInt32L(f.iQuiet);
+			out.WriteInt32L((f.iQuiet ? 1 : 0) | (f.iNamed ? 2 : 0));
+			out << f.iUpdated.Int64();
 			}
 		out.WriteInt32L(iStories.Count());
 		for (TInt i = 0; i < iStories.Count(); i++)
 			{
 			const CEtStory& s = *iStories[i];
 			out.WriteInt32L(s.iFeed);
-			out.WriteInt32L(s.iRead);
+			out.WriteInt32L((s.iRead ? 1 : 0) | (s.iStar ? 2 : 0));
 			out << s.iTime.Int64() << *s.iTitle << *s.iSummary << *s.iText << *s.iLink << *s.iKey;
 			}
 		out.CommitL();
 		CleanupStack::PopAndDestroy(&out);
 		User::LeaveIfError(iFs.Replace(fresh, name));
+		TidyL();
 		}
 	enum { KLongestText = 0x4000 };
 

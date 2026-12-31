@@ -30,6 +30,6 @@ MW_LAYER_SYSTEMINCLUDE
 
 LIBRARY			euser.lib apparc.lib cone.lib eikcore.lib eikcoctl.lib avkon.lib efsrv.lib bafl.lib fbscli.lib gdi.lib ws32.lib bitgdi.lib
 LIBRARY			apgrfx.lib aknskins.lib etext.lib form.lib uiklaf.lib fepbase.lib estor.lib charconv.lib connmon.lib hal.lib ecom.lib servicehandler.lib
-LIBRARY			esock.lib insock.lib http.lib inetprotutil.lib
+LIBRARY			esock.lib insock.lib http.lib inetprotutil.lib sqldb.lib ezlib.lib
 
 EPOCSTACKSIZE	0x14000
