@@ -23,6 +23,7 @@
 #include <msvids.h>
 #include <msvuids.h>
 #include <msvstore.h>
+#include <smut.h>
 #include <txtrich.h>
 #include <aknutils.h>
 #include <calsession.h>
@@ -92,6 +93,7 @@ public:
 	TBuf<160> iText;
 	TBuf<100> iNumber;		// a missed call's
 	HBufC* iBody = NULL;	// a message's whole text
+	TBool iSms = EFalse;	// a text message: the shell's own Messages knows no other kind
 private:
 	void WrapL(const CFont& aFont, TInt aWidth)
 		{
@@ -176,6 +178,14 @@ public:
 		return NULL;
 		}
 	TInt Count(TInt aKind) const { return Of(aKind); }
+	enum { KFull = 30 };		// so many of a kind are read at most
+	TInt Texts() const
+		{
+		TInt n = 0;
+		for (TInt i = 0; i < iItems.Count(); i++)
+			n += iItems[i]->iSms ? 1 : 0;
+		return n;
+		}
 	TInt Of(TInt aKind) const
 		{
 		TInt n = 0;
@@ -457,6 +467,7 @@ private:
 			CEtEvent* const e = AddL(aKind, t.Id(), Or(t.iDetails, _L("Message")), t.iDescription, Local(t.iDate));
 			if (!e || aKind != CEtEvent::EMessage)
 				continue;
+			e->iSms = t.iMtm == KUidMsgTypeSMS;
 			// the index has only the beginning. A message without a text of its own (pictures) shows what the index says
 			TRAPD(r, e->iBody = BodyL(aFolder.Session(), t.Id()));
 			if (r != KErrNone || !e->iBody || !e->iBody->Length())
@@ -897,7 +908,7 @@ private:
 		Text(aGc, *iFace[EText], text, TRect(left, y, r.iBr.iX, y + hx), grey);
 		}
 
-	enum { KMost = 30, KRemembered = 200 };
+	enum { KMost = KFull, KRemembered = 200 };
 	TTime iSeen[CEtEvent::EMail + 1];		// the newest of each kind that was told
 	TBool iPrimed = EFalse;
 	MEtEventsOwner& iOwner;

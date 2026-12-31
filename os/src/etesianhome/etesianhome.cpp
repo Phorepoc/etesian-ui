@@ -362,6 +362,7 @@ public:
 		iWidgets = new (ELeave) CEtWidgets(*this, *iShapes, *iEv, *iWeather, *iMusic);
 		LayEvents();
 		ReadPages();
+		ReadBadges();
 		iAnimTimer = CEtFrames::NewL(CActive::EPriorityHigh);
 		iIdle = CIdle::NewL(CActive::EPriorityIdle);
 		TRAP_IGNORE(Window().EnableAdvancedPointers());
@@ -2389,7 +2390,13 @@ public:
 		{
 		iShown = aOn;
 		if (aOn)
+			{
 			ReadPages();
+			const TInt before = iBadges;
+			ReadBadges();
+			if (iBadges != before && iPage == EPageApps)
+				DrawNow();
+			}
 		if (aOn && !iEditApps && !iSearching && (iOrder == EOpened || iOrder == EUsed))
 			{
 			MakeGrid();		// what was started since the page was last seen
@@ -2851,7 +2858,9 @@ public:
 		}
 	void EventsChanged()
 		{
-		if (iPage == EPageEvents || iPage == EPageWidgets)
+		if (iBadges)
+			iPgOk[EPageApps] = EFalse;
+		if (iPage == EPageEvents || iPage == EPageWidgets || (iPage == EPageApps && iBadges))
 			DrawNow();
 		TellNew();
 		}
@@ -2918,6 +2927,75 @@ public:
 		own[CEtWidgets::EMeta] = iF[EFXs];
 		iWidgets->Lay(TSize(iW, iH), iStatusH + Sc(8), iUnit * 256 / 320, Sc(28), own);
 		}
+
+	// ---- badges: what is new, on the icon of the application that shows it (CenRep E7015A01 key 27: 0 off, 1 a dot, 2 the number). Counted by the rules of
+	// the Events page: what was read or put away there is gone here too, and the calendar has none. A folder shows its applications' together
+	enum TBadges { EBadgesOff, EBadgesDot, EBadgesNumber };
+	void ReadBadges()
+		{
+		TInt v = 0;
+		CRepository* r = NULL;
+		TRAPD(e, r = CRepository::NewL(TUid::Uid(0xE7015A01)));
+		if (e == KErrNone && r && r->Get(27, v) != KErrNone)
+			v = 0;
+		delete r;
+		if (v < EBadgesOff || v > EBadgesNumber)
+			v = EBadgesOff;
+		if (v == iBadges)
+			return;
+		iBadges = v;
+		iPgOk[EPageApps] = EFalse;
+		RDebug::Printf("PH: [etesianhome] badges: %d", iBadges);
+		}
+	TInt NewsOf(const CEtApp& aApp) const
+		{
+		if (aApp.iIsFolder)
+			{
+			TInt n = 0;
+			for (TInt i = 0; i < iApps.Count(); i++)
+				if (!iApps[i]->iIsFolder && iApps[i]->iFolder == aApp.iUid.iUid)
+					n += NewsOf(*iApps[i]);
+			return n;
+			}
+		if (aApp.iUid == KLogsAppUid)
+			return iEv->Count(CEtEvent::EMissed);
+		if (aApp.iUid == KEtesianMessagesUid)
+			return iEv->Texts();
+		if (aApp.iUid == KMessagesAppUid)			// everything, or what the shell's own Messages does not know
+			return iEv->Count(CEtEvent::EMessage) + iEv->Count(CEtEvent::EMail) - (FindApp(KEtesianMessagesUid) ? iEv->Texts() : 0);
+		return 0;
+		}
+	// white on the accent colour at the icon's top right corner, with a black rim that keeps it apart from a light icon
+	void DrawBadge(CBitmapContext& gc, const CEtApp& aApp, const TRect& aIcon) const
+		{
+		const TInt n = iBadges ? NewsOf(aApp) : 0;
+		if (n <= 0)
+			return;
+		TBuf<8> text;
+		if (iBadges == EBadgesNumber)
+			{
+			text.Num(Min(n, (TInt)CEtEvents::KFull));
+			if (n >= CEtEvents::KFull)
+				text.Append('+');
+			}
+		const CFont* const f = iF[EFXsB];
+		const TInt u = iUnit * 256 / 320, rim = Max(1, Dp(u, 3) / 2), h = Dp(u, text.Length() ? 22 : 14);
+		const TInt w = text.Length() ? Max(h, f->TextWidthInPixels(text) + 2 * Dp(u, 6)) : h, out = text.Length() ? Sc(4) : -Dp(u, 2);
+		const TRect box(TPoint(aIcon.iBr.iX + out - w, aIcon.iTl.iY - out), TSize(w, h));
+		TRect in(box);
+		in.Shrink(rim, rim);
+		iShapes->Ends(gc, box, h / 2, 0, Rgb(KColBg));
+		iShapes->Ends(gc, in, in.Height() / 2, 0, Rgb(KColAccent));
+		if (!text.Length())
+			return;
+		gc.UseFont(f);
+		gc.SetBrushStyle(CGraphicsContext::ENullBrush);
+		gc.SetPenStyle(CGraphicsContext::ESolidPen);
+		gc.SetPenColor(Rgb(KColFg));
+		gc.DrawText(text, box, Baseline(f, box), CGraphicsContext::ECenter);
+		gc.SetPenStyle(CGraphicsContext::ENullPen);
+		}
+	static TInt Dp(TInt aUnit, TInt aDp) { return (aDp * aUnit + 128) / 256; }
 
 	// ---- Widgets: a page more, where the settings of the shell have it on (CenRep E7015A01 key 24)
 	void ReadPages()
@@ -3319,6 +3397,11 @@ public:
 			const TRect lr(cell.iTl.iX + 2, tp.iY + iTile + Sc(4), cell.iBr.iX - 2, tp.iY + iTile + Sc(4) + iLabelH);
 			gc.DrawText(cap, lr, Baseline(iF[EFLabel], lr), CGraphicsContext::ECenter);
 			gc.SetPenStyle(CGraphicsContext::ENullPen);
+			if (iBadges && !iEditApps)
+				{
+				DrawBadge(gc, *a, TRect(tp, TSize(iTile, iTile)));
+				gc.UseFont(iF[EFLabel]);
+				}
 			}
 		gc.DiscardFont();
 		if (iEditApps && AppAt(iDragApp))
@@ -4200,6 +4283,7 @@ private:
 	// pictures (iPg, one per page, window sized) and Draw() lays them side by side at the offset iStripX, wrapping at the ends
 	CFbsBitmap* iPg[EPageCount] = {};
 	TBool iStripOn = EFalse, iPgOk[EPageCount];
+	TInt iBadges = 0;
 	TInt iPages = EPageWidgets;		// how many there are
 	CIdle* iIdle = NULL;
 	TInt iStripX = 0, iAnimFrom = 0, iAnimTo = 0, iAnimDur = 1, iAnimPage = -100;

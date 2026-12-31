@@ -35,8 +35,8 @@ const TUid KDevMenuRepo = { 0xE7015A01 };
 const TUint32 KKeyShellId = 10, KKeyShellTries = 11, KKeyShellNote = 12, KKeyOrientation = 13;
 // the additions (guide 01-principles 11): edge gestures are the N9's own, on by default (key 20: absent or 1 = on, 0 = off); "Back by swiping in" is
 // Disabled by default (key 21: 0 off, 1 left, 2 right). pheshellsel does not read them: Etesian Home does, whenever it goes to the background.
-const TUint32 KKeyEdgeGestures = 20, KKeyBackSwipe = 21, KKeySquircles = 22, KKeyDoubleTap = 23, KKeyWidgets = 24, KKeyStandby = 25;		// 23: two touches on empty space lock the phone, off by default
-enum { ERowEtesian = 0, ERowS3, ERowEdge, ERowBack, ERowSquircle, ERowTap, ERowWidgets, ERowStandby, ERowHand, ERowScreen, ERowRestart, ERowCount };		// ERowHand: only on displays that can do it
+const TUint32 KKeyEdgeGestures = 20, KKeyBackSwipe = 21, KKeySquircles = 22, KKeyDoubleTap = 23, KKeyWidgets = 24, KKeyStandby = 25, KKeyBadges = 27;		// 23: two touches on empty space lock the phone, off by default
+enum { ERowEtesian = 0, ERowS3, ERowEdge, ERowBack, ERowSquircle, ERowTap, ERowWidgets, ERowBadges, ERowStandby, ERowHand, ERowScreen, ERowRestart, ERowCount };		// ERowHand: only on displays that can do it
 // the theme hook (core's pheshelltheme.h, the same code pheshellsel's guard uses): Etesian's own theme is active while the Etesian shell is chosen;
 // the theme that was active before is kept (developer-menu repository keys 15 / 16) and put back when S^3 is chosen again or the guard falls back
 _LIT(KEtesianThemeName, "Etesian");
@@ -234,6 +234,7 @@ public:
 			case ERowSquircle: SetKey(KKeySquircles, Squircles() ? 0 : 1); break;
 			case ERowTap: SetKey(KKeyDoubleTap, DoubleTap() ? 0 : 1); break;
 			case ERowWidgets: SetKey(KKeyWidgets, Widgets() ? 0 : 1); break;
+			case ERowBadges: SetKey(KKeyBadges, (Badges() + 1) % 3); break;
 			case ERowStandby: SetKey(KKeyStandby, StandbyScreen() ? 0 : 1); break;
 			case ERowHand:
 				SetKey(TEtHand::KKey, TEtHand::NextSize(TEtHand::Size()));
@@ -275,6 +276,7 @@ public:
 	TBool Squircles() const { return GetKey(KKeySquircles, 0) != 0; }
 	TBool DoubleTap() const { return GetKey(KKeyDoubleTap, 0) != 0; }
 	TBool Widgets() const { return GetKey(KKeyWidgets, 0) != 0; }
+	TInt Badges() const { const TInt v = GetKey(KKeyBadges, 0); return v < 0 || v > 2 ? 0 : v; }		// off, a dot, the number
 	TBool StandbyScreen() const { return GetKey(KKeyStandby, 0) != 0; }
 	TBool EdgeGestures() const { return GetKey(KKeyEdgeGestures, 1) != 0; }
 	TInt BackSwipe() const { const TInt v = GetKey(KKeyBackSwipe, 0); return v < 0 || v > 2 ? 0 : v; }
@@ -439,6 +441,13 @@ public:
 				orient.Format(_L("Double tap locks the phone: %S"), DoubleTap() ? &KOn : &KOff);
 			else if (i == ERowWidgets)
 				orient.Format(_L("Widgets view: %S"), Widgets() ? &KOn : &KOff);
+			else if (i == ERowBadges)
+				{
+				_LIT(KDot, "Dot");
+				_LIT(KNumber, "Number");
+				const TInt b = Badges();
+				orient.Format(_L("Notification badges: %S"), b == 1 ? &KDot : (b == 2 ? &KNumber : &KOff));
+				}
 			else if (i == ERowStandby)
 				orient.Format(_L("Standby screen while charging: %S"), StandbyScreen() ? &KOn : &KOff);
 			else if (i == ERowHand)
