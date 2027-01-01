@@ -32,10 +32,10 @@ static TInt NativeMode(CWsScreenDevice& aDev)
 
 static void UseNativeMode(CWsScreenDevice& aDev)
 	{
-	const TInt mode = NativeMode(aDev);
+	const TInt was = aDev.CurrentScreenMode(), mode = NativeMode(aDev);
 	aDev.SetAppScreenMode(mode);
 	// for the whole system, and only with this right: the home screen has it and sets it for the other programs of the shell
-	if (RProcess().HasCapability(ECapabilityWriteDeviceData))
+	if (mode != was && RProcess().HasCapability(ECapabilityWriteDeviceData))
 		aDev.SetScreenModeEnforcement(ESizeEnforcementNone);
 	const TSize s = aDev.SizeInPixels();
 	RDebug::Printf("PH: [etesian] screen mode %d: %dx%d", mode, s.iWidth, s.iHeight);
