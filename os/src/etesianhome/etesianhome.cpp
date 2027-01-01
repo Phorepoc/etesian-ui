@@ -4230,10 +4230,19 @@ public:
 				iPinchDone = EFalse;
 				}
 			}
+		// The rest of a gesture that began elsewhere (the lock screen went away under the finger): it has no end here either
+		if (aE.iType == TPointerEvent::EDrag && !iTouched)
+			return;
 		switch (aE.iType)
 			{
 			case TPointerEvent::EButton1Down:
 				FinishAnimNow();
+				if (iStripOn)		// a gesture whose end never came
+					{
+					EndStrip();
+					DrawNow();
+					}
+				iTouched = ETrue;
 				iCaught = iGlide.On();
 				EndRoll();
 				iGlide.Down();
@@ -4298,6 +4307,9 @@ public:
 			case TPointerEvent::EButton1Up:
 				{
 				iHoldTimer->Cancel();
+				if (!iTouched)
+					break;
+				iTouched = EFalse;
 				if (iEditApps && iDragApp >= 0)
 					{
 					const TInt tgt = HitTest(aE.iPosition);
@@ -4575,6 +4587,7 @@ private:
 	TInt iIconsDrawn = 0, iIconMs = 0;
 	CPeriodic* iAppTimer = NULL;
 	TBool iFinger = EFalse;
+	TBool iTouched = EFalse;	// the touch under way began on a page
 	enum { EMostPinned = 12 };
 	TInt iRowShows = 0;
 	RPointerArray<CEtApp> iRowApps;		// not owned: what the row shows
