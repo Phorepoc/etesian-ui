@@ -74,7 +74,7 @@ static inline TUint32 EtMix(TUint32 aA, TUint32 aB, TInt aShareOfA)
 	}
 
 // a top-lit shape (guide 06b / 20 section 6): a vertical gradient aTop -> aBottom (and aMid in the middle when it is not KNoMid) with a
-// 1.4 px rim (aRimTop on the top third, aRimBottom below) and its antialiased alpha mask (EGray256, drawn with BitBltMasked ... ETrue)
+// 1.4 px rim (aRimTop above, going over into aRimBottom between a sixth and a half of the height) and its antialiased alpha mask (EGray256, drawn with BitBltMasked ... ETrue)
 const TUint32 KNoMid = 0xFF000000;
 static inline void MakeLitL(CFbsBitmap& aBmp, CFbsBitmap& aMask, TInt aW, TInt aH, TInt aRadius, TInt aSquircle,
 					 TUint32 aTop, TUint32 aMid, TUint32 aBottom, TUint32 aRimTop, TUint32 aRimBottom)
@@ -107,7 +107,7 @@ static inline void MakeLitL(CFbsBitmap& aBmp, CFbsBitmap& aMask, TInt aW, TInt a
 				c = Chan(aMid, sh) + (Chan(aBottom, sh) - Chan(aMid, sh)) * (f - 500) / 500;
 			col |= (TUint32)c << sh;
 			}
-		const TUint32 rim = y < aH / 3 ? aRimTop : aRimBottom;
+		const TUint32 rim = EtMix(aRimBottom, aRimTop, Max(0, Min(255, (f - 167) * 255 / 333)));
 		for (TInt x = 0; x < aW; x++)
 			{
 			m[y * strideM + x] = (TUint8)EtCover(outer, aW, aH, x, y);
