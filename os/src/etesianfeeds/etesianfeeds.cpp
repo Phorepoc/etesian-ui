@@ -505,7 +505,7 @@ private:
 			if (Now() && Now()->iLink->Length())
 				{
 				static const TInt8 lines[] = { 41, 39, 59, 39, 41, 47, 59, 47, 41, 55, 59, 55, 41, 63, 52, 63 };
-				const TRgb ink = iWhole || iReadable->IsActive() ? EtRgb(KEtAccent) : KRgbWhite;
+				const TRgb ink = iWhole || iReadable->IsActive() ? EtRgb(iInk.accent) : EtRgb(iInk.sign);
 				const TRect a = ToolKey(1), b = ToolKey(2);
 				const TInt w = a.Width();
 				KeyGround(aGc, a);
@@ -515,27 +515,26 @@ private:
 				static const TInt8 mid[] = { 50, 28, 56, 34, 60, 42, 61, 50, 60, 58, 56, 66, 50, 72, 44, 66, 40, 58, 39, 50, 40, 42, 44, 34, 50, 28 }, one[] = { 31, 42, 69, 42 }, two[] = { 31, 58, 69, 58 };
 				KeyGround(aGc, b);
 				const TRect g(b.iTl + TPoint(27 * w / 100, 27 * w / 100), TSize(46 * w / 100, 46 * w / 100));
-				iShapes->Outline(aGc, g, g.Width() / 2, thin, KRgbWhite);
-				Way(aGc, b, mid, 13, thin, KRgbWhite);
-				Way(aGc, b, one, 2, thin, KRgbWhite);
-				Way(aGc, b, two, 2, thin, KRgbWhite);
+				iShapes->Outline(aGc, g, g.Width() / 2, thin, EtRgb(iInk.sign));
+				Way(aGc, b, mid, 13, thin, EtRgb(iInk.sign));
+				Way(aGc, b, one, 2, thin, EtRgb(iInk.sign));
+				Way(aGc, b, two, 2, thin, EtRgb(iInk.sign));
 				}
 			if (Now())
 				{
-				KeyGround(aGc, RightKey());
-				Star(aGc, StarIn(RightKey()), Now()->iStar, Now()->iStar ? EtRgb(KStar) : KRgbWhite);
+				Star(aGc, StarIn(RightKey()), Now()->iStar, Now()->iStar ? EtRgb(KStar) : EtRgb(iInk.sign));
 				}
 			}
 		else if (iPage == EName)
 			{
 			Head(aGc, _L("Name of the feed"));
-			iShapes->Ends(aGc, SearchRect(), Sc(22), 0, EtRgb(KEtField));
+			iShapes->Ends(aGc, SearchRect(), Sc(22), 0, EtRgb(iInk.field));
 			CEtView::Go(aGc, _L("Save"));
 			}
 		else if (iPage == EAdd)
 			{
 			Head(aGc, _L("New feed"));
-			iShapes->Ends(aGc, SearchRect(), Sc(22), 0, EtRgb(KEtField));
+			iShapes->Ends(aGc, SearchRect(), Sc(22), 0, EtRgb(iInk.field));
 			if (iAdding || iFind->Loading())
 				CEtView::Go(aGc, _L("Wait ..."));
 			else if (!Words())
@@ -550,8 +549,7 @@ private:
 				SearchField(aGc, ETrue);
 			if (iStories->Feeds())
 				{
-				KeyGround(aGc, MidKey());
-				Sign(aGc, MidKey(), ERefresh, iStories->Busy() ? EtRgb(KEtAccent) : KRgbWhite);
+				Sign(aGc, MidKey(), ERefresh, iStories->Busy() ? EtRgb(iInk.accent) : EtRgb(iInk.sign));
 				}
 			if (iPage == EFeeds)
 				Key(aGc, RightKey(), EPlus);
@@ -568,9 +566,9 @@ private:
 			TRect b(r);
 			r.Move(0, -Sc(12));
 			b.Move(0, Sc(12));
-			Text(aGc, EFSum, aBelow, b, EtRgb(KEtFaint), CGraphicsContext::ECenter);
+			Text(aGc, EFSum, aBelow, b, EtRgb(iInk.faint), CGraphicsContext::ECenter);
 			}
-		Text(aGc, EFBody, aText, r, EtRgb(KEtDim), CGraphicsContext::ECenter);
+		Text(aGc, EFBody, aText, r, EtRgb(iInk.dim), CGraphicsContext::ECenter);
 		}
 	void DrawPage(CBitmapContext& aGc, const TRect& aStrip) const
 		{
@@ -636,16 +634,16 @@ private:
 			const CEtStory& s = iStories->Story(iRows[i]);
 			Ground(aGc, i, r);
 			const TBool title = s.iTitle->Length() > 0;
-			Text(aGc, EFRow, title ? *s.iTitle : *s.iSummary, TRect(x, r.iTl.iY + Sc(7), iW - x, r.iTl.iY + Sc(28)), s.iRead ? EtRgb(KEtDim) : KRgbWhite);
+			Text(aGc, EFRow, title ? *s.iTitle : *s.iSummary, TRect(x, r.iTl.iY + Sc(7), iW - x, r.iTl.iY + Sc(28)), s.iRead ? EtRgb(iInk.dim) : EtRgb(iInk.text));
 			if (title)
-				Text(aGc, EFSum, *s.iSummary, TRect(x, r.iTl.iY + Sc(28), iW - x, r.iTl.iY + Sc(46)), EtRgb(KEtDim));
+				Text(aGc, EFSum, *s.iSummary, TRect(x, r.iTl.iY + Sc(28), iW - x, r.iTl.iY + Sc(46)), EtRgb(iInk.dim));
 			TBuf<32> when;
 			TRAP_IGNORE(WhenL(s.iTime, when));
 			const TInt w = iF[EFSum]->TextWidthInPixels(when) + Sc(8), y = r.iTl.iY + Sc(48), dot = Sc(9);
 			TInt from = x;
 			if (!s.iRead)
 				{
-				iShapes->Squircle(aGc, TRect(TPoint(x, y + (Sc(18) - dot) / 2), TSize(dot, dot)), 0, EtRgb(KEtAccent));
+				iShapes->Squircle(aGc, TRect(TPoint(x, y + (Sc(18) - dot) / 2), TSize(dot, dot)), 0, EtRgb(iInk.accent));
 				from += dot + Sc(7);
 				}
 			if (s.iStar)
@@ -654,8 +652,8 @@ private:
 				Star(aGc, TRect(TPoint(from, y + (Sc(18) - a) / 2), TSize(a, a)), ETrue, EtRgb(KStar));
 				from += a + Sc(6);
 				}
-			Text(aGc, EFSum, FeedName(s.iFeed), TRect(from, y, iW - x - w, y + Sc(18)), EtRgb(KEtFaint));
-			Text(aGc, EFSum, when, TRect(iW - x - w, y, iW - x, y + Sc(18)), EtRgb(KEtFaint), CGraphicsContext::ERight);
+			Text(aGc, EFSum, FeedName(s.iFeed), TRect(from, y, iW - x - w, y + Sc(18)), EtRgb(iInk.faint));
+			Text(aGc, EFSum, when, TRect(iW - x - w, y, iW - x, y + Sc(18)), EtRgb(iInk.faint), CGraphicsContext::ERight);
 			}
 		}
 	void DrawFound(CBitmapContext& aGc, const TRect& aStrip) const
@@ -668,8 +666,8 @@ private:
 				continue;
 			const CEtFind::TFound& f = iFind->Found(i);
 			Ground(aGc, i, r);
-			Text(aGc, EFRow, *f.iTitle, TRect(x, r.iTl.iY + Sc(9), iW - x, r.iTl.iY + Sc(30)), KRgbWhite);
-			Text(aGc, EFSum, *f.iAbout, TRect(x, r.iTl.iY + Sc(30), iW - x, r.iTl.iY + Sc(48)), EtRgb(KEtFaint));
+			Text(aGc, EFRow, *f.iTitle, TRect(x, r.iTl.iY + Sc(9), iW - x, r.iTl.iY + Sc(30)), EtRgb(iInk.text));
+			Text(aGc, EFSum, *f.iAbout, TRect(x, r.iTl.iY + Sc(30), iW - x, r.iTl.iY + Sc(48)), EtRgb(iInk.faint));
 			}
 		}
 	void DrawLists(CBitmapContext& aGc, const TRect& aStrip) const
@@ -681,8 +679,8 @@ private:
 			if (!r.Intersects(aStrip))
 				continue;
 			Ground(aGc, i, r);
-			Text(aGc, EFRow, TParsePtrC(iLists->File(i)).NameAndExt(), TRect(x, r.iTl.iY + Sc(9), iW - x, r.iTl.iY + Sc(30)), KRgbWhite);
-			Text(aGc, EFSum, _L("Add the feeds of this list"), TRect(x, r.iTl.iY + Sc(30), iW - x, r.iTl.iY + Sc(48)), EtRgb(KEtFaint));
+			Text(aGc, EFRow, TParsePtrC(iLists->File(i)).NameAndExt(), TRect(x, r.iTl.iY + Sc(9), iW - x, r.iTl.iY + Sc(30)), EtRgb(iInk.text));
+			Text(aGc, EFSum, _L("Add the feeds of this list"), TRect(x, r.iTl.iY + Sc(30), iW - x, r.iTl.iY + Sc(48)), EtRgb(iInk.faint));
 			}
 		}
 	void DrawFeeds(CBitmapContext& aGc, const TRect& aStrip) const
@@ -722,11 +720,11 @@ private:
 				n.Num(fresh);
 				const TInt h = Sc(22), w = n.Length() == 1 ? h : iF[EFLetter]->TextWidthInPixels(n) + Sc(14);
 				const TRect b(TPoint(end - w, r.iTl.iY + Sc(8)), TSize(w, h));
-				iShapes->Ends(aGc, b, b.Height() / 2, 0, EtRgb(KEtAccent));
+				iShapes->Ends(aGc, b, b.Height() / 2, 0, EtRgb(iInk.fill));
 				Text(aGc, EFLetter, n, b, KRgbWhite, CGraphicsContext::ECenter);
 				end = b.iTl.iX - Sc(8);
 				}
-			Text(aGc, EFRow, f.iTitle, TRect(x, r.iTl.iY + Sc(9), end, r.iTl.iY + Sc(30)), KRgbWhite);
+			Text(aGc, EFRow, f.iTitle, TRect(x, r.iTl.iY + Sc(9), end, r.iTl.iY + Sc(30)), EtRgb(iInk.text));
 			TBuf<160> below;
 			if (f.iError != KErrNone)
 				below = f.iError == KErrNotSupported ? _L("This is no longer a feed") : _L("Not reached the last time");
@@ -735,8 +733,8 @@ private:
 				const TInt at = f.iUrl->Find(_L8("://"));
 				below.Copy(f.iUrl->Mid(at < 0 ? 0 : at + 3).Left(below.MaxLength()));
 				}
-			Text(aGc, EFSum, below, TRect(x, r.iTl.iY + Sc(30), iW - x - w, r.iTl.iY + Sc(48)), EtRgb(f.iError == KErrNone ? KEtFaint : 0xE0544A));
-			Text(aGc, EFSum, when, TRect(iW - x - w, r.iTl.iY + Sc(30), iW - x, r.iTl.iY + Sc(48)), EtRgb(KEtFaint), CGraphicsContext::ERight);
+			Text(aGc, EFSum, below, TRect(x, r.iTl.iY + Sc(30), iW - x - w, r.iTl.iY + Sc(48)), EtRgb(f.iError == KErrNone ? iInk.faint : iInk.bad));
+			Text(aGc, EFSum, when, TRect(iW - x - w, r.iTl.iY + Sc(30), iW - x, r.iTl.iY + Sc(48)), EtRgb(iInk.faint), CGraphicsContext::ERight);
 			}
 		}
 	void DrawStory(CBitmapContext& aGc, const TRect& aStrip) const
@@ -750,11 +748,11 @@ private:
 			const TLine& l = iLines[i];
 			const TInt h = iF[l.iFont]->HeightInPixels() + Sc(3), y = top + l.iY;
 			if (y < aStrip.iBr.iY && y + h > aStrip.iTl.iY)
-				Text(aGc, l.iFont, l.iText, TRect(x, y, iW - x + 1, y + h), l.iFont == EFRow ? KRgbWhite : EtRgb(KEtDim));
+				Text(aGc, l.iFont, l.iText, TRect(x, y, iW - x + 1, y + h), l.iFont == EFRow ? EtRgb(iInk.text) : EtRgb(iInk.dim));
 			}
 		TBuf<48> when;
 		TRAP_IGNORE((s->iTime + User::UTCOffset()).FormatL(when, _L("%F%E %*D %N %Y, %-B%J%:1%T%+B")));
-		Text(aGc, EFSum, when, TRect(x, top + iMetaY, iW - x, top + iMetaY + iF[EFSum]->HeightInPixels()), EtRgb(KEtFaint));
+		Text(aGc, EFSum, when, TRect(x, top + iMetaY, iW - x, top + iMetaY + iF[EFSum]->HeightInPixels()), EtRgb(iInk.faint));
 		}
 
 	// ---- touches and keys --------------------------------------------------------------------------------------------------------------------------------------

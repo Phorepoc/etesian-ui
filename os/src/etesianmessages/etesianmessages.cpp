@@ -18,7 +18,7 @@
 #include "../etesianhome/etcall.h"
 #include "../etesianhome/etanswer.h"
 
-const TUint32 KMine = 0x1E8FC4, KTheirs = 0x303030, KFailed = 0xE0544A;
+const TUint32 KMine = 0x1E8FC4;
 
 class CEtMessagesView : public CEtView, public MEtTalks, public MEtBook, public MEtCaller, public MEtFaces
 	{
@@ -452,16 +452,15 @@ private:
 		if (iPage == ETalk)
 			{
 			const TRect k = CallKey();
-			Text(aGc, EFHead, iName.Length() ? TPtrC(iName) : TPtrC(iNumber), TRect(Sc(11), 0, k.iTl.iX - Sc(8), iHeadH), KRgbWhite);
-			Sign(aGc, k, EHandset, EtRgb(KEtAccent));
+			Text(aGc, EFHead, iName.Length() ? TPtrC(iName) : TPtrC(iNumber), TRect(Sc(11), 0, k.iTl.iX - Sc(8), iHeadH), EtRgb(iInk.text));
+			Sign(aGc, k, EHandset, EtRgb(iInk.accent));
 			const TRect w = WriteRect();
-			iShapes->Ends(aGc, w, Sc(22), 0, EtRgb(KEtField));
+			iShapes->Ends(aGc, w, Sc(22), 0, EtRgb(iInk.field));
 			if (!FieldThere())
-				Text(aGc, EFBody, iWriting ? _L("") : _L("Write your message"), TRect(w.iTl.iX + Sc(14), w.iTl.iY, w.iBr.iX - Sc(14), w.iBr.iY), EtRgb(KEtFaint));
-			KeyGround(aGc, RightKey());
+				Text(aGc, EFBody, iWriting ? _L("") : _L("Write your message"), TRect(w.iTl.iX + Sc(14), w.iTl.iY, w.iBr.iX - Sc(14), w.iBr.iY), EtRgb(iInk.faint));
 			static const TInt8 plane[] = { 27, 30, 76, 50, 27, 70, 35, 50, 27, 30 }, fold[] = { 35, 50, 55, 50 };
-			Way(aGc, RightKey(), plane, 5, Max(1, Sc(3) / 2), iWriting ? EtRgb(KEtAccent) : EtRgb(KEtFaint));
-			Way(aGc, RightKey(), fold, 2, Max(1, Sc(3) / 2), iWriting ? EtRgb(KEtAccent) : EtRgb(KEtFaint));
+			Way(aGc, RightKey(), plane, 5, Max(1, Sc(3) / 2), iWriting ? EtRgb(iInk.accent) : EtRgb(iInk.faint));
+			Way(aGc, RightKey(), fold, 2, Max(1, Sc(3) / 2), iWriting ? EtRgb(iInk.accent) : EtRgb(iInk.faint));
 			}
 		else
 			{
@@ -469,16 +468,16 @@ private:
 			if (iPage == ENew)
 				{
 				const TRect r = SearchRect();
-				iShapes->Ends(aGc, r, Sc(22), 0, EtRgb(KEtField));
+				iShapes->Ends(aGc, r, Sc(22), 0, EtRgb(iInk.field));
 				if (!FieldThere())
-					Text(aGc, EFBody, iTo, TRect(r.iTl.iX + Sc(14), r.iTl.iY, r.iBr.iX - r.Height(), r.iBr.iY), KRgbWhite);
+					Text(aGc, EFBody, iTo, TRect(r.iTl.iX + Sc(14), r.iTl.iY, r.iBr.iX - r.Height(), r.iBr.iY), EtRgb(iInk.text));
 				}
 			else
 				Key(aGc, RightKey(), EPlus);
 			}
 		Key(aGc, LeftKey(), EBack);
 		}
-	void Middle(CBitmapContext& aGc, const TDesC& aText) const { Text(aGc, EFBody, aText, Band(), EtRgb(KEtDim), CGraphicsContext::ECenter); }
+	void Middle(CBitmapContext& aGc, const TDesC& aText) const { Text(aGc, EFBody, aText, Band(), EtRgb(iInk.dim), CGraphicsContext::ECenter); }
 	void DrawPage(CBitmapContext& aGc, const TRect& aStrip) const
 		{
 		if (iPage == EList)
@@ -495,7 +494,7 @@ private:
 				if (!r.Intersects(aStrip))
 					continue;
 				Person(aGc, i, r, iOffers[i].iName, iOffers[i].iNumber);
-				Text(aGc, EFSum, iOffers[i].iNumber, TRect(Sc(63), r.iTl.iY + Sc(30), iW - Sc(11), r.iTl.iY + Sc(48)), EtRgb(KEtDim));
+				Text(aGc, EFSum, iOffers[i].iNumber, TRect(Sc(63), r.iTl.iY + Sc(30), iW - Sc(11), r.iTl.iY + Sc(48)), EtRgb(iInk.dim));
 				}
 			}
 		}
@@ -504,9 +503,9 @@ private:
 		{
 		Ground(aGc, aRow, aR);
 		const TPtrC who(aName.Length() ? TPtrC(aName) : TPtrC(aNumber));
-		Plate(aGc, TPoint(Sc(11), aR.iTl.iY + (aR.Height() - iPlate) / 2), aName.Length() ? TPtrC(aName) : TPtrC(_L("#")), EFalse,
+		Plate(aGc, TPoint(Sc(11), aR.iTl.iY + (aR.Height() - iPlate) / 2), who.Length() && TChar(who[0]).IsAlpha() ? who : TPtrC(_L("#")), EFalse,
 			aName.Length() ? iFaces->Face(KNullContactId, aNumber, iPlate) : NULL);
-		Text(aGc, EFRow, who, TRect(Sc(63), aR.iTl.iY + Sc(9), iW - Sc(11) - aEnd, aR.iTl.iY + Sc(30)), KRgbWhite);
+		Text(aGc, EFRow, who, TRect(Sc(63), aR.iTl.iY + Sc(9), iW - Sc(11) - aEnd, aR.iTl.iY + Sc(30)), EtRgb(iInk.text));
 		}
 	void DrawList(CBitmapContext& aGc, const TRect& aStrip) const
 		{
@@ -532,7 +531,7 @@ private:
 			TRAP_IGNORE(at.FormatL(when, d.Day() == today.Day() && d.Month() == today.Month() && d.Year() == today.Year() ? _L("%-B%J%:1%T%+B") : _L("%F%*D %*N")));
 			const TInt w = iF[EFSum]->TextWidthInPixels(when) + Sc(8);
 			Person(aGc, i, r, t.iName, t.iNumber, w);
-			Text(aGc, EFSum, when, TRect(iW - Sc(11) - w, r.iTl.iY + Sc(9), iW - Sc(11), r.iTl.iY + Sc(30)), EtRgb(fresh ? KEtAccent : KEtFaint), CGraphicsContext::ERight);
+			Text(aGc, EFSum, when, TRect(iW - Sc(11) - w, r.iTl.iY + Sc(9), iW - Sc(11), r.iTl.iY + Sc(30)), EtRgb(fresh ? iInk.accent : iInk.faint), CGraphicsContext::ERight);
 			TBuf<160> last;
 			if (m.iState == CEtMsg::EFailed)
 				last = _L("Not sent: ");
@@ -542,11 +541,11 @@ private:
 			for (TInt c = 0; c < last.Length(); c++)
 				if (last[c] < ' ' || last[c] == 0x2028 || last[c] == 0x2029)
 					last[c] = ' ';
-			Text(aGc, EFSum, last, TRect(Sc(63), r.iTl.iY + Sc(30), iW - Sc(30), r.iTl.iY + Sc(48)), m.iState == CEtMsg::EFailed ? EtRgb(KFailed) : fresh ? KRgbWhite : EtRgb(KEtDim));
+			Text(aGc, EFSum, last, TRect(Sc(63), r.iTl.iY + Sc(30), iW - Sc(30), r.iTl.iY + Sc(48)), m.iState == CEtMsg::EFailed ? EtRgb(iInk.bad) : fresh ? EtRgb(iInk.text) : EtRgb(iInk.dim));
 			if (fresh)
 				{
 				const TInt s = Sc(9);
-				iShapes->Squircle(aGc, TRect(TPoint(iW - Sc(12) - s, r.iTl.iY + Sc(35)), TSize(s, s)), 0, EtRgb(KEtAccent));
+				iShapes->Squircle(aGc, TRect(TPoint(iW - Sc(12) - s, r.iTl.iY + Sc(35)), TSize(s, s)), 0, EtRgb(iInk.accent));
 				}
 			}
 		}
@@ -571,16 +570,16 @@ private:
 				TRAP_IGNORE(b.iTime.FormatL(t, _L("%F%E %*D %N")));
 				Rule(aGc, t, r.iTl.iY - b.iDay, b.iDay);
 				}
-			const TRgb ink = EtRgb(i == iHeld || i == iSel ? (b.iMine ? 0x1674A2 : KEtHeld) : b.iMine ? KMine : KTheirs);
+			const TRgb ink = EtRgb(i == iHeld || i == iSel ? (b.iMine ? 0x1674A2 : iInk.held) : b.iMine ? KMine : iInk.field);
 			iShapes->Fill(aGc, r, Sc(9), ink);
 			Tail(aGc, r, b.iMine, ink);
 			const CGraphicsContext::TTextAlign side = b.iMine ? CGraphicsContext::ERight : CGraphicsContext::ELeft;
 			TInt y = r.iTl.iY + Sc(6);
 			for (TInt l = 0; l < b.iLines->Count(); l++, y += lh)
-				Text(aGc, EFBody, Line(b, l), TRect(r.iTl.iX + pad, y, r.iBr.iX - pad + 1, y + lh), KRgbWhite, side);
+				Text(aGc, EFBody, Line(b, l), TRect(r.iTl.iX + pad, y, r.iBr.iX - pad + 1, y + lh), b.iMine ? KRgbWhite : EtRgb(iInk.text), side);
 			t.Zero();
 			TRAP_IGNORE(WhenL(b, t));
-			Text(aGc, EFSum, t, TRect(r.iTl.iX + pad, y, r.iBr.iX - pad + 1, y + foot), b.iState == CEtMsg::EFailed ? EtRgb(0xFFC9C4) : b.iMine ? EtRgb(0xD5ECF7) : EtRgb(0xA0A0A0), side);
+			Text(aGc, EFSum, t, TRect(r.iTl.iX + pad, y, r.iBr.iX - pad + 1, y + foot), b.iMine ? EtRgb(b.iState == CEtMsg::EFailed ? 0xFFC9C4 : 0xD5ECF7) : EtRgb(iInk.faint), side);
 			}
 		}
 	// the corner that points to who speaks: above at the right for the own ones, below at the left for the others

@@ -244,13 +244,14 @@ private:
 		for (TInt i = 0; i < aFrom.Length() && aTo.Length() < aTo.MaxLength(); i++)
 			aTo.Append(aFrom[i] == '.' ? TUint(point) : aFrom[i] == '-' ? 0x2212u : TUint(aFrom[i]));
 		}
+	TBool Black() const { return ETrue; }			// as the one it is modelled on
 	void DrawFrame(CWindowGc& aGc) const { Key(aGc, LeftKey(), EBack); }
 	void DrawPage(CBitmapContext& aGc, const TRect&) const
 		{
 		const TRect erase = KeyRect(KErase);
 		TBuf<80> t;
 		Shown(iSum.Line(), t);
-		Text(aGc, EFBody, t, TRect(Sc(16), Sc(4), iW - Sc(16), Sc(28)), EtRgb(KEtFaint), CGraphicsContext::ERight);
+		Text(aGc, EFBody, t, TRect(Sc(16), Sc(4), iW - Sc(16), Sc(28)), EtRgb(iInk.faint), CGraphicsContext::ERight);
 		Shown(iSum.Text(), t);
 		if (iSum.Bad())
 			t = _L("No result");
@@ -260,24 +261,24 @@ private:
 			f = iOwn[ELong];
 		Big(aGc, f, t, r, EtRgb(KOrange), CGraphicsContext::ERight);
 		DrawErase(aGc, erase);
-		Bar(aGc, TRect(Sc(16), TopH(), iW - Sc(16), TopH() + Max(1, Sc(1))), EtRgb(KEtLine));
+		Bar(aGc, TRect(Sc(16), TopH(), iW - Sc(16), TopH() + Max(1, Sc(1))), EtRgb(iInk.line));
 		for (TInt i = 0; i < KKeys; i++)
 			{
 			const TRect k = KeyRect(i);
 			if (i == iHeld)
-				iShapes->Ends(aGc, k, k.Height() / 2, 0, EtRgb(KEtField));
+				iShapes->Ends(aGc, k, k.Height() / 2, 0, EtRgb(iInk.field));
 			const TUint c = At(i, Lying());
 			TBuf<2> s;
 			s.Append(c == '*' ? 0xD7 : c == '/' ? 0xF7 : c == '-' ? 0x2212 : c == 'n' ? 0xB1 : c == 'c' ? 'C' : c == '.' ? TUint(TLocale().DecimalSeparator()) : c);
 			const TBool figure = (c >= '0' && c <= '9') || c == '.';
-			Big(aGc, iOwn[EKey], s, k, figure ? KRgbWhite : c == '=' ? EtRgb(KOrange) : EtRgb(KEtDim), CGraphicsContext::ECenter);
+			Big(aGc, iOwn[EKey], s, k, figure ? EtRgb(iInk.text) : c == '=' ? EtRgb(KOrange) : EtRgb(iInk.dim), CGraphicsContext::ECenter);
 			}
 		}
 	// an arrow to the left with a cross in it
 	void DrawErase(CBitmapContext& aGc, const TRect& aR) const
 		{
 		static const TInt8 edge[] = { 20, 50, 38, 28, 80, 28, 80, 72, 38, 72, 20, 50 }, a[] = { 50, 42, 66, 58 }, b[] = { 50, 58, 66, 42 };
-		const TRgb c = EtRgb(iHeld == KErase ? KEtAccent : KEtDim);
+		const TRgb c = EtRgb(iHeld == KErase ? iInk.accent : iInk.dim);
 		const TInt pen = Max(1, Sc(3) / 2);
 		Way(aGc, aR, edge, 6, pen, c);
 		Way(aGc, aR, a, 2, pen, c);

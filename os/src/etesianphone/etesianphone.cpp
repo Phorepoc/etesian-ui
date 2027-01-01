@@ -38,6 +38,7 @@
 #include "../etesianhome/etnative.h"
 #include "../etesianhome/etcall.h"
 #include "../etesianhome/etlit.h"
+#include "../etesianhome/etink.h"
 
 const TUid KEtesianPhoneUid = { 0xE7016B53 };
 _LIT(KFiraRegular, "Fira Sans");
@@ -126,6 +127,7 @@ public:
 	void ConstructL(const TRect& aRect)
 		{
 		iShapes = new (ELeave) CEtShapes;
+		TakeInk();
 		CreateWindowL();
 		SetRect(aRect);
 		Window().SetPointerGrab(ETrue);
@@ -137,6 +139,17 @@ public:
 		iLog = new (ELeave) CEtCallLog(*this);
 		TRAP_IGNORE(iLog->StartL());
 		ActivateL();
+		}
+	// the ground the user has chosen
+	void TakeInk()
+		{
+		const TInt g = EtGroundChosen();
+		if (g == iInkOf)
+			return;
+		iInkOf = g;
+		iInk = EtInk(g);
+		if (iW)
+			Relayout(Rect());
 		}
 	TInt Sc(TInt aDp) const { return (aDp * iUnit + 160) / 320; }
 	CFont* Font(const TDesC& aName, TInt aPx, TBool aBold)
@@ -179,10 +192,10 @@ public:
 		const TInt avail = iH - iPadY - (iLying ? Sc(8) : iToolH + Sc(12)) - 3 * Sc(6);
 		iKey = Min(Min(avail / 4, (iW - iPadX) / 3 - Sc(16)), Sc(72));
 		iF[6] = Font(KFiraLight, Min(Sc(32), iKey * 6 / 10), EFalse);		// the keys
-		TRAP_IGNORE(MakeLitL(iKeyBmp, iKeyMask, iKey, iKey, 0, ETrue, 0x2A2A2A, KNoMid, 0x080808, 0x505050, 0x393839));
+		TRAP_IGNORE(MakeLitL(iKeyBmp, iKeyMask, iKey, iKey, 0, ETrue, iInk.padTop, KNoMid, iInk.padEnd, iInk.padRimTop, iInk.padRimEnd));
 		const TInt tb = iToolH - Sc(8);
 		iTbSize = tb;
-		TRAP_IGNORE(MakeLitL(iBackBmp, iBackMask, tb, tb, 0, ETrue, 0x2A2A2A, KNoMid, 0x080808, 0x505050, 0x393839));
+		TRAP_IGNORE(MakeLitL(iBackBmp, iBackMask, Sc(34), Sc(33), 0, ETrue, iInk.keyTop, iInk.keyMid, iInk.keyEnd, iInk.keyRimTop, iInk.keyRimEnd));
 		TRAP_IGNORE(MakeLitL(iCallBmp, iCallMask, tb * 3 / 2, tb, 0, 2, 0x84C638, KNoMid, 0x509600, 0xB8E57A, 0x3E7400));
 		}
 	TRect KeyRect(TInt aIdx) const		// 0..11: 1 2 3 4 5 6 7 8 9 * 0 #
@@ -191,9 +204,9 @@ public:
 		const TInt gx = (iW - iPadX - 3 * iKey) / 4, gy = Sc(6);
 		return TRect(TPoint(iPadX + gx + c * (iKey + gx), iPadY + r * (iKey + gy)), TSize(iKey, iKey));
 		}
-	TRect BackRect() const { return TRect(TPoint(Sc(11), iH - iToolH + Sc(4)), TSize(iTbSize, iTbSize)); }
+	TRect BackRect() const { return TRect(TPoint(Sc(9), iH - iToolH + Sc(4)), TSize(iTbSize, iTbSize)); }
 	TRect CallRect() const { return TRect(TPoint(iSide / 2 - iTbSize * 3 / 4, iH - iToolH + Sc(4)), TSize(iTbSize * 3 / 2, iTbSize)); }
-	TRect DelRect() const { return TRect(TPoint(iSide - Sc(11) - iTbSize, iH - iToolH + Sc(4)), TSize(iTbSize, iTbSize)); }
+	TRect DelRect() const { return TRect(TPoint(iSide - Sc(9) - iTbSize, iH - iToolH + Sc(4)), TSize(iTbSize, iTbSize)); }
 	TRect TabRect(TInt aTab) const
 		{
 		if (iLying)
@@ -309,26 +322,27 @@ public:
 		CWindowGc& gc = SystemGc();
 		gc.SetPenStyle(CGraphicsContext::ENullPen);
 		gc.SetBrushStyle(CGraphicsContext::ESolidBrush);
-		gc.SetBrushColor(TRgb(0, 0, 0));
+		gc.SetBrushColor(EtRgb(iInk.page));
 		gc.DrawRect(Rect());
+		EtBar(gc, TRect(0, iH - iToolH, iTab == ETabKeypad ? iSide : iW, iH), iInk, Max(1, Sc(1)));
 		// page header: the title, large light
 		const TRect hr(Sc(11), 0, iW, iHeaderH);
 		gc.UseFont(iF[0]);
 		gc.SetPenStyle(CGraphicsContext::ESolidPen);
-		gc.SetPenColor(TRgb(255, 255, 255));
+		gc.SetPenColor(EtRgb(iInk.text));
 		gc.DrawText(_L("Phone"), hr, Baseline(iF[0], hr), CGraphicsContext::ELeft);
 		// tabs: Keypad | Calls, the selected one with the accent rule
 		gc.UseFont(iF[5]);
 		for (TInt t = 0; t < 2; t++)
 			{
 			const TRect tr = TabRect(t);
-			gc.SetPenColor(t == iTab ? TRgb(255, 255, 255) : TRgb(0x8C, 0x8C, 0x8C));
+			gc.SetPenColor(t == iTab ? EtRgb(iInk.text) : EtRgb(iInk.faint));
 			gc.DrawText(t == 0 ? _L("Keypad") : _L("Calls"), tr, Baseline(iF[5], tr), CGraphicsContext::ECenter);
 			if (t == iTab)
 				{
 				gc.SetPenStyle(CGraphicsContext::ENullPen);
 				gc.SetBrushStyle(CGraphicsContext::ESolidBrush);
-				gc.SetBrushColor(TRgb(0x45, 0x91, 0xFF));
+				gc.SetBrushColor(EtRgb(iInk.accent));
 				gc.DrawRect(TRect(tr.iTl.iX + Sc(24), tr.iBr.iY - Max(2, Sc(2)), tr.iBr.iX - Sc(24), tr.iBr.iY));
 				gc.SetBrushStyle(CGraphicsContext::ENullBrush);
 				gc.SetPenStyle(CGraphicsContext::ESolidPen);
@@ -341,50 +355,53 @@ public:
 			DrawCalls(gc);
 		// the toolbar: Back (lit squircle) on the left, Call in the middle, Backspace right
 		const TRect b = BackRect();
-		gc.BitBltMasked(b.iTl, &iBackBmp, TRect(TPoint(0, 0), b.Size()), &iBackMask, ETrue);
+		const TSize key = iBackBmp.SizeInPixels();
+		const TRgb sign = EtRgb(iInk.sign);
+		gc.BitBltMasked(b.iTl + TPoint((b.Width() - key.iWidth) / 2, (b.Height() - key.iHeight) / 2), &iBackBmp, TRect(TPoint(0, 0), key), &iBackMask, ETrue);
 		const TPoint mid(b.iTl.iX + b.Width() * 4 / 10, b.iTl.iY + b.Height() / 2);
-		iShapes->Line(gc, TPoint(b.iTl.iX + b.Width() * 6 / 10, b.iTl.iY + b.Height() / 4), mid, Sc(2), TRgb(255, 255, 255));
-		iShapes->Line(gc, mid, TPoint(b.iTl.iX + b.Width() * 6 / 10, b.iTl.iY + b.Height() * 3 / 4), Sc(2), TRgb(255, 255, 255));
+		iShapes->Line(gc, TPoint(b.iTl.iX + b.Width() * 6 / 10, b.iTl.iY + b.Height() / 4), mid, Sc(2), sign);
+		iShapes->Line(gc, mid, TPoint(b.iTl.iX + b.Width() * 6 / 10, b.iTl.iY + b.Height() * 3 / 4), Sc(2), sign);
 		gc.SetPenStyle(CGraphicsContext::ESolidPen);
-		gc.SetPenColor(TRgb(255, 255, 255));
+		gc.SetPenColor(KRgbWhite);
 		if (iTab == ETabKeypad)
 			{
 			gc.BitBltMasked(CallRect().iTl, &iCallBmp, TRect(TPoint(0, 0), CallRect().Size()), &iCallMask, ETrue);
 			gc.UseFont(iF[5]);
 			gc.DrawText(_L("Call"), CallRect(), Baseline(iF[5], CallRect()), CGraphicsContext::ECenter);
-			gc.BitBltMasked(DelRect().iTl, &iBackBmp, TRect(TPoint(0, 0), DelRect().Size()), &iBackMask, ETrue);
-			DrawErase(gc, DelRect());
+			TRect lip(DelRect());
+			lip.Move(0, iInk.lipY * Max(1, Sc(1)));
+			DrawErase(gc, lip, EtRgb(iInk.lip));
+			DrawErase(gc, DelRect(), sign);
 			}
 		gc.DiscardFont();
 		}
 	// the sign of a key that takes the last digit away: a tag with a point to the left and a cross in it
-	void DrawErase(CWindowGc& gc, const TRect& aR) const
+	void DrawErase(CWindowGc& gc, const TRect& aR, TRgb aColour) const
 		{
 		const TInt w = aR.Width() * 54 / 100, h = aR.Height() * 36 / 100, s = Max(1, Sc(3) / 2);
 		const TInt x0 = aR.iTl.iX + (aR.Width() - w) / 2, y0 = aR.iTl.iY + (aR.Height() - h) / 2, x1 = x0 + w, y1 = y0 + h, n = x0 + h / 2;
-		const TRgb white(255, 255, 255);
-		iShapes->Line(gc, TPoint(n, y0), TPoint(x1, y0), s, white);
-		iShapes->Line(gc, TPoint(x1, y0), TPoint(x1, y1), s, white);
-		iShapes->Line(gc, TPoint(x1, y1), TPoint(n, y1), s, white);
-		iShapes->Line(gc, TPoint(n, y1), TPoint(x0, (y0 + y1) / 2), s, white);
-		iShapes->Line(gc, TPoint(x0, (y0 + y1) / 2), TPoint(n, y0), s, white);
+		iShapes->Line(gc, TPoint(n, y0), TPoint(x1, y0), s, aColour);
+		iShapes->Line(gc, TPoint(x1, y0), TPoint(x1, y1), s, aColour);
+		iShapes->Line(gc, TPoint(x1, y1), TPoint(n, y1), s, aColour);
+		iShapes->Line(gc, TPoint(n, y1), TPoint(x0, (y0 + y1) / 2), s, aColour);
+		iShapes->Line(gc, TPoint(x0, (y0 + y1) / 2), TPoint(n, y0), s, aColour);
 		const TInt cx = (n + x1) / 2, cy = (y0 + y1) / 2, c = h / 5;
-		iShapes->Line(gc, TPoint(cx - c, cy - c), TPoint(cx + c, cy + c), s, white);
-		iShapes->Line(gc, TPoint(cx - c, cy + c), TPoint(cx + c, cy - c), s, white);
+		iShapes->Line(gc, TPoint(cx - c, cy - c), TPoint(cx + c, cy + c), s, aColour);
+		iShapes->Line(gc, TPoint(cx - c, cy + c), TPoint(cx + c, cy - c), s, aColour);
 		}
 	void DrawKeypad(CWindowGc& gc) const
 		{
 		// the number, centred, light 32 (guide: large light type); the call state under it
 		const TRect nr(NumberRect());
 		gc.UseFont(iF[1]);
-		gc.SetPenColor(TRgb(255, 255, 255));
+		gc.SetPenColor(EtRgb(iInk.text));
 		// a long number: its end
 		TPtrC shown(iNumber);
 		while (shown.Length() > 1 && iF[1]->TextWidthInPixels(shown) > nr.Width())
 			shown.Set(shown.Mid(1));
 		gc.DrawText(shown, nr, Baseline(iF[1], nr), CGraphicsContext::ECenter);
 		gc.UseFont(iF[2]);
-		gc.SetPenColor(iStatus > 1 || iStatus < 0 ? TRgb(0xDA, 0x20, 0x1E) : TRgb(0xC8, 0xC8, 0xC8));
+		gc.SetPenColor(iStatus > 1 || iStatus < 0 ? EtRgb(iInk.bad) : EtRgb(iInk.dim));
 		TBuf<64> msg;
 		if (iStatus == 2)
 			msg.Copy(_L("Calling ..."));
@@ -399,7 +416,7 @@ public:
 			{
 			const TRect r = KeyRect(k);
 			gc.BitBltMasked(r.iTl, &iKeyBmp, TRect(TPoint(0, 0), r.Size()), &iKeyMask, ETrue);
-			gc.SetPenColor(TRgb(255, 255, 255));
+			gc.SetPenColor(EtRgb(iInk.text));
 			TBuf<1> d;
 			d.Append(KKeys[k]);
 			gc.DrawText(d, r, Baseline(iF[6], r), CGraphicsContext::ECenter);
@@ -412,7 +429,7 @@ public:
 		if (n == 0)
 			{
 			gc.UseFont(iF[4]);
-			gc.SetPenColor(TRgb(0xC8, 0xC8, 0xC8));
+			gc.SetPenColor(EtRgb(iInk.dim));
 			gc.DrawText(_L("No recent calls"), clip, Baseline(iF[4], clip), CGraphicsContext::ECenter);
 			return;
 			}
@@ -426,10 +443,10 @@ public:
 			const TRect t1(r.iTl.iX + Sc(11), r.iTl.iY, r.iBr.iX - Sc(11), r.iTl.iY + r.Height() / 2 + Sc(2));
 			const TRect t2(r.iTl.iX + Sc(11), r.iTl.iY + r.Height() / 2, r.iBr.iX - Sc(11), r.iBr.iY);
 			gc.UseFont(iF[3]);
-			gc.SetPenColor(TRgb(255, 255, 255));
+			gc.SetPenColor(EtRgb(iInk.text));
 			gc.DrawText(e.iName.Length() ? e.iName : e.iNumber, t1, t1.Height() - Sc(3), CGraphicsContext::ELeft);
 			gc.UseFont(iF[4]);
-			gc.SetPenColor(TRgb(0xC8, 0xC8, 0xC8));
+			gc.SetPenColor(EtRgb(iInk.dim));
 			gc.DrawText(e.iDir == 0 ? _L("Received") : (e.iDir == 1 ? _L("Dialled") : _L("Missed")), t2, iF[4]->AscentInPixels() + Sc(1), CGraphicsContext::ELeft);
 			}
 		gc.CancelClippingRect();
@@ -520,6 +537,8 @@ private:
 	CEtPhoneId* iPhoneId = NULL;
 	CEtCallLog* iLog = NULL;
 	CFont* iF[9];
+	TEtInk iInk;
+	TInt iInkOf = KErrNotFound;
 	CEtShapes* iShapes = NULL;
 	CFbsBitmap iKeyBmp, iKeyMask, iBackBmp, iBackMask, iCallBmp, iCallMask;
 	TInt iW = 0, iH = 0, iUnit = 0, iHeaderH = 0, iTabH = 0, iToolH = 0, iNumH = 0, iKey = 0, iTbSize = 0, iScroll = 0, iTab = 0, iStatus = 0;
@@ -591,6 +610,12 @@ public:
 		{
 		if (aCommand == EAknSoftkeyExit || aCommand == EEikCmdExit)
 			Exit();
+		}
+	void HandleForegroundEventL(TBool aFront)
+		{
+		CAknAppUi::HandleForegroundEventL(aFront);
+		if (aFront && iView)
+			iView->TakeInk();
 		}
 	void HandleResourceChangeL(TInt aType)
 		{

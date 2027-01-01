@@ -312,7 +312,7 @@ private:
 		{
 		if (!PicCount())
 			{
-			Text(aGc, EFBody, iPics && iPics->Ready() ? _L("No pictures on this device") : _L("Loading ..."), Band(), EtRgb(KEtDim), CGraphicsContext::ECenter);
+			Text(aGc, EFBody, iPics && iPics->Ready() ? _L("No pictures on this device") : _L("Loading ..."), Band(), EtRgb(iInk.dim), CGraphicsContext::ECenter);
 			return;
 			}
 		for (TInt i = 0; i < PicCount(); i++)
@@ -326,14 +326,14 @@ private:
 			if (b)
 				aGc.BitBlt(r.iTl, b);
 			else
-				Bar(aGc, r, EtRgb(KEtField));
+				Bar(aGc, r, EtRgb(iInk.field));
 			if (i == iSel)
 				{
 				const TInt w = Sc(3);
-				Bar(aGc, TRect(r.iTl, TSize(r.Width(), w)), EtRgb(KEtAccent));
-				Bar(aGc, TRect(r.iTl.iX, r.iBr.iY - w, r.iBr.iX, r.iBr.iY), EtRgb(KEtAccent));
-				Bar(aGc, TRect(r.iTl, TSize(w, r.Height())), EtRgb(KEtAccent));
-				Bar(aGc, TRect(r.iBr.iX - w, r.iTl.iY, r.iBr.iX, r.iBr.iY), EtRgb(KEtAccent));
+				Bar(aGc, TRect(r.iTl, TSize(r.Width(), w)), EtRgb(iInk.accent));
+				Bar(aGc, TRect(r.iTl.iX, r.iBr.iY - w, r.iBr.iX, r.iBr.iY), EtRgb(iInk.accent));
+				Bar(aGc, TRect(r.iTl, TSize(w, r.Height())), EtRgb(iInk.accent));
+				Bar(aGc, TRect(r.iBr.iX - w, r.iTl.iY, r.iBr.iX, r.iBr.iY), EtRgb(iInk.accent));
 				}
 			}
 		}
@@ -579,7 +579,7 @@ private:
 		if (!iRows.Count())
 			{
 			Text(aGc, EFBody, iError != KErrNone ? _L("The contacts cannot be opened") : !iBook || !iBook->Ready() ? _L("Loading ...") : iQuery.Length() ? _L("Nobody of this name") : _L("No contacts"),
-				b, EtRgb(KEtDim), CGraphicsContext::ECenter);
+				b, EtRgb(iInk.dim), CGraphicsContext::ECenter);
 			return;
 			}
 		TBuf<CEtBook::KName> name;
@@ -607,7 +607,7 @@ private:
 			Plate(aGc, TPoint(Sc(11), y + (h - iPlate) / 2), name, EFalse, face);
 			if (top)
 				Star(aGc, TRect(TPoint(iW - Sc(46), y + (h - Sc(16)) / 2), TSize(Sc(16), Sc(16))), ETrue, EtRgb(KEtStar));
-			Text(aGc, EFRow, named ? (const TDesC&)name : (const TDesC&)KNoName, TRect(Sc(11) + iPlate + Sc(12), y, iW - (top ? Sc(52) : Sc(28)), y + h), named ? KRgbWhite : EtRgb(KEtFaint));
+			Text(aGc, EFRow, named ? (const TDesC&)name : (const TDesC&)KNoName, TRect(Sc(11) + iPlate + Sc(12), y, iW - (top ? Sc(52) : Sc(28)), y + h), named ? EtRgb(iInk.text) : EtRgb(iInk.faint));
 			}
 		}
 	TInt CardTop() const { return iBigPlate + Sc(24); }
@@ -619,22 +619,22 @@ private:
 		const TInt y = Band().iTl.iY + Sc(8) - iScroll, x = Sc(11) + iBigPlate + Sc(14);
 		Plate(aGc, TPoint(Sc(11), y), iName, ETrue, iFaces->Face(iId, KNullDesC, iBigPlate));
 		const TInt lines = iCompany.Length() ? Sc(20) : 0, nh = Sc(34), top = y + (iBigPlate - nh - lines) / 2;
-		Text(aGc, EFName, iName.Length() ? (const TDesC&)iName : (const TDesC&)KNoName, TRect(x, top, StarKey().iTl.iX - Sc(8), top + nh), KRgbWhite);
+		Text(aGc, EFName, iName.Length() ? (const TDesC&)iName : (const TDesC&)KNoName, TRect(x, top, StarKey().iTl.iX - Sc(8), top + nh), EtRgb(iInk.text));
 		KeyGround(aGc, StarKey());
 		TRect star(StarKey());
 		star.Shrink(iTb * 22 / 100, iTb * 22 / 100);
-		Star(aGc, star, iTop, iTop ? EtRgb(KEtStar) : KRgbWhite);
+		Star(aGc, star, iTop, iTop ? EtRgb(KEtStar) : EtRgb(iInk.text));
 		if (lines)
-			Text(aGc, EFBody, iCompany, TRect(x, top + nh, StarKey().iTl.iX - Sc(8), top + nh + lines), EtRgb(KEtDim));
+			Text(aGc, EFBody, iCompany, TRect(x, top + nh, StarKey().iTl.iX - Sc(8), top + nh + lines), EtRgb(iInk.dim));
 		for (TInt i = 0; i < iLines.Count(); i++)
 			{
 			const CEtLine& l = *iLines[i];
 			const TRect r = LineRect(i);
 			Ground(aGc, i, r);
-			Bar(aGc, TRect(Sc(11), r.iTl.iY, iW - Sc(11), r.iTl.iY + Max(1, Sc(1))), EtRgb(KEtLine));
+			Bar(aGc, TRect(Sc(11), r.iTl.iY, iW - Sc(11), r.iTl.iY + Max(1, Sc(1))), EtRgb(iInk.line));
 			const TInt right = l.iKind == CEtLine::EPhone ? MessageKey(i).iTl.iX - Sc(8) : iW - Sc(11);
-			Text(aGc, EFSum, l.iLabel, TRect(Sc(11), r.iTl.iY + Sc(6), right, r.iTl.iY + Sc(23)), EtRgb(KEtFaint));
-			Text(aGc, EFBody, *l.iText, TRect(Sc(11), r.iTl.iY + Sc(23), right, r.iBr.iY - Sc(5)), l.iKind == CEtLine::EPlain ? KRgbWhite : EtRgb(KEtAccent));
+			Text(aGc, EFSum, l.iLabel, TRect(Sc(11), r.iTl.iY + Sc(6), right, r.iTl.iY + Sc(23)), EtRgb(iInk.faint));
+			Text(aGc, EFBody, *l.iText, TRect(Sc(11), r.iTl.iY + Sc(23), right, r.iBr.iY - Sc(5)), l.iKind == CEtLine::EPlain ? EtRgb(iInk.text) : EtRgb(iInk.accent));
 			if (l.iKind == CEtLine::EPhone)
 				{
 				KeyGround(aGc, MessageKey(i));
@@ -647,32 +647,32 @@ private:
 		for (TInt i = 0; iTexts && i < ESlotCount; i++)
 			{
 			const TRect r = SlotRect(i);
-			Text(aGc, EFSum, CEtBook::Label(i), TRect(r.iTl.iX + Sc(4), r.iTl.iY - Sc(18), r.iBr.iX, r.iTl.iY - Sc(1)), EtRgb(KEtFaint));
-			iShapes->Ends(aGc, r, Sc(22), 0, EtRgb(KEtField));
+			Text(aGc, EFSum, CEtBook::Label(i), TRect(r.iTl.iX + Sc(4), r.iTl.iY - Sc(18), r.iBr.iX, r.iTl.iY - Sc(1)), EtRgb(iInk.faint));
+			iShapes->Ends(aGc, r, Sc(22), 0, EtRgb(iInk.field));
 			if (i == iSlot)
-				iShapes->Ends(aGc, r, Sc(22), Max(1, Sc(1)), EtRgb(KEtAccent));
+				iShapes->Ends(aGc, r, Sc(22), Max(1, Sc(1)), EtRgb(iInk.accent));
 			if (i != iSlot || !FieldThere())
-				Text(aGc, EFBody, (*iTexts)[i], TRect(r.iTl.iX + Sc(14), r.iTl.iY, r.iBr.iX - Sc(14), r.iBr.iY), KRgbWhite);
+				Text(aGc, EFBody, (*iTexts)[i], TRect(r.iTl.iX + Sc(14), r.iTl.iY, r.iBr.iX - Sc(14), r.iBr.iY), EtRgb(iInk.text));
 			}
 		}
 	void DrawWriter(CBitmapContext& aGc) const
 		{
 		const TRect r = WriteRect();
-		iShapes->Ends(aGc, r, Sc(22), 0, EtRgb(KEtField));
-		Text(aGc, EFSum, iNumber, TRect(r.iTl.iX + Sc(4), r.iBr.iY + Sc(4), r.iBr.iX, r.iBr.iY + Sc(24)), EtRgb(KEtFaint));
+		iShapes->Ends(aGc, r, Sc(22), 0, EtRgb(iInk.field));
+		Text(aGc, EFSum, iNumber, TRect(r.iTl.iX + Sc(4), r.iBr.iY + Sc(4), r.iBr.iX, r.iBr.iY + Sc(24)), EtRgb(iInk.faint));
 		}
 	// the signs, lines with round ends
 	void Bubble(CBitmapContext& aGc, const TRect& aR) const
 		{
 		const TInt w = aR.Width() * 50 / 100, h = aR.Height() * 34 / 100, s = Max(1, Sc(3) / 2);
 		const TInt x0 = aR.iTl.iX + (aR.Width() - w) / 2, y0 = aR.iTl.iY + aR.Height() * 28 / 100, x1 = x0 + w, y1 = y0 + h, t = h * 45 / 100;
-		iShapes->Line(aGc, TPoint(x0, y0), TPoint(x1, y0), s, KRgbWhite);
-		iShapes->Line(aGc, TPoint(x1, y0), TPoint(x1, y1), s, KRgbWhite);
-		iShapes->Line(aGc, TPoint(x1, y1), TPoint(x0 + 2 * t, y1), s, KRgbWhite);
-		iShapes->Line(aGc, TPoint(x0 + 2 * t, y1), TPoint(x0 + t, y1 + t), s, KRgbWhite);
-		iShapes->Line(aGc, TPoint(x0 + t, y1 + t), TPoint(x0 + t, y1), s, KRgbWhite);
-		iShapes->Line(aGc, TPoint(x0 + t, y1), TPoint(x0, y1), s, KRgbWhite);
-		iShapes->Line(aGc, TPoint(x0, y1), TPoint(x0, y0), s, KRgbWhite);
+		iShapes->Line(aGc, TPoint(x0, y0), TPoint(x1, y0), s, EtRgb(iInk.text));
+		iShapes->Line(aGc, TPoint(x1, y0), TPoint(x1, y1), s, EtRgb(iInk.text));
+		iShapes->Line(aGc, TPoint(x1, y1), TPoint(x0 + 2 * t, y1), s, EtRgb(iInk.text));
+		iShapes->Line(aGc, TPoint(x0 + 2 * t, y1), TPoint(x0 + t, y1 + t), s, EtRgb(iInk.text));
+		iShapes->Line(aGc, TPoint(x0 + t, y1 + t), TPoint(x0 + t, y1), s, EtRgb(iInk.text));
+		iShapes->Line(aGc, TPoint(x0 + t, y1), TPoint(x0, y1), s, EtRgb(iInk.text));
+		iShapes->Line(aGc, TPoint(x0, y1), TPoint(x0, y0), s, EtRgb(iInk.text));
 		}
 	// a pointer in every branch: "?:" between a buffer and a literal would cut the text off
 	TPtrC Head() const
@@ -704,7 +704,7 @@ private:
 			return;
 		const TInt s = Sc(84);
 		const TRect r(TPoint((iW - s) / 2, aB.iTl.iY + (aB.Height() - s) / 2), TSize(s, s));
-		iShapes->Squircle(aGc, r, 0, EtRgb(KEtAccent));
+		iShapes->Squircle(aGc, r, 0, EtRgb(iInk.fill));
 		TBuf<1> l;
 		l.Append(iJump);
 		Text(aGc, EFBig, l, r, KRgbWhite, CGraphicsContext::ECenter);

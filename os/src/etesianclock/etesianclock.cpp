@@ -14,7 +14,7 @@
 #include "etworld.h"
 #include "../etesianhome/etview.h"
 
-const TUint32 KSecondHand = 0xF26522, KMinuteHand = 0xB4B4B4, KKnob = 0xF0F0F0, KTrack = 0x454545;
+const TUint32 KSecondHand = 0xF26522;
 
 class CEtClockView : public CEtView, public MEtAlarms, public MCoeForegroundObserver
 	{
@@ -135,7 +135,7 @@ private:
 	void LaidOut()
 		{
 		const TInt s = DialSize();
-		TRAP_IGNORE(MakeLitL(iFaceBmp, iFaceMask, s, s, s / 2, EFalse, 0x3C3C3C, KNoMid, 0x1A1A1A, 0x6A6A6A, 0x393839));
+		TRAP_IGNORE(MakeLitL(iFaceBmp, iFaceMask, s, s, s / 2, EFalse, iInk.padTop, KNoMid, iInk.padEnd, iInk.padRimTop, iInk.padRimEnd));
 		}
 
 	// ---- pages -------------------------------------------------------------------------------------------------------------------------------------------------
@@ -299,13 +299,13 @@ private:
 			if (!r.Intersects(aStrip))
 				continue;
 			if (i == iSel || i == iHeld)
-				iShapes->Ends(aGc, TRect(r.iTl.iX + Sc(4), r.iTl.iY + Sc(2), r.iBr.iX - Sc(4), r.iBr.iY - Sc(2)), Sc(22), 0, EtRgb(i == iHeld ? KEtHeld : KEtField));
+				iShapes->Ends(aGc, TRect(r.iTl.iX + Sc(4), r.iTl.iY + Sc(2), r.iBr.iX - Sc(4), r.iBr.iY - Sc(2)), Sc(22), 0, EtRgb(i == iHeld ? iInk.held : iInk.field));
 			const TTime there = i ? iWorld->There(iWorld->At(i - 1).iZone) : here;
 			TBuf<96> t;
 			TRAP_IGNORE(there.FormatL(t, _L("%-B%J%:1%T%+B")));
 			const TInt clock = iF[EFHead]->TextWidthInPixels(t), left = r.iTl.iX + Sc(14), end = r.iBr.iX - Sc(14) - clock - Sc(10);
-			Text(aGc, EFHead, t, TRect(r.iBr.iX - Sc(14) - clock, r.iTl.iY, r.iBr.iX - Sc(10), r.iBr.iY), i ? KRgbWhite : EtRgb(KEtAccent));
-			Text(aGc, EFRow, i ? TPtrC(iWorld->At(i - 1).iName) : iCity.Length() ? TPtrC(iCity) : TPtrC(_L("Here")), TRect(left, r.iTl.iY + Sc(9), end, r.iTl.iY + Sc(30)), KRgbWhite);
+			Text(aGc, EFHead, t, TRect(r.iBr.iX - Sc(14) - clock, r.iTl.iY, r.iBr.iX - Sc(10), r.iBr.iY), i ? EtRgb(iInk.text) : EtRgb(iInk.accent));
+			Text(aGc, EFRow, i ? TPtrC(iWorld->At(i - 1).iName) : iCity.Length() ? TPtrC(iCity) : TPtrC(_L("Here")), TRect(left, r.iTl.iY + Sc(9), end, r.iTl.iY + Sc(30)), EtRgb(iInk.text));
 			t.Zero();
 			if (i)
 				{
@@ -319,35 +319,38 @@ private:
 				}
 			else
 				t = _L("Here");
-			Text(aGc, EFSum, t, TRect(left, r.iTl.iY + Sc(30), end, r.iTl.iY + Sc(48)), EtRgb(KEtDim));
+			Text(aGc, EFSum, t, TRect(left, r.iTl.iY + Sc(30), end, r.iTl.iY + Sc(48)), EtRgb(iInk.dim));
 			}
 		}
 	void DrawFound(CBitmapContext& aGc, const TRect& aStrip) const
 		{
 		if (!Rows())
-			Text(aGc, EFBody, _L("No city found"), Band(), EtRgb(KEtDim), CGraphicsContext::ECenter);
+			Text(aGc, EFBody, _L("No city found"), Band(), EtRgb(iInk.dim), CGraphicsContext::ECenter);
 		for (TInt i = Max(0, (aStrip.iTl.iY - Band().iTl.iY + iScroll) / RowH() - 1); i < Rows(); i++)
 			{
 			const TRect r = RowRect(i);
 			if (r.iTl.iY >= aStrip.iBr.iY)
 				break;
 			if (i == iSel || i == iHeld)
-				iShapes->Ends(aGc, TRect(r.iTl.iX + Sc(4), r.iTl.iY + Sc(2), r.iBr.iX - Sc(4), r.iBr.iY - Sc(2)), Sc(22), 0, EtRgb(i == iHeld ? KEtHeld : KEtField));
+				iShapes->Ends(aGc, TRect(r.iTl.iX + Sc(4), r.iTl.iY + Sc(2), r.iBr.iX - Sc(4), r.iBr.iY - Sc(2)), Sc(22), 0, EtRgb(i == iHeld ? iInk.held : iInk.field));
 			const TEtCity& c = iWorld->FoundAt(i);
-			Text(aGc, EFRow, c.iName, TRect(r.iTl.iX + Sc(14), r.iTl.iY + Sc(9), r.iBr.iX - Sc(14), r.iTl.iY + Sc(30)), KRgbWhite);
-			Text(aGc, EFSum, c.iLand, TRect(r.iTl.iX + Sc(14), r.iTl.iY + Sc(30), r.iBr.iX - Sc(14), r.iTl.iY + Sc(48)), EtRgb(KEtDim));
+			Text(aGc, EFRow, c.iName, TRect(r.iTl.iX + Sc(14), r.iTl.iY + Sc(9), r.iBr.iX - Sc(14), r.iTl.iY + Sc(30)), EtRgb(iInk.text));
+			Text(aGc, EFSum, c.iLand, TRect(r.iTl.iX + Sc(14), r.iTl.iY + Sc(30), r.iBr.iX - Sc(14), r.iTl.iY + Sc(48)), EtRgb(iInk.dim));
 			}
 		}
 	// a bell for the alarms, a globe for the world
 	void DrawViewKey(CBitmapContext& aGc, TInt aView) const
 		{
+		const TRect r = ViewKey(aView);
+		if (aView == iPage)
+			Lit(aGc, r);
+		ViewSign(aGc, aView, Lip(r), EtRgb(iInk.lip));
+		ViewSign(aGc, aView, r, EtRgb(iInk.sign));
+		}
+	void ViewSign(CBitmapContext& aGc, TInt aView, const TRect& r, TRgb c) const
+		{
 		static const TInt8 bell[] = { 26, 66, 33, 57, 33, 44, 38, 34, 50, 30, 62, 34, 67, 44, 67, 57, 74, 66, 26, 66 }, clapper[] = { 45, 74, 55, 74 },
 			across[] = { 27, 50, 73, 50 }, east[] = { 50, 27, 60, 38, 62, 50, 60, 62, 50, 73 }, west[] = { 50, 27, 40, 38, 38, 50, 40, 62, 50, 73 };
-		const TRect r = ViewKey(aView);
-		const TBool on = aView == iPage;
-		if (on)
-			KeyGround(aGc, r);
-		const TRgb c = EtRgb(on ? KEtAccent : KEtDim);
 		const TInt pen = Sc(2);
 		if (aView == EList)
 			{
@@ -423,7 +426,7 @@ private:
 			{
 			DrawDial(aGc);
 			const TInt y = Lying() ? 0 : DialRect().iBr.iY + Sc(8);
-			Text(aGc, EFHead, _L("Alarms"), TRect(ListX() + Sc(11), y, iW - Sc(11), y + iHeadH), KRgbWhite);
+			Text(aGc, EFHead, _L("Alarms"), TRect(ListX() + Sc(11), y, iW - Sc(11), y + iHeadH), EtRgb(iInk.text));
 			Key(aGc, RightKey(), EPlus);
 			}
 		if (iPage <= EWorld)
@@ -453,28 +456,22 @@ private:
 		TBuf<64> t;
 		t.Format(_L("%S GMT%c%d:%02d"), &iCity, off < 0 ? '-' : '+', o / 60, o % 60);
 		t.TrimLeft();
-		Text(aGc, EFSum, t, TRect(Sc(11), Sc(6), Lying() ? ListX() : iW - Sc(11), Sc(28)), EtRgb(KEtDim), CGraphicsContext::ECenter);
+		Text(aGc, EFSum, t, TRect(Sc(11), Sc(6), Lying() ? ListX() : iW - Sc(11), Sc(28)), EtRgb(iInk.dim), CGraphicsContext::ECenter);
 		aGc.BitBltMasked(r.iTl, &iFaceBmp, TRect(TPoint(0, 0), r.Size()), &iFaceMask, ETrue);
 		for (TInt i = 0; i < 12; i++)
-			iShapes->Line(aGc, Hand(r, i, 12, 90), Hand(r, i, 12, i % 3 ? 93 : 95), Max(1, Sc(i % 3 ? 1 : 2)), EtRgb(KEtFaint));
+			iShapes->Line(aGc, Hand(r, i, 12, 90), Hand(r, i, 12, i % 3 ? 93 : 95), Max(1, Sc(i % 3 ? 1 : 2)), EtRgb(iInk.faint));
 		t.Zero();
 		TRAP_IGNORE(now.FormatL(t, _L("%*E")));
 		t.UpperCase();
 		const TInt x = r.iTl.iX + r.Width() * 15 / 100, y = r.Center().iY;
-		Text(aGc, EFSum, t, TRect(x, y - Sc(26), r.Center().iX, y - Sc(8)), EtRgb(KEtDim));
+		Text(aGc, EFSum, t, TRect(x, y - Sc(26), r.Center().iX, y - Sc(8)), EtRgb(iInk.dim));
 		t.Num(d.Day() + 1);
-		Text(aGc, EFName, t, TRect(x, y - Sc(8), r.Center().iX, y + Sc(24)), KRgbWhite);
-		iShapes->Line(aGc, r.Center(), Hand(r, d.Minute() * 60 + d.Second(), 3600, 82), Sc(5), EtRgb(KMinuteHand));
-		iShapes->Line(aGc, r.Center(), Hand(r, d.Hour() % 12 * 60 + d.Minute(), 720, 58), Sc(10), KRgbWhite);
+		Text(aGc, EFName, t, TRect(x, y - Sc(8), r.Center().iX, y + Sc(24)), EtRgb(iInk.text));
+		iShapes->Line(aGc, r.Center(), Hand(r, d.Minute() * 60 + d.Second(), 3600, 82), Sc(5), EtRgb(iInk.faint));
+		iShapes->Line(aGc, r.Center(), Hand(r, d.Hour() % 12 * 60 + d.Minute(), 720, 58), Sc(10), EtRgb(iInk.text));
 		iShapes->Line(aGc, r.Center(), Hand(r, d.Second(), 60, 88), Max(1, Sc(1)), EtRgb(KSecondHand));
 		}
 	static TInt Abs2(TInt a) { return a < 0 ? -a : a; }
-	void DrawSwitch(CBitmapContext& aGc, const TRect& aR, TBool aOn) const
-		{
-		iShapes->Fill(aGc, aR, Sc(9), EtRgb(aOn ? KEtAccent : KTrack));
-		const TInt gap = Sc(3), s = aR.Height() - 2 * gap;
-		iShapes->Fill(aGc, TRect(TPoint(aOn ? aR.iBr.iX - gap - s : aR.iTl.iX + gap, aR.iTl.iY + gap), TSize(s, s)), Sc(7), EtRgb(KKnob));
-		}
 	void DrawPage(CBitmapContext& aGc, const TRect& aStrip) const
 		{
 		if (iPage == EAlarm)
@@ -492,7 +489,7 @@ private:
 			}
 		if (!iAlarms || !iAlarms->Count())
 			{
-			Text(aGc, EFBody, iError != KErrNone ? _L("The alarms cannot be opened") : _L("No alarms"), Band(), EtRgb(KEtDim), CGraphicsContext::ECenter);
+			Text(aGc, EFBody, iError != KErrNone ? _L("The alarms cannot be opened") : _L("No alarms"), Band(), EtRgb(iInk.dim), CGraphicsContext::ECenter);
 			return;
 			}
 		static const TInt8 on[] = { 40, 25, 60, 50, 40, 75 };
@@ -503,12 +500,12 @@ private:
 				continue;
 			const TEtAlarm& a = iAlarms->At(i);
 			if (i == iSel || i == iHeld)
-				iShapes->Ends(aGc, TRect(r.iTl.iX + Sc(4), r.iTl.iY + Sc(2), r.iBr.iX - Sc(4), r.iBr.iY - Sc(2)), Sc(22), 0, EtRgb(i == iHeld ? KEtHeld : KEtField));
-			DrawSwitch(aGc, SwitchRect(r), a.iOn);
+				iShapes->Ends(aGc, TRect(r.iTl.iX + Sc(4), r.iTl.iY + Sc(2), r.iBr.iX - Sc(4), r.iBr.iY - Sc(2)), Sc(22), 0, EtRgb(i == iHeld ? iInk.held : iInk.field));
+			CEtView::Switch(aGc, SwitchRect(r), a.iOn);
 			TBuf<96> t;
 			Clock(a.iMinute, t);
 			const TInt x = r.iTl.iX + Sc(69), end = r.iBr.iX - Sc(40);
-			Text(aGc, EFRow, t, TRect(x, r.iTl.iY + Sc(9), end, r.iTl.iY + Sc(30)), a.iOn ? KRgbWhite : EtRgb(KEtDim));
+			Text(aGc, EFRow, t, TRect(x, r.iTl.iY + Sc(9), end, r.iTl.iY + Sc(30)), a.iOn ? EtRgb(iInk.text) : EtRgb(iInk.dim));
 			t.Zero();
 			if (a.iSnoozed && a.iOn)
 				TRAP_IGNORE(a.iNext.FormatL(t, _L("Snoozed until %-B%J%:1%T%+B")));
@@ -518,8 +515,8 @@ private:
 				t.Append(_L(", "));
 				t.Append(Repeat(a.iRepeat));
 				}
-			Text(aGc, EFSum, t, TRect(x, r.iTl.iY + Sc(30), end, r.iTl.iY + Sc(48)), EtRgb(KEtDim));
-			Way(aGc, TRect(TPoint(r.iBr.iX - Sc(38), r.iTl.iY + (r.Height() - Sc(28)) / 2), TSize(Sc(28), Sc(28))), on, 3, Sc(2), EtRgb(KEtFaint));
+			Text(aGc, EFSum, t, TRect(x, r.iTl.iY + Sc(30), end, r.iTl.iY + Sc(48)), EtRgb(iInk.dim));
+			Way(aGc, TRect(TPoint(r.iBr.iX - Sc(38), r.iTl.iY + (r.Height() - Sc(28)) / 2), TSize(Sc(28), Sc(28))), on, 3, Sc(2), EtRgb(iInk.faint));
 			}
 		}
 	void DrawAlarm(CBitmapContext& aGc) const
@@ -529,21 +526,21 @@ private:
 		for (TInt p = ERepeat; p <= ELabel; p++)
 			{
 			const TRect r = Part(p);
-			iShapes->Ends(aGc, r, Sc(22), 0, EtRgb(p == iHeld ? KEtHeld : KEtField));
+			iShapes->Ends(aGc, r, Sc(22), 0, EtRgb(p == iHeld ? iInk.held : iInk.field));
 			if (p == iSel)
-				iShapes->Ends(aGc, r, Sc(22), Sc(2), EtRgb(KEtAccent));
-			Text(aGc, EFSum, p == ERepeat ? _L("Repeat") : _L("Label"), TRect(r.iTl.iX + Sc(14), r.iTl.iY, r.iTl.iX + Sc(84), r.iBr.iY), EtRgb(KEtDim));
+				iShapes->Ends(aGc, r, Sc(22), Sc(2), EtRgb(iInk.accent));
+			Text(aGc, EFSum, p == ERepeat ? _L("Repeat") : _L("Label"), TRect(r.iTl.iX + Sc(14), r.iTl.iY, r.iTl.iX + Sc(84), r.iBr.iY), EtRgb(iInk.dim));
 			const TPtrC v = p == ERepeat ? Repeat(iNow.iRepeat) : iNow.iLabel.Length() ? TPtrC(iNow.iLabel) : TPtrC(_L("Alarm"));
 			if (p == ERepeat || !iField)
-				Text(aGc, EFBody, v, TRect(r.iTl.iX + Sc(86), r.iTl.iY, r.iBr.iX - Sc(14), r.iBr.iY), p == ELabel && !iNow.iLabel.Length() ? EtRgb(KEtFaint) : KRgbWhite);
+				Text(aGc, EFBody, v, TRect(r.iTl.iX + Sc(86), r.iTl.iY, r.iBr.iX - Sc(14), r.iBr.iY), p == ELabel && !iNow.iLabel.Length() ? EtRgb(iInk.faint) : EtRgb(iInk.text));
 			}
 		}
 	void DrawWheel(CBitmapContext& aGc, TInt aPart) const
 		{
 		const TRect r = Part(aPart);
 		const TInt cell = Cell(), mid = r.iTl.iY + cell, h = iNow.iMinute / 60, m = iNow.iMinute % 60, off = iTurning == aPart ? iMoved : 0;
-		iShapes->Ends(aGc, r, Sc(22), 0, EtRgb(KEtField));
-		iShapes->Ends(aGc, TRect(r.iTl.iX + Sc(4), mid, r.iBr.iX - Sc(4), mid + cell), Sc(22), 0, EtRgb(iSel == aPart || iTurning == aPart ? KEtHeld : KEtLine));
+		iShapes->Ends(aGc, r, Sc(22), 0, EtRgb(iInk.field));
+		iShapes->Ends(aGc, TRect(r.iTl.iX + Sc(4), mid, r.iBr.iX - Sc(4), mid + cell), Sc(22), 0, EtRgb(iSel == aPart || iTurning == aPart ? iInk.held : iInk.line));
 		const TBool half = TLocale().TimeFormat() == ETime12;
 		for (TInt i = -2; i <= 2; i++)
 			{
@@ -559,7 +556,7 @@ private:
 				t.Format(_L("%d %S"), v % 12 ? v % 12 : 12, v < 12 ? &KAm() : &KPm());
 			else
 				t.Format(_L("%02d"), v);
-			Text(aGc, away < cell / 2 ? EFBig : EFHead, t, c, away < cell / 2 ? KRgbWhite : EtRgb(KEtFaint), CGraphicsContext::ECenter);
+			Text(aGc, away < cell / 2 ? EFBig : EFHead, t, c, away < cell / 2 ? EtRgb(iInk.text) : EtRgb(iInk.faint), CGraphicsContext::ECenter);
 			}
 		}
 

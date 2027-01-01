@@ -8,7 +8,6 @@
 #include "etcal.h"
 #include "../etesianhome/etwheel.h"
 
-const TUint32 KOrange = 0xF26522;
 
 class CEtCalendarView : public CEtWheelView, public MEtCal, public MCoeForegroundObserver
 	{
@@ -536,7 +535,7 @@ private:
 				{
 				DrawMonth(aGc);
 				TRAP_IGNORE(iChosen.FormatL(t, _L("%F%E %*D %N")));
-				Text(aGc, EFRow, t, DayHead(), KRgbWhite);
+				Text(aGc, EFRow, t, DayHead(), EtRgb(iInk.text));
 				}
 			for (TInt i = EMonth; i <= ETodo; i++)
 				DrawViewKey(aGc, i);
@@ -548,10 +547,13 @@ private:
 	void DrawViewKey(CBitmapContext& aGc, TInt aView) const
 		{
 		const TRect r = ViewKey(aView);
-		const TBool on = aView == iPage;
-		if (on)
-			KeyGround(aGc, r);
-		const TRgb c = EtRgb(on ? KOrange : KEtDim);
+		if (aView == iPage)
+			Lit(aGc, r);
+		ViewSign(aGc, aView, Lip(r), EtRgb(iInk.lip));
+		ViewSign(aGc, aView, r, EtRgb(iInk.sign));
+		}
+	void ViewSign(CBitmapContext& aGc, TInt aView, const TRect& r, TRgb c) const
+		{
 		const TInt u = Max(2, Sc(5)), gap = Max(1, Sc(2)), all = 3 * u + 2 * gap;
 		const TPoint o(r.iTl.iX + (r.Width() - all) / 2, r.iTl.iY + (r.Height() - all) / 2);
 		if (aView == ETodo)
@@ -587,9 +589,9 @@ private:
 	void DrawTitle(CBitmapContext& aGc, const TDesC& aText) const
 		{
 		static const TInt8 left[] = { 57, 34, 43, 50, 57, 66 }, right[] = { 43, 34, 57, 50, 43, 66 };
-		Way(aGc, Arrow(EFalse), left, 3, Sc(2), EtRgb(KOrange));
-		Way(aGc, Arrow(ETrue), right, 3, Sc(2), EtRgb(KOrange));
-		Text(aGc, EFHead, aText, TRect(Arrow(EFalse).iBr.iX, 0, Arrow(ETrue).iTl.iX, iHeadH), KRgbWhite, CGraphicsContext::ECenter);
+		Way(aGc, Arrow(EFalse), left, 3, Sc(2), EtRgb(iInk.warm));
+		Way(aGc, Arrow(ETrue), right, 3, Sc(2), EtRgb(iInk.warm));
+		Text(aGc, EFHead, aText, TRect(Arrow(EFalse).iBr.iX, 0, Arrow(ETrue).iTl.iX, iHeadH), EtRgb(iInk.text), CGraphicsContext::ECenter);
 		}
 	// the days of the week with their entries of the whole day
 	void DrawNames(CBitmapContext& aGc) const
@@ -609,24 +611,25 @@ private:
 			const TTime day = first + TTimeIntervalDays(i);
 			const TInt d = Round(l.StartOfWeek() + i, 7), s = Sc(24);
 			const TRect c = Column(i);
-			Text(aGc, EFLetter, TDayNameAbb(TDay(d)), TRect(c.iTl.iX, iHeadH, c.iBr.iX, iHeadH + Sc(16)), EtRgb((l.WorkDays() >> d) & 1 ? KEtFaint : KOrange), CGraphicsContext::ECenter);
+			Text(aGc, EFLetter, TDayNameAbb(TDay(d)), TRect(c.iTl.iX, iHeadH, c.iBr.iX, iHeadH + Sc(16)), EtRgb((l.WorkDays() >> d) & 1 ? iInk.faint : iInk.warm), CGraphicsContext::ECenter);
 			const TRect plate(TPoint(c.Center().iX - s / 2, iHeadH + Sc(17)), TSize(s, s));
 			if (day == today)
-				iShapes->Squircle(aGc, plate, 0, EtRgb(KOrange));
+				iShapes->Squircle(aGc, plate, 0, EtRgb(iInk.warm));
 			if (day == iChosen)
-				iShapes->Squircle(aGc, plate, Max(1, Sc(3) / 2), day == today ? KRgbWhite : EtRgb(KEtAccent));
+				iShapes->Squircle(aGc, plate, Max(1, Sc(3) / 2), day == today ? EtRgb(iInk.text) : EtRgb(iInk.accent));
 			t.Num(day.DateTime().Day() + 1);
-			Text(aGc, day == today ? EFRow : EFBody, t, plate, KRgbWhite, CGraphicsContext::ECenter);
+			Text(aGc, day == today ? EFRow : EFBody, t, plate, day == today ? KRgbWhite : EtRgb(iInk.text), CGraphicsContext::ECenter);
 			}
 		for (TInt i = 0; i < iItems.Count(); i++)
 			if (iItems[i]->iAllDay && iItems[i]->iLane < KAllRows)
-				DrawBlock(aGc, i, KOrange, 0x5A2A14);
+				DrawBlock(aGc, i, iInk.warm, iInk.page == 0xE6E6E6 ? 0xF7D9C8 : 0x5A2A14);
 		}
 	void DrawBlock(CBitmapContext& aGc, TInt aRow, TUint32 aColour, TUint32 aGround) const
 		{
 		const TRect r = Block(aRow);
 		const CEtCalItem& e = *iItems[aRow];
-		iShapes->Fill(aGc, r, Sc(4), EtRgb(aRow == iSel || aRow == iHeld ? KEtAccent : aGround));
+		const TBool lit = aRow == iSel || aRow == iHeld;
+		iShapes->Fill(aGc, r, Sc(4), EtRgb(lit ? iInk.fill : aGround));
 		iShapes->Fill(aGc, TRect(r.iTl.iX, r.iTl.iY, r.iTl.iX + Max(1, Sc(3)), r.iBr.iY), Max(1, Sc(1)), EtRgb(aColour));
 		// as many lines as there is room for
 		const TInt line = iF[EFSum]->AscentInPixels() + iF[EFSum]->DescentInPixels();
@@ -643,7 +646,7 @@ private:
 				if (space > 0)
 					n = space;
 				}
-			Text(aGc, EFSum, end ? rest : rest.Left(n), at, KRgbWhite);
+			Text(aGc, EFSum, end ? rest : rest.Left(n), at, lit ? KRgbWhite : EtRgb(iInk.text));
 			if (end)
 				break;
 			rest.Set(rest.Mid(n));
@@ -661,15 +664,15 @@ private:
 			const TInt y = top + h * HourH();
 			if (y >= aStrip.iBr.iY || y + HourH() <= aStrip.iTl.iY)
 				continue;
-			Bar(aGc, TRect(HoursW(), y, iW, y + thin), EtRgb(KEtField));
+			Bar(aGc, TRect(HoursW(), y, iW, y + thin), EtRgb(iInk.field));
 			HourText(h, t);
-			Text(aGc, EFSum, t, TRect(0, y, HoursW() - Sc(5), y + Sc(18)), EtRgb(KEtFaint), CGraphicsContext::ERight);
+			Text(aGc, EFSum, t, TRect(0, y, HoursW() - Sc(5), y + Sc(18)), EtRgb(iInk.faint), CGraphicsContext::ERight);
 			}
 		for (TInt i = 0; i < 7; i++)
-			Bar(aGc, TRect(TPoint(Column(i).iTl.iX, aStrip.iTl.iY), TSize(thin, aStrip.Height())), EtRgb(KEtField));
+			Bar(aGc, TRect(TPoint(Column(i).iTl.iX, aStrip.iTl.iY), TSize(thin, aStrip.Height())), EtRgb(iInk.field));
 		for (TInt i = 0; i < iItems.Count(); i++)
 			if (!iItems[i]->iAllDay && Block(i).Intersects(aStrip))
-				DrawBlock(aGc, i, KEtAccent, KEtHeld);
+				DrawBlock(aGc, i, iInk.accent, iInk.held);
 		const TTime first = Week(), today = Today();
 		for (TInt i = 0; i < 7; i++)
 			if (first + TTimeIntervalDays(i) == today)
@@ -678,7 +681,7 @@ private:
 				now.HomeTime();
 				const TDateTime d = now.DateTime();
 				const TInt y = top + Minutes(d.Hour() * 60 + d.Minute());
-				Bar(aGc, TRect(Column(i).iTl.iX, y, Column(i).iBr.iX, y + Max(1, Sc(2))), EtRgb(KOrange));
+				Bar(aGc, TRect(Column(i).iTl.iX, y, Column(i).iBr.iX, y + Max(1, Sc(2))), EtRgb(iInk.warm));
 				}
 		}
 	void DrawMonth(CBitmapContext& aGc) const
@@ -693,7 +696,7 @@ private:
 			{
 			const TInt d = Round(l.StartOfWeek() + i, 7);
 			const TRect c = DayRect(i);
-			Text(aGc, EFLetter, TDayNameAbb(TDay(d)), TRect(c.iTl.iX, iHeadH, c.iBr.iX, GridY()), EtRgb((l.WorkDays() >> d) & 1 ? KEtFaint : KOrange), CGraphicsContext::ECenter);
+			Text(aGc, EFLetter, TDayNameAbb(TDay(d)), TRect(c.iTl.iX, iHeadH, c.iBr.iX, GridY()), EtRgb((l.WorkDays() >> d) & 1 ? iInk.faint : iInk.warm), CGraphicsContext::ECenter);
 			}
 		for (TInt i = 0; i < KCells; i++)
 			{
@@ -703,15 +706,15 @@ private:
 			const TRect plate(c.Center() - TPoint(s / 2, s / 2), TSize(s, s));
 			const TBool now = day == today, in = day.DateTime().Month() == month;
 			if (now)
-				iShapes->Squircle(aGc, plate, 0, EtRgb(KOrange));
+				iShapes->Squircle(aGc, plate, 0, EtRgb(iInk.warm));
 			if (day == iChosen)
-				iShapes->Squircle(aGc, plate, Sc(2), now ? KRgbWhite : EtRgb(KEtAccent));
+				iShapes->Squircle(aGc, plate, Sc(2), now ? EtRgb(iInk.text) : EtRgb(iInk.accent));
 			t.Num(day.DateTime().Day() + 1);
-			Text(aGc, now ? EFRow : EFBody, t, plate, now || in ? KRgbWhite : EtRgb(0x6A6A6A), CGraphicsContext::ECenter);
+			Text(aGc, now ? EFRow : EFBody, t, plate, now ? KRgbWhite : in ? EtRgb(iInk.text) : EtRgb(iInk.page == 0xE6E6E6 ? 0x9A9A9C : 0x6A6A6A), CGraphicsContext::ECenter);
 			if (iHas[i])
 				{
 				const TInt d = Max(2, Sc(4));
-				iShapes->Squircle(aGc, TRect(TPoint(c.Center().iX - d / 2, plate.iBr.iY - Sc(4) - d / 2), TSize(d, d)), 0, now ? KRgbWhite : EtRgb(KEtAccent));
+				iShapes->Squircle(aGc, TRect(TPoint(c.Center().iX - d / 2, plate.iBr.iY - Sc(4) - d / 2), TSize(d, d)), 0, now ? KRgbWhite : EtRgb(iInk.accent));
 				}
 			}
 		}
@@ -719,7 +722,7 @@ private:
 		{
 		if (iPage == ENotes)
 			{
-			iShapes->Ends(aGc, NotesRect(), Sc(22), 0, EtRgb(KEtField));
+			iShapes->Ends(aGc, NotesRect(), Sc(22), 0, EtRgb(iInk.field));
 			return;
 			}
 		if (iPage == EEntry)
@@ -734,7 +737,7 @@ private:
 			}
 		if (!iItems.Count())
 			{
-			Text(aGc, EFHead, iError != KErrNone ? _L("The calendar cannot be opened") : iPage == ETodo ? _L("Nothing to do") : _L("No events"), Band(), EtRgb(KEtFaint), CGraphicsContext::ECenter);
+			Text(aGc, EFHead, iError != KErrNone ? _L("The calendar cannot be opened") : iPage == ETodo ? _L("Nothing to do") : _L("No events"), Band(), EtRgb(iInk.faint), CGraphicsContext::ECenter);
 			return;
 			}
 		for (TInt i = 0; i < iItems.Count(); i++)
@@ -749,33 +752,33 @@ private:
 					{ TRAP_IGNORE((iListFrom + TTimeIntervalDays(e.iDay)).FormatL(d, _L("%F%E %*D %N"))); }
 				else
 					d = e.iDay ? _L("Tomorrow") : _L("Today");
-				Text(aGc, EFLetter, d, TRect(head.iTl.iX, head.iTl.iY + Sc(8), head.iBr.iX, head.iBr.iY), EtRgb(e.iDay ? KEtDim : KOrange));
+				Text(aGc, EFLetter, d, TRect(head.iTl.iX, head.iTl.iY + Sc(8), head.iBr.iX, head.iBr.iY), EtRgb(e.iDay ? iInk.dim : iInk.warm));
 				}
 			if (!r.Intersects(aStrip))
 				continue;
 			if (i == iSel || i == iHeld)
-				iShapes->Ends(aGc, TRect(r.iTl.iX + Sc(4), r.iTl.iY + Sc(2), r.iBr.iX - Sc(4), r.iBr.iY - Sc(2)), Sc(22), 0, EtRgb(i == iHeld ? KEtHeld : KEtField));
+				iShapes->Ends(aGc, TRect(r.iTl.iX + Sc(4), r.iTl.iY + Sc(2), r.iBr.iX - Sc(4), r.iBr.iY - Sc(2)), Sc(22), 0, EtRgb(i == iHeld ? iInk.held : iInk.field));
 			TBuf<160> t;
 			if (iPage == ETodo)
 				{
 				const TRect b = BoxRect(r);
-				Box(aGc, b, EtRgb(e.iDone ? KEtFaint : KEtAccent), EtRgb(KEtAccent), e.iDone);
+				Box(aGc, b, EtRgb(e.iDone ? iInk.faint : iInk.accent), EtRgb(iInk.accent), e.iDone);
 				const TInt from = b.iBr.iX + Sc(14), to = r.iBr.iX - Sc(14);
-				Text(aGc, EFRow, e.iTitle.Length() ? TPtrC(e.iTitle) : TPtrC(_L("To-do")), TRect(from, r.iTl.iY + Sc(6), to, r.iTl.iY + Sc(27)), e.iDone ? EtRgb(KEtDim) : KRgbWhite);
+				Text(aGc, EFRow, e.iTitle.Length() ? TPtrC(e.iTitle) : TPtrC(_L("To-do")), TRect(from, r.iTl.iY + Sc(6), to, r.iTl.iY + Sc(27)), e.iDone ? EtRgb(iInk.dim) : EtRgb(iInk.text));
 				DueText(e, t);
-				Text(aGc, EFSum, t, TRect(from, r.iTl.iY + Sc(27), to, r.iTl.iY + Sc(45)), EtRgb(!e.iDone && e.iDated && e.iStart < Today() ? KOrange : KEtDim));
+				Text(aGc, EFSum, t, TRect(from, r.iTl.iY + Sc(27), to, r.iTl.iY + Sc(45)), EtRgb(!e.iDone && e.iDated && e.iStart < Today() ? iInk.warm : iInk.dim));
 				continue;
 				}
-			iShapes->Fill(aGc, TRect(TPoint(r.iTl.iX + Sc(11), r.iTl.iY + Sc(10)), TSize(Sc(4), RowH() - Sc(20))), Sc(2), EtRgb(e.iAllDay ? KOrange : KEtAccent));
+			iShapes->Fill(aGc, TRect(TPoint(r.iTl.iX + Sc(11), r.iTl.iY + Sc(10)), TSize(Sc(4), RowH() - Sc(20))), Sc(2), EtRgb(e.iAllDay ? iInk.warm : iInk.accent));
 			const TInt x = r.iTl.iX + Sc(24), end = r.iBr.iX - Sc(14);
-			Text(aGc, EFRow, e.iTitle.Length() ? TPtrC(e.iTitle) : TPtrC(_L("Calendar entry")), TRect(x, r.iTl.iY + Sc(6), end, r.iTl.iY + Sc(27)), KRgbWhite);
+			Text(aGc, EFRow, e.iTitle.Length() ? TPtrC(e.iTitle) : TPtrC(_L("Calendar entry")), TRect(x, r.iTl.iY + Sc(6), end, r.iTl.iY + Sc(27)), EtRgb(iInk.text));
 			When(e, t);
 			if (e.iPlace.Length())
 				{
 				t.Append(_L(", "));
 				t.Append(e.iPlace);
 				}
-			Text(aGc, EFSum, t, TRect(x, r.iTl.iY + Sc(27), end, r.iTl.iY + Sc(45)), EtRgb(KEtDim));
+			Text(aGc, EFSum, t, TRect(x, r.iTl.iY + Sc(27), end, r.iTl.iY + Sc(45)), EtRgb(iInk.dim));
 			}
 		}
 	static void When(const CEtCalItem& aE, TDes& aOut)
@@ -804,17 +807,17 @@ private:
 			if (!There(p))
 				continue;
 			const TRect r = Part(p);
-			iShapes->Ends(aGc, r, Sc(22), 0, EtRgb(p == iHeld ? KEtHeld : KEtField));
+			iShapes->Ends(aGc, r, Sc(22), 0, EtRgb(p == iHeld ? iInk.held : iInk.field));
 			if (p == iSel)
-				iShapes->Ends(aGc, r, Sc(22), Sc(2), EtRgb(KEtAccent));
+				iShapes->Ends(aGc, r, Sc(22), Sc(2), EtRgb(iInk.accent));
 			const TBool words = p <= EPlace;
 			const TInt x = r.iTl.iX + Sc(words ? 72 : 94);
 			static const TInt at[] = { ETitle, EPlace, EAllDay, ELength, EAlarm, ERepeat };
 			TPtrC name(p == at[0] ? _L("Title") : p == at[1] ? _L("Place") : p == at[2] ? (iNow.iTodo ? _L("On a day") : _L("All day")) : p == at[3] ? _L("Length") : p == at[4] ? _L("Reminder") : p == ENote ? _L("Notes") : iNow.iTodo ? _L("Priority") : _L("Repeat"));
-			Text(aGc, EFSum, name, TRect(r.iTl.iX + Sc(14), r.iTl.iY, x, r.iBr.iY), EtRgb(KEtDim));
+			Text(aGc, EFSum, name, TRect(r.iTl.iX + Sc(14), r.iTl.iY, x, r.iBr.iY), EtRgb(iInk.dim));
 			if (p == EAllDay)
 				{
-				DrawSwitch(aGc, TRect(TPoint(r.iBr.iX - Sc(56), r.iTl.iY + (r.Height() - Sc(28)) / 2), TSize(Sc(46), Sc(28))), iNow.iTodo ? iNow.iDated : iNow.iAllDay);
+				Switch(aGc, TRect(TPoint(r.iBr.iX - Sc(56), r.iTl.iY + (r.Height() - Sc(28)) / 2), TSize(Sc(46), Sc(28))), iNow.iTodo ? iNow.iDated : iNow.iAllDay);
 				continue;
 				}
 			if (words && iField && iFieldPart == p)
@@ -842,14 +845,8 @@ private:
 				AlarmText(iNow.iAlarm, t);
 			else
 				t = iNow.iTodo ? PriorityText(iNow.iPriority) : RepeatText(iNow.iRepeat);
-			Text(aGc, EFBody, t, TRect(x, r.iTl.iY, r.iBr.iX - Sc(14), r.iBr.iY), KRgbWhite);
+			Text(aGc, EFBody, t, TRect(x, r.iTl.iY, r.iBr.iX - Sc(14), r.iBr.iY), EtRgb(iInk.text));
 			}
-		}
-	void DrawSwitch(CBitmapContext& aGc, const TRect& aR, TBool aOn) const
-		{
-		iShapes->Fill(aGc, aR, Sc(9), EtRgb(aOn ? KEtAccent : 0x454545));
-		const TInt gap = Sc(3), s = aR.Height() - 2 * gap;
-		iShapes->Fill(aGc, TRect(TPoint(aOn ? aR.iBr.iX - gap - s : aR.iTl.iX + gap, aR.iTl.iY + gap), TSize(s, s)), Sc(7), EtRgb(0xF0F0F0));
 		}
 
 	// ---- touches and keys --------------------------------------------------------------------------------------------------------------------------------------

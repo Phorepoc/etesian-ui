@@ -28,11 +28,10 @@
 #include "etsheet.h"
 #include "etnative.h"
 #include "etlit.h"
+#include "etink.h"
 
 _LIT(KEtFont, "Fira Sans");
 _LIT(KEtFontLight, "Fira Sans Light");
-const TUint32 KEtAccent = 0x4591FF, KEtField = 0x262626, KEtLine = 0x393839, KEtDim = 0xC8C8C8, KEtFaint = 0x8C8C8C, KEtHeld = 0x1F3F6E;
-inline TRgb EtRgb(TUint32 a) { return TRgb((a >> 16) & 0xFF, (a >> 8) & 0xFF, a & 0xFF); }
 
 class TEtFieldGround : public MCoeControlBackground
 	{
@@ -41,9 +40,10 @@ public:
 		{
 		aGc.SetPenStyle(CGraphicsContext::ENullPen);
 		aGc.SetBrushStyle(CGraphicsContext::ESolidBrush);
-		aGc.SetBrushColor(EtRgb(KEtField));
+		aGc.SetBrushColor(EtRgb(iColour));
 		aGc.DrawRect(aRect);
 		}
+	TUint32 iColour = 0;
 	};
 
 class CEtView : public CCoeControl, public MEtRolled, public MEtSheet, public MEikEdwinObserver
@@ -59,12 +59,27 @@ public:
 		delete iLongTimer;
 		delete iRoll;
 		delete iField;
+		delete iOther;
 		delete iSheet;
 		delete iShapes;
 		FreeFonts();
 		}
 	virtual void AskedL(const TDesC8&) {}					// something else is to be shown: what, is the program's own matter
 	virtual void Front(TBool) {}							// the program comes to the front or leaves it
+	// the ground the user has chosen; another one than before: everything is drawn anew
+	void TakeInk()
+		{
+		const TInt g = Black() ? EEtBlack : EtGroundChosen();
+		if (g == iInkOf)
+			return;
+		iInkOf = g;
+		iInk = EtInk(g);
+		iGround.iColour = iInk.field;
+		if (iField)
+			TRAP_IGNORE(FieldInkL(*iField));
+		if (iW)
+			Relayout(Rect());
+		}
 	void Relayout(const TRect& aRect)
 		{
 		SetRect(aRect);
@@ -94,9 +109,10 @@ protected:
 	// ---- what an application says ------------------------------------------------------------------------------------------------------------------------------
 	virtual TRect Band() const = 0;														// the part that scrolls
 	virtual TInt PageHeight() const = 0;
-	virtual void DrawFrame(CWindowGc& aGc) const = 0;									// around the band; the ground is black already
-	virtual void DrawPage(CBitmapContext& aGc, const TRect& aStrip) const = 0;			// this strip of the band; the ground is black already
+	virtual void DrawFrame(CWindowGc& aGc) const = 0;									// around the band; the ground and the bar are there already
+	virtual void DrawPage(CBitmapContext& aGc, const TRect& aStrip) const = 0;			// this strip of the band; its ground is there already
 	virtual void DrawOver(CWindowGc&, const TRect&) const {}							// on top of the band, does not scroll
+	virtual TBool Black() const { return EFalse; }										// black whatever the user has chosen
 	virtual TBool Rolls() const { return ETrue; }										// the picture of the page can be moved (no field in it)
 	virtual void LaidOut() {}															// new measures
 	virtual TBool StepBack() = 0;
@@ -121,6 +137,7 @@ protected:
 		iLongTimer = CPeriodic::NewL(CActive::EPriorityStandard);
 		iNoteTimer = CPeriodic::NewL(CActive::EPriorityStandard);
 		iSheet = new (ELeave) CEtSheet(*this, *iShapes);
+		TakeInk();
 		CreateWindowL();
 		Window().SetPointerGrab(ETrue);
 		EnableDragEvents();
@@ -132,8 +149,8 @@ protected:
 	// ---- measures ----------------------------------------------------------------------------------------------------------------------------------------------
 	TInt Sc(TInt aDp) const { return (aDp * iUnit + 160) / 320; }
 	TInt Baseline(const CFont* aF, const TRect& aR) const { return (aR.Height() + aF->AscentInPixels() - aF->DescentInPixels()) / 2; }
-	TRect LeftKey() const { return TRect(TPoint(Sc(11), iH - iToolH + Sc(4)), TSize(iTb, iTb)); }
-	TRect RightKey() const { return TRect(TPoint(iW - Sc(11) - iTb, iH - iToolH + Sc(4)), TSize(iTb, iTb)); }
+	TRect LeftKey() const { return TRect(TPoint(Sc(9), iH - iToolH + Sc(4)), TSize(iTb, iTb)); }
+	TRect RightKey() const { return TRect(TPoint(iW - Sc(9) - iTb, iH - iToolH + Sc(4)), TSize(iTb, iTb)); }
 	TRect MidKey() const { return TRect(TPoint((iW - iTb) / 2, iH - iToolH + Sc(4)), TSize(iTb, iTb)); }
 	TRect GoKey() const { return TRect(TPoint((iW - Sc(112)) / 2, iH - iToolH + Sc(4)), TSize(Sc(112), iTb)); }
 	TRect SearchRect() const { return TRect(Sc(11), iHeadH + Sc(4), iW - Sc(11), iHeadH + Sc(40)); }
@@ -186,18 +203,20 @@ protected:
 	void ShowSheet()
 		{
 		iSheet->Show(Rect(), iUnit * 256 / 320, *iF[EFRow], *iF[EFBody]);
-		if (iField)
-			iField->SetFocus(EFalse);
+		if (Input())
+			Input()->SetFocus(EFalse);
 		}
 	// closed without a choice: the field goes on where it was
 	void SheetGone()
 		{
 		if (FieldThere())
-			iField->SetFocus(ETrue);
+			Input()->SetFocus(ETrue);
 		}
 
 	// ---- the text field ----------------------------------------------------------------------------------------------------------------------------------------
-	TBool FieldThere() const { return iField && !iSheet->Visible() && FieldWanted(); }
+	// the text field, or the one of another kind that the page has put in its place
+	CCoeControl* Input() const { return iOther ? iOther : iField; }
+	TBool FieldThere() const { return Input() && !iSheet->Visible() && FieldWanted(); }
 	// a new one for every kind of input: a field that took digits keeps their letter case for the text that follows
 	// aAsk: with the on-screen keyboard, which covers the page. Not when a page comes back with what was typed before
 	void OpenFieldL(const TDesC& aText, TInt aLimit, TInt aCase, TBool aNumber = EFalse, TBool aAsk = ETrue)
@@ -207,10 +226,7 @@ protected:
 		CleanupStack::PushL(f);
 		f->SetContainerWindowL(*this);
 		f->ConstructL(CEikEdwin::EResizable, 0, aLimit, 1);
-		f->OverrideColorL(EColorControlText, KRgbWhite);
-		f->OverrideColorL(EColorControlBackground, EtRgb(KEtField));
-		f->OverrideColorL(EColorWindowText, KRgbWhite);
-		f->OverrideColorL(EColorWindowBackground, EtRgb(KEtField));
+		FieldInkL(*f);
 		f->SetBorder(TGulBorder::ENone);
 		f->SetBackground(&iGround);
 		f->SetAknEditorFlags(EAknEditorFlagNoT9 | EAknEditorFlagNoEditIndicators);
@@ -230,23 +246,52 @@ protected:
 		if (aAsk)
 			AskKeyboard();
 		}
+	void FieldInkL(CCoeControl& aField) const
+		{
+		aField.OverrideColorL(EColorControlText, EtRgb(iInk.text));
+		aField.OverrideColorL(EColorControlBackground, EtRgb(iInk.field));
+		aField.OverrideColorL(EColorWindowText, EtRgb(iInk.text));
+		aField.OverrideColorL(EColorWindowBackground, EtRgb(iInk.field));
+		}
+	// a field of another kind (one that hides what is typed), made by the page with this window; it is taken over at once
+	void OtherFieldL(CCoeControl* aField)
+		{
+		CloseField();
+		iOther = aField;
+		iOther->SetBackground(&iGround);
+		LayFieldL();
+		iOther->ActivateL();
+		iOther->SetFocus(ETrue);
+		AskKeyboard();
+		}
 	void CloseField()
 		{
-		if (iField)
-			iField->SetFocus(EFalse);
+		if (Input())
+			Input()->SetFocus(EFalse);
 		delete iField;
 		iField = NULL;
+		delete iOther;
+		iOther = NULL;
 		}
 	void LayFieldL()
 		{
+		if (iOther)
+			{
+			iOther->SetRect(FieldText());
+			return;
+			}
 		TCharFormat format;
 		TCharFormatMask mask;
 		format.iFontSpec = iF[EFBody]->FontSpecInTwips();
-		format.iFontPresentation.iTextColor = KRgbWhite;
+		format.iFontPresentation.iTextColor = EtRgb(iInk.text);
 		mask.SetAttrib(EAttFontTypeface);
 		mask.SetAttrib(EAttFontHeight);
 		mask.SetAttrib(EAttColor);
 		iField->SetCharFormatLayer(CCharFormatLayer::NewL(format, mask));		// takes it
+		iField->SetRect(FieldText());
+		}
+	TRect FieldText() const
+		{
 		TRect r(FieldBox());
 		r.iTl.iX += Sc(14);
 		r.iBr.iX -= FieldEnd();
@@ -258,7 +303,7 @@ protected:
 			r.iTl.iY += (r.Height() - h) / 2 + Sc(1);
 			r.iBr.iY = r.iTl.iY + h;
 			}
-		iField->SetRect(r);
+		return r;
 		}
 
 	// ---- drawing -----------------------------------------------------------------------------------------------------------------------------------------------
@@ -286,23 +331,23 @@ protected:
 	void Ground(CBitmapContext& aGc, TInt aRow, const TRect& aR) const
 		{
 		if (aRow == iSel || aRow == iHeld)
-			iShapes->Ends(aGc, TRect(Sc(4), aR.iTl.iY + Sc(2), iW - Sc(4), aR.iBr.iY - Sc(2)), Sc(22), 0, EtRgb(aRow == iHeld ? KEtHeld : KEtField));
+			iShapes->Ends(aGc, TRect(Sc(4), aR.iTl.iY + Sc(2), iW - Sc(4), aR.iBr.iY - Sc(2)), Sc(22), 0, EtRgb(aRow == iHeld ? iInk.held : iInk.field));
 		}
 	// a rule with a word at its right end, above a group
 	void Rule(CBitmapContext& aGc, const TDesC& aText, TInt aY, TInt aH) const
 		{
 		const TInt w = Max(Sc(28), iF[EFLetter]->TextWidthInPixels(aText) + Sc(4));
-		Bar(aGc, TRect(Sc(11), aY + aH / 2, iW - Sc(16) - w, aY + aH / 2 + Max(1, Sc(1))), EtRgb(KEtLine));
-		Text(aGc, EFLetter, aText, TRect(iW - Sc(12) - w, aY, iW - Sc(12), aY + aH), EtRgb(KEtFaint), CGraphicsContext::ECenter);
+		Bar(aGc, TRect(Sc(11), aY + aH / 2, iW - Sc(16) - w, aY + aH / 2 + Max(1, Sc(1))), EtRgb(iInk.line));
+		Text(aGc, EFLetter, aText, TRect(iW - Sc(12) - w, aY, iW - Sc(12), aY + aH), EtRgb(iInk.faint), CGraphicsContext::ECenter);
 		}
-	void Head(CBitmapContext& aGc, const TDesC& aText) const { Text(aGc, EFHead, aText, TRect(Sc(11), 0, iW - Sc(11), iHeadH), KRgbWhite); }
+	void Head(CBitmapContext& aGc, const TDesC& aText) const { Text(aGc, EFHead, aText, TRect(Sc(11), 0, iW - Sc(11), iHeadH), EtRgb(iInk.text)); }
 	void SearchField(CBitmapContext& aGc, TBool aOpen) const
 		{
 		const TRect r = SearchRect(), e = SearchEnd();
-		iShapes->Ends(aGc, r, Sc(22), 0, EtRgb(KEtField));
+		iShapes->Ends(aGc, r, Sc(22), 0, EtRgb(iInk.field));
 		if (!aOpen)
-			Text(aGc, EFBody, _L("Search"), TRect(r.iTl.iX + Sc(14), r.iTl.iY, e.iTl.iX, r.iBr.iY), EtRgb(KEtFaint));
-		Sign(aGc, e, aOpen ? ECross : ESearch, EtRgb(KEtDim));
+			Text(aGc, EFBody, _L("Search"), TRect(r.iTl.iX + Sc(14), r.iTl.iY, e.iTl.iX, r.iBr.iY), EtRgb(iInk.faint));
+		Sign(aGc, e, aOpen ? ECross : ESearch, EtRgb(iInk.dim));
 		}
 	static void Initials(const TDesC& aName, TDes& aOut)
 		{
@@ -314,7 +359,33 @@ protected:
 		if (last > 0 && last + 1 < aName.Length() && TChar(aName[0]).IsAlpha())
 			aOut.Append(User::UpperCase(aName[last + 1]));
 		}
-	// a person: the picture if there is one, else the initials on a lit plate
+	// the colour of a person: always the same one for a name, grey for what is no name
+	enum { KColours = 12, KNoName = 2 };
+	static TInt Colour(const TDesC& aName)
+		{
+		if (!aName.Length() || !TChar(aName[0]).IsAlpha())
+			return KNoName;
+		TUint sum = 0;
+		for (TInt i = 0; i < aName.Length(); i++)
+			sum += aName[i];
+		return sum % KColours;
+		}
+	// the lit ground of a plate; made when it is first needed
+	const CFbsBitmap& Ground(TInt aColour, TBool aBig) const
+		{
+		static const TUint32 k[KColours] = { 0x00A5E5, 0x62AE2E, 0x8C8C8C, 0xE07B1F, 0x7A5BB5, 0xD42D2A, 0x2D8FB8, 0x4E8F2A, 0x6E6E6E, 0xC2609A, 0x3D6DB5, 0xA88A1E };
+		CFbsBitmap& b = aBig ? iBigBmp : iPlateBmp[aColour];
+		if (b.Handle() && (!aBig || iBigOf == aColour))
+			return b;
+		CFbsBitmap& mask = aBig ? iBigMask : iPlateMask;
+		const TInt side = aBig ? iBigPlate : iPlate;
+		const TUint32 c = k[aColour];
+		TRAPD(r, MakeLitL(b, mask, side, side, 0, ETrue, EtMix(0xFFFFFF, c, 46), KNoMid, EtMix(0, c, 46), EtMix(0xFFFFFF, c, 102), EtMix(0, c, 77)));
+		if (r == KErrNone && aBig)
+			iBigOf = aColour;
+		return b;
+		}
+	// a person: the picture if there is one, else the initials on a lit plate of the person's colour
 	void Plate(CBitmapContext& aGc, const TPoint& aAt, const TDesC& aName, TBool aBig, const CFbsBitmap* aFace = NULL) const
 		{
 		if (aFace)
@@ -322,24 +393,47 @@ protected:
 			aGc.BitBltMasked(aAt, aFace, TRect(TPoint(0, 0), aFace->SizeInPixels()), aBig ? &iBigMask : &iPlateMask, ETrue);
 			return;
 			}
-		const CFbsBitmap& b = aBig ? iBigBmp : iPlateBmp;
+		const CFbsBitmap& b = Ground(Colour(aName), aBig);
 		const TSize s = b.SizeInPixels();
 		aGc.BitBltMasked(aAt, &b, TRect(TPoint(0, 0), s), aBig ? &iBigMask : &iPlateMask, ETrue);
 		TBuf<2> i;
 		Initials(aName, i);
 		Text(aGc, aBig ? EFBig : EFRow, i, TRect(aAt, s), KRgbWhite, CGraphicsContext::ECenter);
 		}
+	// a key of the bar: a sign without a ground, only Back is a lit key
 	void Key(CBitmapContext& aGc, const TRect& aR, TSign aSign) const
 		{
-		KeyGround(aGc, aR);
-		Sign(aGc, aR, aSign, KRgbWhite);
+		if (aSign == EBack)
+			{
+			const TSize s = iBackBmp.SizeInPixels();
+			aGc.BitBltMasked(aR.iTl + TPoint((aR.Width() - s.iWidth) / 2, (aR.Height() - s.iHeight) / 2), &iBackBmp, TRect(TPoint(0, 0), s), &iBackMask, ETrue);
+			Sign(aGc, aR, aSign, EtRgb(iInk.sign));
+			return;
+			}
+		Sign(aGc, Lip(aR), aSign, EtRgb(iInk.lip));
+		Sign(aGc, aR, aSign, EtRgb(iInk.sign));
 		}
+	// where the lit edge of a sign on the bar lies
+	TRect Lip(const TRect& aR) const { TRect r(aR); r.Move(0, iInk.lipY * Max(1, Sc(1))); return r; }
+	// the ground of the sign that is chosen on the bar
+	void Lit(CBitmapContext& aGc, const TRect& aR) const { iShapes->Squircle(aGc, aR, 0, EtRgb(iInk.lit)); }
+	// a lit key on the page
 	void KeyGround(CBitmapContext& aGc, const TRect& aR) const { aGc.BitBltMasked(aR.iTl, &iKeyBmp, TRect(TPoint(0, 0), aR.Size()), &iKeyMask, ETrue); }
 	void Go(CBitmapContext& aGc, const TDesC& aText) const
 		{
 		const TRect g = GoKey();
 		aGc.BitBltMasked(g.iTl, &iGoBmp, TRect(TPoint(0, 0), g.Size()), &iGoMask, ETrue);
 		Text(aGc, EFRow, aText, g, KRgbWhite, CGraphicsContext::ECenter);
+		}
+	// a switch in the middle of aR, 42 x 26 dp; its knob stands at the right end when it is on
+	void Switch(CBitmapContext& aGc, const TRect& aR, TBool aOn) const
+		{
+		const CFbsBitmap& b = iSwBmp[aOn ? 1 : 0];
+		const TSize t = b.SizeInPixels();
+		const TPoint at = aR.iTl + TPoint((aR.Width() - t.iWidth) / 2, (aR.Height() - t.iHeight) / 2);
+		const TInt knob = Sc(18);
+		aGc.BitBltMasked(at, &b, TRect(TPoint(0, 0), t), &iSwMask, ETrue);
+		iShapes->Squircle(aGc, TRect(at + TPoint(aOn ? t.iWidth - Sc(3) - knob : Sc(3), (t.iHeight - knob) / 2), TSize(knob, knob)), 0, KRgbWhite);
 		}
 	// a way of lines with round ends, its points in hundredths of the square
 	void Way(CBitmapContext& aGc, const TRect& aR, const TInt8* aPoints, TInt aCount, TInt aPen, TRgb aColour) const
@@ -417,17 +511,23 @@ private:
 		iPlate = Sc(40);
 		iBigPlate = Sc(64);
 		iTb = iToolH - Sc(8);
-		TRAP_IGNORE(MakeLitL(iPlateBmp, iPlateMask, iPlate, iPlate, 0, ETrue, 0x4A4A4A, KNoMid, 0x1C1C1C, 0x6A6A6A, 0x393839));
-		TRAP_IGNORE(MakeLitL(iBigBmp, iBigMask, iBigPlate, iBigPlate, 0, ETrue, 0x4A4A4A, KNoMid, 0x1C1C1C, 0x6A6A6A, 0x393839));
-		TRAP_IGNORE(MakeLitL(iKeyBmp, iKeyMask, iTb, iTb, 0, ETrue, 0x2A2A2A, KNoMid, 0x080808, 0x505050, 0x393839));
+		for (TInt i = 0; i < KColours; i++)
+			iPlateBmp[i].Reset();
+		iBigOf = -1;
+		Ground(KNoName, EFalse);			// with the masks, which pictures of persons use as well
+		Ground(KNoName, ETrue);
+		TRAP_IGNORE(MakeLitL(iKeyBmp, iKeyMask, iTb, iTb, 0, ETrue, iInk.keyTop, iInk.keyMid, iInk.keyEnd, iInk.keyRimTop, iInk.keyRimEnd));
+		TRAP_IGNORE(MakeLitL(iBackBmp, iBackMask, Sc(34), Sc(33), 0, ETrue, iInk.keyTop, iInk.keyMid, iInk.keyEnd, iInk.keyRimTop, iInk.keyRimEnd));
 		TRAP_IGNORE(MakeLitL(iGoBmp, iGoMask, Sc(112), iTb, 0, 2, 0x5AA0FF, KNoMid, 0x2B6CD6, 0x9CC6FF, 0x1D4FA6));
+		TRAP_IGNORE(MakeLitL(iSwBmp[0], iSwMask, Sc(42), Sc(26), 0, 2, 0x2D2E2D, KNoMid, 0x2D2E2D, 0x181818, 0x181818));
+		TRAP_IGNORE(MakeLitL(iSwBmp[1], iSwMask, Sc(42), Sc(26), 0, 2, EtMix(0xFFFFFF, iInk.fill, 46), iInk.fill, EtMix(0, iInk.fill, 13), EtMix(0, iInk.fill, 26), EtMix(0, iInk.fill, 26)));
 		iRoll->Free();
 		LaidOut();
 		}
 
 	void DrawRolled(CFbsBitGc& aGc, const TRect& aStrip)
 		{
-		Bar(aGc, aStrip, KRgbBlack);
+		Bar(aGc, aStrip, EtRgb(iInk.page));
 		DrawPage(aGc, aStrip);
 		}
 	void Draw(const TRect&) const
@@ -436,12 +536,12 @@ private:
 		const TRect b = Band();
 		if (!iMoving)
 			{
-			Bar(gc, TRect(0, 0, iW, b.iTl.iY), KRgbBlack);
-			Bar(gc, TRect(0, b.iBr.iY, iW, iH), KRgbBlack);
+			Bar(gc, TRect(0, 0, iW, b.iTl.iY), EtRgb(iInk.page));
+			EtBar(gc, TRect(0, b.iBr.iY, iW, iH), iInk, Max(1, Sc(1)));
 			if (b.iTl.iX > 0)
-				Bar(gc, TRect(0, b.iTl.iY, b.iTl.iX, b.iBr.iY), KRgbBlack);
+				Bar(gc, TRect(0, b.iTl.iY, b.iTl.iX, b.iBr.iY), EtRgb(iInk.page));
 			if (b.iBr.iX < iW)
-				Bar(gc, TRect(b.iBr.iX, b.iTl.iY, iW, b.iBr.iY), KRgbBlack);
+				Bar(gc, TRect(b.iBr.iX, b.iTl.iY, iW, b.iBr.iY), EtRgb(iInk.page));
 			DrawFrame(gc);
 			}
 		gc.SetClippingRect(b);
@@ -450,21 +550,21 @@ private:
 			iRoll->Show(gc, b.iTl);
 		else
 			{
-			Bar(gc, b, KRgbBlack);
+			Bar(gc, b, EtRgb(iInk.page));
 			DrawPage(gc, b);
 			}
 		const TInt page = PageHeight();
 		if (page > b.Height() && (iGrabbed || iGlide.On() || iDragging))
 			{
 			const TInt h = Max(Sc(24), b.Height() * b.Height() / page), y = b.iTl.iY + (b.Height() - h) * iScroll / Max(1, MaxScroll());
-			iShapes->Fill(gc, TRect(iW - Sc(6), y, iW - Sc(3), y + h), Sc(1), EtRgb(KEtFaint));
+			iShapes->Fill(gc, TRect(iW - Sc(6), y, iW - Sc(3), y + h), Sc(1), EtRgb(iInk.faint));
 			}
 		DrawOver(gc, b);
 		if (iNote.Length())
 			{
 			const TRect r(b.iTl.iX + Sc(11), b.iBr.iY - Sc(40), b.iBr.iX - Sc(11), b.iBr.iY - Sc(6));
-			iShapes->Ends(gc, r, Sc(22), 0, EtRgb(KEtLine));
-			Text(gc, EFBody, iNote, r, KRgbWhite, CGraphicsContext::ECenter);
+			iShapes->Ends(gc, r, Sc(22), 0, EtRgb(iInk.line));
+			Text(gc, EFBody, iNote, r, EtRgb(iInk.text), CGraphicsContext::ECenter);
 			}
 		self->TimeNote();
 		gc.CancelClippingRect();
@@ -491,12 +591,12 @@ private:
 		return EFalse;
 		}
 	TInt CountComponentControls() const { return FieldThere() ? 1 : 0; }
-	CCoeControl* ComponentControl(TInt) const { return iField; }
+	CCoeControl* ComponentControl(TInt) const { return Input(); }
 
 	void AskKeyboard()
 		{
 		CCoeEnv::Static()->SyncNotifyFocusObserversOfChangeInFocus();			// or the input method hears of the field after the request, and drops it
-		MCoeFepAwareTextEditor* const text = iField->InputCapabilities().FepAwareTextEditor();
+		MCoeFepAwareTextEditor* const text = Input()->InputCapabilities().FepAwareTextEditor();
 		MCoeFepAwareTextEditor_Extension1* const ext = text ? text->Extension1() : NULL;
 		CAknEdwinState* const state = ext ? static_cast<CAknEdwinState*>(ext->State(KNullUid)) : NULL;
 		if (state)
@@ -559,7 +659,7 @@ private:
 			if (KeyL(aKey.iCode))
 				return EKeyWasConsumed;
 			}
-		return FieldThere() ? iField->OfferKeyEventL(aKey, aType) : EKeyWasNotConsumed;
+		return FieldThere() ? Input()->OfferKeyEventL(aKey, aType) : EKeyWasNotConsumed;
 		}
 	void HandlePointerEventL(const TPointerEvent& aE)
 		{
@@ -573,7 +673,7 @@ private:
 			return;
 			}
 		const TPoint p = aE.iPosition;
-		if (FieldThere() && (iInField || (aE.iType == TPointerEvent::EButton1Down && iField->Rect().Contains(p))))
+		if (FieldThere() && (iInField || (aE.iType == TPointerEvent::EButton1Down && Input()->Rect().Contains(p))))
 			{
 			iInField = aE.iType != TPointerEvent::EButton1Up;
 			CCoeControl::HandlePointerEventL(aE);
@@ -672,7 +772,9 @@ protected:
 	CEtRoll* iRoll = NULL;
 	CEtSheet* iSheet = NULL;
 	CEikEdwin* iField = NULL;
+	CCoeControl* iOther = NULL;
 	CFont* iF[EFonts];
+	TEtInk iInk;
 	TInt iW = 0, iH = 0, iUnit = 0, iHeadH = 0, iToolH = 0, iPlate = 0, iBigPlate = 0, iTb = 0;
 	TInt iScroll = 0, iSel = -1, iHeld = -1;
 	TPoint iDown;
@@ -681,11 +783,14 @@ protected:
 
 private:
 	TEtFieldGround iGround;
+	TInt iInkOf = KErrNotFound;
 	CEtFrames* iGlideTimer = NULL;
 	CPeriodic* iLongTimer = NULL;
 	CPeriodic* iNoteTimer = NULL;
 	TEtGlide iGlide;
-	CFbsBitmap iPlateBmp, iPlateMask, iBigBmp, iBigMask, iKeyBmp, iKeyMask, iGoBmp, iGoMask;
+	mutable CFbsBitmap iPlateBmp[KColours], iPlateMask, iBigBmp, iBigMask;
+	mutable TInt iBigOf = -1;
+	CFbsBitmap iKeyBmp, iKeyMask, iBackBmp, iBackMask, iGoBmp, iGoMask, iSwBmp[2], iSwMask;
 	TInt iFrom = 0;
 	TBool iDragging = EFalse, iCaught = EFalse, iInField = EFalse, iGrabbed = EFalse, iLongDone = EFalse, iSideways = EFalse;
 	mutable TBool iMoving = EFalse;
@@ -736,6 +841,8 @@ public:
 	void HandleForegroundEventL(TBool aFront)
 		{
 		CAknAppUi::HandleForegroundEventL(aFront);
+		if (iView && aFront)
+			iView->TakeInk();
 		if (iView)
 			iView->Front(aFront);
 		}
