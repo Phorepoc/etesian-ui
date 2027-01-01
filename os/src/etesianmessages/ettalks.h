@@ -27,6 +27,7 @@ public:
 	TState iState;
 	TBuf<48> iNumber;
 	HBufC* iText;
+	TInt iAgain = 0;			// so many times more its text is looked for: it was not whole yet
 	};
 
 class CEtTalk : public CBase
@@ -205,6 +206,13 @@ private:
 				{
 				const TMsvEntry t = e->ChildDataL(sel->At(i));
 				CEtMsg* m = Known(t.Id());
+				if (m && m->iAgain)
+					{
+					m->iAgain--;
+					TRAPD(r, FillL(*m, f != 0));
+					if (r == KErrNone)
+						m->iAgain = 0;
+					}
 				if (!m)
 					{
 					if (fresh >= KAtOnce)
@@ -223,6 +231,7 @@ private:
 						delete m->iText;
 						m->iText = NULL;
 						m->iText = t.iDescription.AllocL();
+						m->iAgain = 5;
 						m->iNumber = t.iDetails.Left(m->iNumber.MaxLength());
 						}
 					iMsgs.AppendL(m);
@@ -270,8 +279,10 @@ private:
 		else if (h->Recipients().Count())
 			aMsg.iNumber = h->Recipients()[0]->Address().Left(aMsg.iNumber.MaxLength());
 		const TInt n = body->DocumentLength();
-		aMsg.iText = HBufC::NewL(n);
-		TPtr p(aMsg.iText->Des());
+		HBufC* const text = HBufC::NewL(n);
+		delete aMsg.iText;
+		aMsg.iText = text;
+		TPtr p(text->Des());
 		body->Extract(p, 0, n);
 		CleanupStack::PopAndDestroy(6, e);
 		}
