@@ -134,13 +134,22 @@ public:
 			const TBool lit = i == iHeld || i == iFocus;
 			if (lit || i == iChosen)
 				{
-				// the corners of the panel stay round: the first and the last row are kept away from them
+				const TRgb colour = lit ? TRgb(0xD6, 0xE6, 0xF7) : TRgb(0xE3, 0xEE, 0xF9);
+				const TBool first = i == 0 && !iTitleH, last = i == iCount - 1;
 				TRect wash = r;
-				wash.iTl.iY += (i == 0 && !iTitleH) ? Dp(8) : line;
-				if (i == iCount - 1)
-					wash.iBr.iY -= Dp(8);
+				if (!first)
+					wash.iTl.iY += line;
+				if (first || last)		// at the end of the panel: its round corners, and straight on the other side
+					{
+					iShapes.Fill(aGc, wash, Dp(8), colour);
+					if (first)
+						wash.iTl.iY += Dp(8);
+					if (last)
+						wash.iBr.iY -= Dp(8);
+					}
+				aGc.SetPenStyle(CGraphicsContext::ENullPen);
 				aGc.SetBrushStyle(CGraphicsContext::ESolidBrush);
-				aGc.SetBrushColor(lit ? TRgb(0xD6, 0xE6, 0xF7) : TRgb(0xE3, 0xEE, 0xF9));
+				aGc.SetBrushColor(colour);
 				aGc.DrawRect(wash);
 				}
 			if (i)
