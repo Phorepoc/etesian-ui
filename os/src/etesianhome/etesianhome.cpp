@@ -2178,7 +2178,7 @@ public:
 		iVelT[1] = now;
 		DrawFrame();
 		}
-	// the finger lifts: past half the width, or a quick flick past 8 %, goes on to the next page; else it springs back. 220 + 180 x (distance left)
+	// the finger lifts: past half the width, or a flick faster than 300 dp/s, goes on to the next page; else it springs back. 220 + 180 x (distance left)
 	// ms, Decelerate(1.6) (guide 23-phone-behaviour: commit and spring back)
 	void StripRelease()
 		{
@@ -2188,7 +2188,7 @@ public:
 		const TInt dt = iVelT[1] - iVelT[0];
 		const TInt v = dt > 0 ? (iVelX[1] - iVelX[0]) * 1000 / dt : 0;		// px/s
 		const TInt dx = iStripX, ad = dx < 0 ? -dx : dx;
-		const TBool fast = (v > Sc(900) || v < -Sc(900)) && ad * 100 > iW * 8 && ((v < 0) == (dx < 0));
+		const TBool fast = (v > Sc(300) || v < -Sc(300)) && ((v < 0) == (dx < 0));
 		const TBool commit = ad * 2 > iW || fast;
 		if (commit)
 			StartSettle(dx < 0 ? -iW : iW, dx < 0 ? iPage + 1 : iPage - 1);
