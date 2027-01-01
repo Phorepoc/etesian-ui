@@ -307,7 +307,7 @@ private:
 			return;
 		const TInt kind = iW[aI].iKind;
 		if (kind != EClock && kind != EHands)
-			iShapes.Fill(aGc, r, Dp(8), Colour(0x1C1C1C));
+			iShapes.Fill(aGc, r, Dp(12), Colour(0x1C1C1C));
 		switch (kind)
 			{
 		case EClock: DrawClock(aGc, r); break;
@@ -319,7 +319,7 @@ private:
 			}
 		if (aEdit)
 			{
-			iShapes.Outline(aGc, r, Dp(8), Max(1, Dp(1)), Colour(0x6E6E6E));
+			iShapes.Outline(aGc, r, Dp(14), Max(1, Dp(2)), Colour(0x4591FF));
 			iOwner.WidgetCross(aGc, CrossOf(r));
 			}
 		}
