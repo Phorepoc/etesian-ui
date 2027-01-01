@@ -328,6 +328,30 @@ static void PeopleL(TInt aCount)
 	CleanupStack::PopAndDestroy(db);
 	}
 
+// "people gone": removes the people of PeopleL, known by their address person<number>@example.org
+static void PeopleGoneL()
+	{
+	CContactDatabase* const db = CContactDatabase::OpenL();
+	CleanupStack::PushL(db);
+	db->SetDbViewContactType(KUidContactCard);
+	RArray<TContactItemId> gone;
+	CleanupClosePushL(gone);
+	TContactIter iter(*db);
+	for (TContactItemId id = iter.NextL(); id != KNullContactId; id = iter.NextL())
+		{
+		CContactItem* const c = db->ReadContactLC(id);
+		const TInt at = c->CardFields().Find(KUidContactFieldEMail);
+		if (at >= 0 && c->CardFields()[at].StorageType() == KStorageTypeText
+			&& c->CardFields()[at].TextStorage()->Text().Match(_L("person*@example.org")) == 0)
+			gone.AppendL(id);
+		CleanupStack::PopAndDestroy(c);
+		}
+	for (TInt i = 0; i < gone.Count(); i++)
+		db->DeleteContactL(gone[i]);
+	RDebug::Printf("PH: [eteventstest] %d people removed, %d in the phone", gone.Count(), db->CountL());
+	CleanupStack::PopAndDestroy(2, db);
+	}
+
 // "faces": two people of three get a picture out of C:\\face1.jpg, face2.jpg ... in turn, every fourth of them with the name of the file as well, as the stock
 // Phonebook writes it
 static void FacesL(RFs& aFs)
@@ -626,6 +650,12 @@ static void MainL()
 	if (arg.FindF(_L("slide")) >= 0)
 		{
 		SlideL();
+		CleanupStack::PopAndDestroy(2, as);
+		return;
+		}
+	if (arg.FindF(_L("people gone")) >= 0)
+		{
+		PeopleGoneL();
 		CleanupStack::PopAndDestroy(2, as);
 		return;
 		}
