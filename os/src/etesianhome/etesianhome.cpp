@@ -4874,11 +4874,13 @@ private:
 		delete gc;
 		iWs.Flush();
 		}
-	// the settings of the Etesian shell app (CenRep E7015A01): key 20 edge gestures (absent = on), key 21 Back by swiping in (0 off, 1 left, 2 right)
+	// the settings of the Etesian shell app (CenRep E7015A01): key 20 edge gestures (absent = on), key 21 Back by swiping in (0 off, 1 left, 2 right),
+	// key 32 the share of the screen in percent a swipe must cross (50, 40, 30, 20)
 	void ReadConfig()
 		{
 		iCfgOn = ETrue;
 		iCfgBack = 0;
+		iCfgFar = 50;
 		CRepository* r = NULL;
 		TRAPD(e, r = CRepository::NewL(TUid::Uid(0xE7015A01)));
 		if (e == KErrNone && r)
@@ -4888,6 +4890,8 @@ private:
 				iCfgOn = v != 0;
 			if (r->Get(21, v) == KErrNone && v >= 0 && v <= 2)
 				iCfgBack = v;
+			if (r->Get(32, v) == KErrNone && v >= 20 && v <= 50)
+				iCfgFar = v;
 			delete r;
 			}
 		}
@@ -5034,7 +5038,7 @@ private:
 			}
 		return 0;
 		}
-	// letting go: commit past half the screen (N9), or on a quick flick (900 dp/s = 143 mm/s) inward once past 8%; moving back towards the edge
+	// letting go: commit past half the screen (N9, or the share the user has chosen), or on a quick flick (900 dp/s = 143 mm/s) inward once past 8%; moving back towards the edge
 	// faster than 300 dp/s (47.7 mm/s) always cancels. A side set as Back (setting) fires Back past 40 dp (6.4 mm) instead of minimising.
 	void Finish(const TPoint& aP)
 		{
@@ -5060,7 +5064,7 @@ private:
 			return;
 			}
 		const TBool fast = perSec > pxPerMm * 143 || iV > pxPerMm * 143;
-		const TBool commit = fast ? in * 100 > span * 8 : in * 100 > span * 50;
+		const TBool commit = fast ? in * 100 > span * 8 : in * 100 > span * iCfgFar;
 		RDebug::Printf("PH: [etesianedges] edge %d inward %d of %d: %s", iEdge, in, span, commit ? "commit" : "spring back");
 		if (!commit)
 			return;
@@ -5242,7 +5246,7 @@ private:
 	TBool iUpPending = EFalse;
 	RWindow iShade;
 	TBool iShadeOn = EFalse, iRowShown = EFalse, iCfgOn = ETrue;
-	TInt iShadeAlpha = -100, iCfgBack = 0, iLastIn = 0, iLastMs = 0, iV = 0;
+	TInt iShadeAlpha = -100, iCfgBack = 0, iCfgFar = 50, iLastIn = 0, iLastMs = 0, iV = 0;
 	TTime iDownTime;
 	TBool iEnabled = EFalse, iPassing = EFalse, iTracking = EFalse, iGesture = EFalse, iDone = EFalse;
 	};
