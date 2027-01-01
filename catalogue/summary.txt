@@ -1,1 +1,1 @@
-Etesian: the N9-inspired look for the Symbian^3 UI: a home screen and its own basic applications, as a second shell
+A second home for Symbian^3: home and lock screen, phone, messages, calendar, clock and feeds, in the look the Nokia N9 started

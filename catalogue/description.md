@@ -1,7 +1,11 @@
-Etesian is the Etesian design language (the N9's look, re-envisioned) as a second shell for the Symbian^3 UI. This is an early release.
+Etesian gives a Symbian^3 phone a second home, in the Etesian design language that started with the look of the Nokia N9.
 
-It installs on top of the standard UI and changes nothing in it. After installing, open the "Etesian shell" app, pick Etesian and restart: you get the Etesian Home with its app grid, Open apps and events pages, a lock screen, and its own phone, contacts, messages, clock, calculator, calendar and feeds apps; the standard applications keep working under it. Pick the standard shell the same way to go back. If Etesian does not start, the phone falls back to the standard shell by itself.
+Home has three pages, and you swipe between them: **Events** with missed calls, whole text messages, the day's appointments, the weather and new stories from the sites you follow; **Applications**, a grid you can sort; and **Open apps**, where every running application is shown as it looks. The lock screen tells what is waiting.
 
-Choosing the shell also switches to the Etesian theme (dark, with its own application icons and the Fira Sans typeface); switching back restores your theme. The theme is built into Phorepoc OS images. Removing the package removes the shell.
+Phone, contacts, messages, calendar, clock, calculator and feeds are its own. All other applications keep running next to them.
+
+**To start it:** open the "Etesian shell" app, pick Etesian and restart. Pick Symbian^3 the same way to go back. If Etesian does not start twice in a row, the phone starts Symbian^3 by itself, and removing the package removes the shell.
+
+The Etesian theme (dark, with its own icons and the Fira Sans typeface) comes with the shell and goes with it; the theme you had before comes back. It is built into Phorepoc OS.
 
 AGPL-3.0-only with additional terms (see NOTICE). The licences are installed in `\resource\etesian\ui\licences\`.
