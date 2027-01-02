@@ -8,6 +8,7 @@
 
 #include "etframe.h"
 #include "etshapes.h"
+#include "ettouch.h"
 
 class MEtSheet
 	{
@@ -78,6 +79,8 @@ public:
 			iTouched = ETrue;
 			iHeld = at;
 			iDownInside = iPanel.Contains(aE.iPosition);
+			if (at != KNone)
+				EtFeelKey();
 			return ETrue;
 		case TPointerEvent::EDrag:
 			if (iHeld == KNone || at == iHeld)

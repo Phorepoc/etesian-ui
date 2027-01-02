@@ -4246,12 +4246,14 @@ public:
 		if (self->iPage == EPageOpen && !self->iDragging && !self->iSwiping && self->iDownHit >= 0)
 			{
 			self->StartEdit();
+			EtFeelLong();
 			self->iHeld = ETrue;		// the finger lifting is not a tap
 			self->DrawNow();
 			}
 		else if (self->iPage == EPageApps && self->iDragApp < 0 && !self->iDragging && !self->iSwiping && self->iDownHit >= 0)
 			{
 			self->iEditApps = ETrue;		// the guide: a long press on the grid starts edit mode; the icon under the finger can be dragged
+			EtFeelLong();
 			self->iDragApp = self->iDownHit < self->RowStart() ? self->iDownHit : -1;
 			self->iDragPos = self->iDownPos;
 			self->iHeld = ETrue;
@@ -4261,6 +4263,7 @@ public:
 		else if (self->iPage == EPageEvents && !self->iEditEv && !self->iDragging && !self->iSwiping)
 			{
 			self->iEditEv = ETrue;			// a cross on every row
+			EtFeelLong();
 			self->iHeld = ETrue;
 			self->DrawNow();
 			}

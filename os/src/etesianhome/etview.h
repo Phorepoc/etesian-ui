@@ -639,6 +639,7 @@ private:
 		if (r == KErrNone && done)
 			{
 			iLongDone = ETrue;
+			EtFeelLong();
 			Hold(-1);
 			DrawNow();
 			}
@@ -700,6 +701,8 @@ private:
 				DrawBand();
 				}
 			iGrabbed = b.Contains(p) && Grab(p);
+			if (!b.Contains(p) && p.iY >= b.iBr.iY)		// a key of the bar
+				EtFeelKey();
 			if (iGrabbed)
 				Grabbed(p);
 			else if (b.Contains(p) && !iCaught)
