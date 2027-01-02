@@ -1290,6 +1290,105 @@ public:
 			}
 		iSheet->Show(TRect(0, iStatusH, iW, iH), iUnit * 256 / 320, *iF[EFSum], *iF[EFTitle]);
 		}
+	// a folder opens or closes in front of the user: the rows under it slide down or back up. The page before and the page after are pictures, put together anew
+	// for each step: what is above the folder's lower edge, as much of the panel as is open by now, and the rows under it
+	void Unfold(TInt aFolder, TInt aSel)
+		{
+		FinishAnimNow();
+		const TInt was = iOpen, scroll = iScroll;
+		const TBool slides = !was != !aFolder && iPage == EPageApps && !iSearching && RollFits();
+		TInt row = FolderRow(), h = FolderHeight();
+		CFbsBitmap* const before = slides ? TakePage() : NULL;
+		OpenFolder(aFolder);
+		iSel = aSel;
+		if (aFolder)
+			{
+			row = FolderRow();
+			h = FolderHeight();
+			}
+		CFbsBitmap* const after = before ? TakePage() : NULL;
+		iFoldBy = aFolder ? iScroll - scroll : scroll - iScroll;
+		iFoldCut = GridTop() + (row + 1) * iCellH - (aFolder ? scroll : iScroll) - Sc(2);		// the tip of the notch is above the edge
+		if (!after || row < 0 || iFoldBy < 0 || iFoldBy > h || iFoldCut > iH - Low())
+			{
+			delete before;
+			delete after;
+			DrawNow();
+			return;
+			}
+		iFold[0] = aFolder ? before : after;
+		iFold[1] = aFolder ? after : before;
+		iFoldH = h;
+		iFoldOpens = aFolder != 0;
+		iFoldAt = 0;
+		iStripOn = ETrue;
+		iFrames = 0;
+		iFrameTicks = 0;
+		iFoldStart = User::NTickCount();
+		iAnimTimer->Cancel();
+		iAnimTimer->Start(TCallBack(FoldTick, this));
+		}
+	// the page of applications as a picture of its own
+	CFbsBitmap* TakePage()
+		{
+		BuildPage(EPageApps);
+		CFbsBitmap* const b = iPg[EPageApps];
+		iPg[EPageApps] = NULL;
+		iPgOk[EPageApps] = EFalse;
+		if (b && b->SizeInPixels() == TSize(iW, iH))
+			return b;
+		delete b;
+		return NULL;
+		}
+	static TInt FoldTick(TAny* aThis)
+		{
+		static_cast<CEtHomeContainer*>(aThis)->FoldStep();
+		return 0;
+		}
+	void FoldStep()
+		{
+		const TReal f = (TReal)(User::NTickCount() - iFoldStart) / 250.0;
+		if (!iFold[0] || f >= 1.0)
+			{
+			EndFold();
+			return;
+			}
+		TReal q = 1.0, e = 3.2;		// as the pages settle
+		Math::Pow(q, 1.0 - f, e);
+		iFoldAt = (TInt)((1.0 - q) * 1000);
+		DrawFrame();
+		}
+	void EndFold()
+		{
+		iAnimTimer->Cancel();
+		LogFrames("folder");
+		DropFold();
+		EndStrip();
+		DrawNow();
+		}
+	void DropFold()
+		{
+		for (TInt i = 0; i < 2; i++)
+			{
+			delete iFold[i];
+			iFold[i] = NULL;
+			}
+		}
+	void DrawFold(CWindowGc& gc) const
+		{
+		const TInt p = iFoldOpens ? iFoldAt : 1000 - iFoldAt, by = iFoldBy * p / 1000, h = iFoldH * p / 1000, y = iFoldCut - by, end = iH - Low();
+		const TRect band(Band());
+		gc.SetClippingRect(TRect(0, band.iTl.iY, iW, end));
+		gc.BitBlt(TPoint(0, band.iTl.iY), iFold[0], TRect(0, band.iTl.iY + by, iW, Min(iFoldCut, end)));
+		if (h)
+			gc.BitBlt(TPoint(0, y), iFold[1], TRect(0, iFoldCut - iFoldBy, iW, Min(end, iFoldCut - iFoldBy + h)));
+		if (y + h < end)
+			gc.BitBlt(TPoint(0, y + h), iFold[0], TRect(0, iFoldCut, iW, end - h + by));
+		gc.SetClippingRect(band);
+		if (end < band.iBr.iY)			// the row at the bottom stays
+			gc.BitBlt(TPoint(0, end), iFold[1], TRect(0, end, iW, band.iBr.iY));
+		gc.CancelClippingRect();
+		}
 	// the panel of the open folder, with a notch that points at it
 	void DrawFolderPanel(CBitmapContext& gc) const
 		{
@@ -1935,6 +2034,7 @@ public:
 	// ---- the strip
 	void FreeStrip()
 		{
+		DropFold();
 		for (TInt i = 0; i < EPageCount; i++)
 			{
 			delete iPg[i];
@@ -2054,6 +2154,11 @@ public:
 		}
 	void DrawStripPages(CWindowGc& gc) const
 		{
+		if (iFold[0])
+			{
+			DrawFold(gc);
+			return;
+			}
 		const TRect band(0, iStatusH, iW, iH - iBottomH);
 		const TInt pages[3] = { PageAt(-1), iPage, PageAt(1) };
 		gc.SetClippingRect(band);
@@ -2247,6 +2352,11 @@ public:
 		}
 	void FinishAnimNow()
 		{
+		if (iFold[0])
+			{
+			EndFold();
+			return;
+			}
 		if (iAnimTimer && iAnimTimer->IsActive())
 			{
 			iAnimTimer->Cancel();
@@ -3497,8 +3607,7 @@ public:
 			LaunchUid(a->iUid);
 			return;
 			}
-		OpenFolder(iOpen == a->iUid.iUid ? 0 : a->iUid.iUid);
-		DrawNow();
+		Unfold(iOpen == a->iUid.iUid ? 0 : a->iUid.iUid, iSel);
 		}
 	// aTell: what the program is to show (CEtView::AskedL)
 	void LaunchUid(TUid uid, const TDesC8& aTell = TPtrC8())
@@ -3971,6 +4080,8 @@ public:
 	// ---- input
 	TKeyResponse OfferKeyEventL(const TKeyEvent& aKey, TEventCode aType)
 		{
+		if (aType == EEventKey && iFold[0])
+			FinishAnimNow();		// what the key does, it does to the page as it will be
 		if (aType == EEventKey && iStripOn && iAnimTimer->IsActive())
 			return EKeyWasConsumed;		// the slide runs to its end first
 		if (iMenu->Visible())		// it covers the page, which must not act on keys behind it
@@ -4073,9 +4184,7 @@ public:
 		if (iPage == EPageApps && iOpen && aKey.iCode == EKeyEscape)
 			{
 			const TInt at = FolderIndex();
-			OpenFolder(0);
-			iSel = at;
-			DrawNow();
+			Unfold(0, at);
 			return EKeyWasConsumed;
 			}
 		if (Items() == 0)
@@ -4476,8 +4585,7 @@ public:
 			}
 		if (hit < 0 && iPage == EPageApps && iOpen)
 			{
-			OpenFolder(0);		// beside everything: it closes
-			DrawNow();
+			Unfold(0, iSel);		// beside everything: it closes
 			}
 		else if (hit < 0 && iDownHit < 0)
 			EmptyTap(aP);
@@ -4643,6 +4751,11 @@ private:
 	// the strip: Events | Applications | Open apps | Widgets are one horizontal surface. While a finger drags (or a settle runs) the page and the two beside it are
 	// pictures (iPg, one per page, window sized) and Draw() lays them side by side at the offset iStripX, wrapping at the ends
 	CFbsBitmap* iPg[EPageCount] = {};
+	// a folder on its way: the page with it closed and open, where the page is cut, how high the panel is, how far the page rolls for it, how far it is (per mille)
+	CFbsBitmap* iFold[2] = {};
+	TInt iFoldCut = 0, iFoldH = 0, iFoldBy = 0, iFoldAt = 0;
+	TUint32 iFoldStart = 0;
+	TBool iFoldOpens = EFalse;
 	TBool iStripOn = EFalse, iPgOk[EPageCount];
 	TInt iBadges = 0;
 	TInt iPages = EPageWidgets;		// how many there are
