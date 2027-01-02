@@ -5,7 +5,7 @@
 <p align="center">
   <img src=".github/readme/lock.png" width="200" alt="The lock screen: the time large and thin, the next appointment, three missed calls and three new messages">
   <img src=".github/readme/home.png" width="200" alt="The home screen: a grid of applications on black">
-  <img src=".github/readme/open.png" width="200" alt="The open applications side by side, each as it looks now: Clock, Feeds, Calendar and Calculator">
+  <img src=".github/readme/open.png" width="200" alt="The open applications side by side, each as it looks now: Clock, Calendar, Contacts and Calculator">
   <img src=".github/readme/events.png" width="200" alt="The Events page: missed calls and whole text messages, the day's appointments below">
 </p>
 
