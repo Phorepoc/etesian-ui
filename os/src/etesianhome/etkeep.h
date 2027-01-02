@@ -33,8 +33,8 @@ public:
 		}
 
 private:
-	// edge gestures, back swipe, squircles, double tap, Widgets, standby, single hand size, badges, row; 29 is the number
-	enum { KFirst = 20, KLast = 28, KNumber = 29, KCount = KLast - KFirst + 1, KSoon = 2000000 };
+	// edge gestures, back swipe, squircles, double tap, Widgets, standby, single hand size, badges, row; 29 is the number; 30 the ground of applications, 31 the kind of banner, 32 the swipe distance
+	enum { KFirst = 20, KLast = 32, KNumber = 29, KCount = KLast - KFirst + 1, KSoon = 2000000 };
 	struct TSettings
 		{
 		TInt iNumber;
@@ -107,7 +107,7 @@ private:
 		for (TInt i = 0; i < KCount; i++)
 			{
 			now.iValue[i] = 0;
-			now.iHas[i] = iStore->Get(KFirst + i, now.iValue[i]) == KErrNone;
+			now.iHas[i] = KFirst + i != KNumber && iStore->Get(KFirst + i, now.iValue[i]) == KErrNone;
 			any = any || now.iHas[i];
 			}
 		const TBool there = Load(file);

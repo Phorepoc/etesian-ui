@@ -1,8 +1,7 @@
 // Copyright The Phorepoc Authors
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// etesianshell.mmp -- "Etesian shell": a small visible application that chooses the UI shell for the next start (Etesian or the stock
-// Symbian^3 one). It works on any image, with or without the Control Panel's UI-shell item.
+// etesianshell.mmp -- the settings of Etesian. They open under the other shell too: that is where Etesian is chosen for the next start.
 #include <platform_paths.hrh>
 
 TARGET			etesianshell.exe
@@ -11,7 +10,7 @@ UID				0x100039CE 0xE7016B52
 
 CAPABILITY		PowerMgmt ReadDeviceData WriteDeviceData NetworkServices LocalServices ReadUserData WriteUserData UserEnvironment SwEvent
 VENDORID		0
-EPOCHEAPSIZE	0x10000 0x200000
+EPOCHEAPSIZE	0x10000 0x1000000
 
 SOURCEPATH		.
 SOURCE			etesianshell.cpp
@@ -31,6 +30,6 @@ OS_LAYER_SYSTEMINCLUDE
 MW_LAYER_SYSTEMINCLUDE
 
 LIBRARY			euser.lib apparc.lib cone.lib eikcore.lib eikcoctl.lib avkon.lib centralrepository.lib starterclient.lib aknskins.lib aknskinsrv.lib
-LIBRARY			efsrv.lib bafl.lib fbscli.lib gdi.lib ws32.lib bitgdi.lib
+LIBRARY			efsrv.lib bafl.lib fbscli.lib gdi.lib ws32.lib bitgdi.lib apgrfx.lib estor.lib etext.lib form.lib uiklaf.lib fepbase.lib
 
 EPOCSTACKSIZE	0x8000
