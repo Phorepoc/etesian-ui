@@ -300,9 +300,12 @@ public:
 	virtual void NewEvent(CEtEvent::TKind aKind, TInt aId, const TDesC& aTitle, const TDesC& aText, TInt aIcon) = 0;
 	virtual void FaceCome() = 0;					// a person's picture is there now
 	virtual void MusicChanged() = 0;
+	virtual TBool ComeBeside(TInt aGroup) = 0;		// it stands beside the display, in front of the home screen, and waits for StartIn
+	virtual TBool StartIn(TInt aGroup) = 0;			// it slides in; EFalse: it is gone
 	virtual TBool BringIn(TInt aGroup) = 0;			// an open application slides in over the home screen; EFalse: it cannot, and nothing has happened
 	virtual void Await(TUid aUid) = 0;				// this program has been started: it slides in when it is ready
 	virtual TBool Moving() const = 0;
+	virtual TBool Awaiting() const = 0;				// a program is starting, or a finger is on an edge: nothing that takes long now
 	};
 
 class CEtHomeContainer : public CCoeControl, public MEtSignalObserver, private MPheLiveViewObserver, private MEtStatusMenu, private MEtEventsOwner, private MEtBook, private MEtFaces, private MEtWidgetsOwner, private MEtSheet, private MEikEdwinObserver, private MEtNews, private MEtStoryWatch, private MEtWeather, private MEtCallBar, private MEtRolled, private MApaAppListServObserver
@@ -682,7 +685,7 @@ public:
 	static TInt IconTick(TAny* aThis) { ((CEtHomeContainer*)aThis)->IconsStep(); return 1; }
 	void IconsStep()
 		{
-		if (iFinger || iGlide.On() || iStripOn)
+		if (iFinger || iGlide.On() || iStripOn || iSinkWg || (iStatusAct && (iStatusAct->Moving() || iStatusAct->Awaiting())))
 			return;									// again at the next tick
 		const TInt r = NextIcons(40);
 		if (r & EIconMore)
@@ -2094,6 +2097,11 @@ public:
 		CEtHomeContainer* self = static_cast<CEtHomeContainer*>(aThis);
 		if (self->iStripOn || self->iAnimTimer->IsActive())
 			return EFalse;
+		if (self->iSinkWg || (self->iStatusAct && (self->iStatusAct->Moving() || self->iStatusAct->Awaiting())))
+			{
+			self->iPgLate = ETrue;			// a page takes longer than several frames: Rested() goes on
+			return EFalse;
+			}
 		const TInt order[3] = { self->iPage, self->PageAt(1), self->PageAt(-1) };
 		for (TInt k = 0; k < 3; k++)
 			if (!self->iPgOk[order[k]])
@@ -2102,6 +2110,15 @@ public:
 				return ETrue;
 				}
 		return EFalse;
+		}
+	// an application has come or gone: what was put off
+	void Rested()
+		{
+		if (!iPgLate)
+			return;
+		iPgLate = EFalse;
+		if (iIdle && !iIdle->IsActive())
+			iIdle->Start(TCallBack(IdleBuild, this));
 		}
 	// one page as a picture of the whole window: the background, then the page as Draw() would draw it (the status bar and the bottom band are
 	// drawn over the strip by Draw(), they do not move)
@@ -2626,6 +2643,8 @@ public:
 			}
 		else if (aOn && iCallBar)
 			Window().Invalidate(TRect(0, 0, iW, iStatusH));		// a call may have begun or ended meanwhile
+		if (aOn && iStatusAct && !iStatusAct->Moving())
+			Rested();
 		SyncLive();
 		}
 	void SyncLive()
@@ -2732,6 +2751,8 @@ public:
 		}
 	void RefreshOpen()
 		{
+		if (iSinkWg)
+			return;							// (BehindEnd does it)
 		RWsSession& ws = iEikonEnv->WsSession();
 		const TInt ownWg = iCoeEnv->RootWin().Identifier();
 		TRAPD(e, DoRefreshOpenL(ws, ownWg));
@@ -2978,6 +2999,7 @@ public:
 			{
 			iSinkWg = iCards[aIndex]->iWgId;
 			iSink = 1024;
+			iBeside = iStatusAct->ComeBeside(iSinkWg);
 			iSinkSince = User::NTickCount();
 			iSinkTimer->Start(TCallBack(SinkTick, this));
 			}
@@ -4110,8 +4132,12 @@ public:
 	void BehindEnd()
 		{
 		iBehind = EFalse;
-		iSinkWg = 0;
 		FreeFar();
+		if (iSinkWg)
+			{
+			iSinkWg = 0;
+			RefreshOpen();
+			}
 		DrawNow();
 		}
 	void FreeFar()
@@ -4191,15 +4217,32 @@ public:
 		}
 	void RingStep()
 		{
-		if (!iRingOn || iBehind || iStripOn || iRolling || iPage != EPageApps)
-			return;
+		if (iRingOn && !iBehind && !iStripOn && !iRolling && iPage == EPageApps)
+			DrawPart(iRing);
+		}
+	void DrawPart(const TRect& aR)
+		{
 		ActivateGc();
-		Window().Invalidate(iRing);
-		Window().BeginRedraw(iRing);
-		Draw(iRing);
+		Window().Invalidate(aR);
+		Window().BeginRedraw(aR);
+		Draw(aR);
 		Window().EndRedraw();
 		DeactivateGc();
 		iEikonEnv->WsSession().Flush();
+		}
+	// the cell of the card that vanishes; the whole page when it is not there any more
+	TRect SinkCell() const
+		{
+		for (TInt i = 0; i < iCards.Count(); i++)
+			if (iCards[i]->iWgId == iSinkWg)
+				{
+				TRect r(CellRect(i));
+				r.Grow(1, 1);
+				r.Intersection(Rect());
+				if (!r.IsEmpty())
+					return r;
+				}
+		return Rect();
 		}
 	static TInt SinkTick(TAny* aThis)
 		{
@@ -4209,17 +4252,19 @@ public:
 			{
 			const TInt f = ms * 1024 / 110;				// Accelerate(1.5): the cube of the time
 			self->iSink = 1024 - (TInt)((TInt64)f * f * f >> 20);
-			self->DrawNow();
+			self->DrawPart(self->SinkCell());
 			return 0;
 			}
 		self->iSinkTimer->Cancel();
 		self->iSink = 0;
-		self->DrawNow();
+		self->DrawPart(self->SinkCell());
 		const TInt wg = self->iSinkWg;
-		if (!self->iStatusAct->BringIn(wg))
+		if (!self->iBeside || !self->iStatusAct->StartIn(wg))
 			{
 			self->iSinkWg = 0;
 			self->ToFront(wg);
+			self->RefreshOpen();
+			self->DrawNow();
 			}
 		return 0;
 		}
@@ -5195,6 +5240,7 @@ private:
 	CFbsBitmap* iNear[2] = { NULL, NULL };
 	TInt iNearAt = 0;
 	CEtFrames* iSinkTimer = NULL;
+	TBool iBeside = EFalse;				// its application stands beside the display
 	TInt iSinkWg = 0, iSink = 0;		// the card that is sucked away, 1024 .. 0
 	TUint iSinkSince = 0, iRingSince = 0;
 	TBool iRingOn = EFalse;
@@ -5222,6 +5268,7 @@ private:
 	TInt iBadges = 0;
 	TInt iPages = EPageWidgets;		// how many there are
 	CIdle* iIdle = NULL;
+	TBool iPgLate = EFalse;
 	TInt iStripX = 0, iAnimFrom = 0, iAnimTo = 0, iAnimDur = 1, iAnimPage = -100;
 	TInt64 iAnimStart = 0;
 	CEtFrames* iAnimTimer = NULL;
@@ -5307,6 +5354,7 @@ public:
 	~CEtEdges()
 		{
 		Cancel();
+		delete iCfg;
 		delete iTimer;
 		iPoints.Close();
 		for (TInt i = 0; i < ECount; i++)
@@ -5463,9 +5511,14 @@ private:
 		iCfgFar = 50;
 		for (TInt i = 0; i < TEtDeck::ESides; i++)
 			iCfgDoes[i] = TEtDeck::EAsN9;
-		CRepository* r = NULL;
-		TRAPD(e, r = CRepository::NewL(TUid::Uid(0xE7015A01)));
-		if (e == KErrNone && r)
+		if (!iCfg)
+			{
+			TRAPD(e, iCfg = CRepository::NewL(TUid::Uid(0xE7015A01)));
+			if (e != KErrNone)
+				iCfg = NULL;
+			}
+		CRepository* const r = iCfg;			// stays open: opening it takes longer than a frame
+		if (r)
 			{
 			TInt v = 1;
 			if (r->Get(20, v) == KErrNone)
@@ -5474,7 +5527,6 @@ private:
 				iCfgDoes[i] = TEtDeck::Does(*r, i);			// the sides are numbered as the strips are
 			if (r->Get(32, v) == KErrNone && v >= 20 && v <= 50)
 				iCfgFar = v;
-			delete r;
 			}
 		}
 	void Apply()
@@ -5565,6 +5617,9 @@ private:
 						{
 						iGesture = ETrue;
 						const TInt does = iCfgDoes[iEdge];
+						const TInt ms = ElapsedMs();
+						if (ms > 400)
+							RDebug::Printf("PH: [etesianhome] a swipe is seen %d ms after the touch", ms);
 						iTaken = (does == TEtDeck::EAsN9 || does == TEtDeck::EEvents || does == TEtDeck::EApps || does == TEtDeck::EPrevious) && iAct.EdgeTake(iEdge, does);
 						}
 					else if (ac > 2 * iSlop)
@@ -5754,7 +5809,19 @@ public:
 		iShadeOn = ETrue;
 		DrawShade(a, EFalse, TPoint(0, aFar));
 		}
+	// the application that is uncovered comes out of the dark, as the home screen does (a window that only moves shows nothing of it until something
+	// is drawn: each step draws the shade)
+	void Over(const TRect& aSeen, TInt aShare)
+		{
+		const TPoint at(aSeen.iTl.iX > 0 ? aSeen.iTl.iX : aSeen.iBr.iX - iScreen.iWidth, aSeen.iTl.iY > 0 ? aSeen.iTl.iY : aSeen.iBr.iY - iScreen.iHeight);
+		iShadeAlpha = 191 * (1024 - aShare) / 1024;
+		if (!iShadeOn)
+			iShade.SetVisible(ETrue);
+		iShadeOn = ETrue;
+		DrawShade(iShadeAlpha, EFalse, at);
+		}
 	void Unfollow() { if (!iRowShown) HideShade(); }
+	TBool Tracking() const { return iTracking; }
 private:
 	// a closing app darkens the further it is pulled down: 0.7 black at the bottom of the screen
 	void Darken(TInt aInward)
@@ -5873,6 +5940,7 @@ private:
 	TBool iUpPending = EFalse;
 	RWindow iShade;
 	TBool iShadeOn = EFalse, iRowShown = EFalse, iCfgOn = ETrue;
+	CRepository* iCfg = NULL;
 	TInt iShadeAlpha = -100, iCfgDoes[TEtDeck::ESides] = {}, iCfgFar = 50, iLastIn = 0, iLastMs = 0, iV = 0;
 	TTime iDownTime;
 	TBool iEnabled = EFalse, iPassing = EFalse, iTracking = EFalse, iGesture = EFalse, iDone = EFalse;
@@ -6901,8 +6969,11 @@ public:
 			}
 		if (aEdge < 0 || aEdge > CEtEdges::ETop || !Take(ways[aEdge], aEdge == CEtEdges::ETop && aDoes == TEtDeck::EAsN9 ? EThenClose : EThenHome))
 			return EFalse;
+		const TUint was = User::NTickCount();
 		iView->CaptureForeground();			// for its card, while it is still whole
+		const TUint card = User::NTickCount();
 		iView->SetPage(aDoes == TEtDeck::EEvents ? EPageEvents : aDoes == TEtDeck::EApps ? EPageApps : EPageOpen);
+		RDebug::Printf("PH: [etesianhome] an application follows the finger: its card took %d ms, the page behind %d ms", (TInt)(card - was), (TInt)(User::NTickCount() - card));
 		return ETrue;
 		}
 	void EdgeTo(TInt aFar) { if (iMove) iMove->To(aFar); }
@@ -6917,6 +6988,8 @@ public:
 		{
 		if (iEdges && iAfter == EThenClose)
 			iEdges->Follow(aSeen.iBr.iY, aShare);
+		if (iEdges && iAfter == EThenPrevious)
+			iEdges->Over(aSeen, aShare);
 		}
 	void BehindEnd()
 		{
@@ -6924,6 +6997,17 @@ public:
 			iEdges->Unfollow();
 		if (iView)
 			iView->BehindEnd();
+		Rested();
+		}
+	void Rested()
+		{
+		if (iStripsLate && iEdges)
+			{
+			iStripsLate = EFalse;
+			iEdges->SetEnabled(!iHomeFront);
+			}
+		if (iView)
+			iView->Rested();
 		}
 	void Moved(TInt aWhat)
 		{
@@ -6957,8 +7041,19 @@ public:
 			ToHome(EFalse);
 		}
 	TInt iLockHome = 0;					// what lies under the lock screen: 1 home, -1 an application, 0 not looked yet
+	enum { KLockAside = 6 };
+	TInt iLockGroups[KLockAside] = {}, iLockAside = 0;		// window groups of the system's lock, put beside the display meanwhile
+	TBool iHomeFront = ETrue, iStripsLate = EFalse;
 	TBool Moving() const { return iMove && iMove->On(); }
-	TBool BringIn(TInt aGroup)
+	TBool BringIn(TInt aGroup) { return ComeBeside(aGroup) && StartIn(aGroup); }
+	TBool StartIn(TInt aGroup)
+		{
+		if (!iMove || iMove->Group() != aGroup)
+			return EFalse;
+		iMove->Start();
+		return ETrue;
+		}
+	TBool ComeBeside(TInt aGroup)
 		{
 		RWsSession& ws = iEikonEnv->WsSession();
 		if (!iMove || !iView || ws.GetFocusWindowGroup() != HomeGroup() || !iMove->ComeIn(aGroup, ScreenNow(), iView->Size()))
@@ -6966,9 +7061,9 @@ public:
 		TApaTask t(ws);
 		t.SetWgId(aGroup);
 		t.BringToForeground();
-		iMove->Start();
 		return ETrue;
 		}
+	TBool Awaiting() const { return (iWait && iWait->IsActive()) || (iEdges && iEdges->Tracking()); }
 	void Await(TUid aUid)
 		{
 		if (!iMove || !iWait || ScreenNow() != iView->Size())
@@ -6987,6 +7082,8 @@ public:
 		iWait->Cancel();
 		iAwaited = 0;
 		iView->Ring(EFalse);
+		if (!Moving())
+			Rested();
 		}
 	static TInt WaitTick(TAny* aThis)
 		{
@@ -7146,9 +7243,36 @@ public:
 			{
 			RWsSession& ws = iEikonEnv->WsSession();
 			CArrayFixFlat<TInt>* const ids = new CArrayFixFlat<TInt>(8);
-			const TInt r = ids ? ws.WindowGroupList(0, ids) : KErrNoMemory;
-			iLockHome = r == KErrNone && ids->Count() && (*ids)[0] == HomeGroup() ? 1 : -1;
-			RDebug::Printf("PH: [etesianlock] behind the layer: %d (front %d, home %d)", iLockHome, r == KErrNone && ids->Count() ? (*ids)[0] : r, HomeGroup());
+			const TInt r = ids ? ws.WindowGroupList(ids) : KErrNoMemory;			// from the front, all priorities
+			const TSize s = ScreenNow();
+			iLockHome = -1;
+			iLockAside = 0;
+			for (TInt i = 0; r == KErrNone && i < ids->Count(); i++)
+				{
+				const TInt wg = (*ids)[i], priority = ws.GetWindowGroupOrdinalPriority(wg);
+				if (priority < 0)
+					break;
+				TUid uid = KNullUid;
+				CApaWindowGroupName* n = NULL;
+				TRAPD(e, n = CApaWindowGroupName::NewL(ws, wg));
+				if (e == KErrNone)
+					uid = n->AppUid();
+				delete n;
+				// the key guard, the screensaver, the cover and the lock program draw black over everything: they go aside while the layer
+				// moves. The windows of this program have no uid in their names
+				if (uid.iUid && (uid.iUid == 0x10283322 || (priority > ECoeWinPriorityAlwaysAtFront && priority < 20000)))
+					{
+					if (iLockAside < KLockAside && PheWgPlace::Place(ws, wg, TRect(TPoint(s.iWidth, 0), s)) == KErrNone)
+						iLockGroups[iLockAside++] = wg;
+					continue;
+					}
+				if (priority)
+					continue;
+				if (wg == HomeGroup())
+					iLockHome = 1;
+				RDebug::Printf("PH: [etesianlock] behind the layer: %d %08x, %d windows aside", iLockHome, uid.iUid, iLockAside);
+				break;
+				}
 			delete ids;
 			}
 		if (iLockHome > 0)
@@ -7159,6 +7283,8 @@ public:
 		if (iLockHome > 0 && iView)
 			iView->BehindEnd();
 		iLockHome = 0;
+		while (iLockAside > 0)
+			PheWgPlace::Reset(iEikonEnv->WsSession(), iLockGroups[--iLockAside]);
 		}
 	CEtWeather* LockWeather() { return iView ? iView->Weather() : NULL; }
 	void MusicChanged() { if (iLock && iLock->Shown()) iLock->Renew(); }
@@ -7192,7 +7318,13 @@ public:
 		if (aForeground)
 			NoSoftNotes();
 		if (iEdges)
-			iEdges->SetEnabled(!aForeground);		// strips in front of the applications only while Home is behind them
+			{
+			iHomeFront = aForeground;
+			if (aForeground || !(Moving() || (iWait && iWait->IsActive())))
+				iEdges->SetEnabled(!aForeground);		// strips in front of the applications only while Home is behind them
+			else
+				iStripsLate = ETrue;				// an application slides in: when it is there
+			}
 		}
 	void HandleWsEventL(const TWsEvent& aEvent, CCoeControl* aDestination)
 		{
