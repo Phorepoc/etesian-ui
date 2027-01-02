@@ -31,6 +31,7 @@
 #include <cntfldst.h>
 #include <centralrepository.h>
 #include <apgcli.h>
+#include <apgwgnam.h>
 #include <w32std.h>
 #include <starterclient.h>
 #include "../phedevmenu/pheshelltheme.h"
@@ -617,6 +618,46 @@ static void SetL(const TDesC& aArg)
 	RDebug::Printf("PH: [eteventstest] setting %d is %d", key, value);
 	}
 
+// "front WAIT SECONDS [window]": after WAIT seconds an empty window group takes the focus, as a program does that is built in the background.
+// With a third number the group has a window of the size of the screen that is set up and never drawn: such a program a moment later.
+static void FrontL(const TDesC& aArg)
+	{
+	TInt wait = 0, stay = 0;
+	TLex l(aArg);
+	l.SkipSpace();
+	User::LeaveIfError(l.Val(wait));
+	l.SkipSpace();
+	User::LeaveIfError(l.Val(stay));
+	User::After(wait * 1000000);
+	RWsSession ws;
+	User::LeaveIfError(ws.Connect());
+	CleanupClosePushL(ws);
+	RWindowGroup group(ws);
+	User::LeaveIfError(group.Construct(1, ETrue));
+	CApaWindowGroupName* const name = CApaWindowGroupName::NewLC(ws);
+	name->SetAppUid(TUid::Uid(0x100059B5));
+	User::LeaveIfError(name->SetWindowGroupName(group));
+	CleanupStack::PopAndDestroy(name);
+	RWindow window(ws);
+	l.SkipSpace();
+	const TBool withWindow = !l.Eos();
+	if (withWindow)
+		{
+		User::LeaveIfError(window.Construct(group, 2));
+		window.SetExtent(TPoint(), TSize(4096, 4096));
+		window.Activate();
+		}
+	group.SetOrdinalPosition(0);
+	ws.Flush();
+	RDebug::Printf("PH: [eteventstest] window group %d is in front, window %d", group.Identifier(), withWindow);
+	User::After(stay * 1000000);
+	if (withWindow)
+		window.Close();
+	group.Close();
+	CleanupStack::PopAndDestroy(&ws);
+	RDebug::Printf("PH: [eteventstest] the window group is gone");
+	}
+
 static void MainL()
 	{
 	CActiveScheduler* const as = new (ELeave) CActiveScheduler;
@@ -644,6 +685,14 @@ static void MainL()
 		TRAPD(r, SetL(arg.Mid(4)));
 		if (r != KErrNone)
 			RDebug::Printf("PH: [eteventstest] setting: %d", r);
+		CleanupStack::PopAndDestroy(2, as);
+		return;
+		}
+	if (arg.FindF(_L("front ")) == 0)
+		{
+		TRAPD(r, FrontL(arg.Mid(6)));
+		if (r != KErrNone)
+			RDebug::Printf("PH: [eteventstest] front: %d", r);
 		CleanupStack::PopAndDestroy(2, as);
 		return;
 		}

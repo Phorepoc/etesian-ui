@@ -2501,8 +2501,8 @@ public:
 	void LaunchRow(TInt aIndex) { if (aIndex >= 0 && RowApp(aIndex)) LaunchUid(RowApp(aIndex)->iUid); }
 	void CaptureForeground()
 		{
-		RWsSession& ws = CEikonEnv::Static()->WsSession();
-		const TInt fg = ws.GetFocusWindowGroup();
+		TInt place;
+		const TInt fg = SeenGroup(place);
 		if (fg <= 0 || fg == iCoeEnv->RootWin().Identifier())
 			return;
 		if (iStatusAct && iStatusAct->Locked())
@@ -2749,6 +2749,46 @@ public:
 				}
 		return EFalse;
 		}
+	// 1: something of a window group can be seen, 0: nothing (no window, or covered), -1: the window server is too old to tell
+	class TShows : public PheWgPlace
+		{
+		struct TAnswer { TSize iScreen; TBool iAnySize; TInt iShows; };		// (an older header does not know the last one)
+	public:
+		static TInt Ask(RWsSession& aWs, TInt aGroup)
+			{
+			TAnswer answer;
+			answer.iShows = -1;
+			TPckg<TAnswer> to(answer);
+			aWs.Flush();
+			const TInt r = static_cast<TShows&>(aWs).SendReceive(EPheWgPlaceInfo, TIpcArgs(aGroup, &to));
+			return r == KErrNone ? answer.iShows : -1;
+			}
+		};
+	// the window group of the application that is seen: a program that starts in the background is in front for a moment while it is built, and has
+	// nothing to show. aPlace: how many groups lie before it
+	TInt SeenGroup(TInt& aPlace) const
+		{
+		aPlace = 0;
+		RWsSession& ws = CEikonEnv::Static()->WsSession();
+		const TInt focus = ws.GetFocusWindowGroup();
+		if (focus == iCoeEnv->RootWin().Identifier() || TShows::Ask(ws, focus))
+			return focus;
+		TInt seen = focus;
+		RArray<RWsSession::TWindowGroupChainInfo> groups;
+		ws.WindowGroupList(0, &groups);
+		TBool behind = EFalse;
+		for (TInt i = 0; i < groups.Count() && seen == focus; i++)
+			if (behind && TShows::Ask(ws, groups[i].iId) == 1)
+				{
+				seen = groups[i].iId;
+				aPlace = i;
+				}
+			else if (groups[i].iId == focus)
+				behind = ETrue;
+		groups.Close();
+		RDebug::Printf("PH: [etesianhome] window group %d has the focus and shows nothing: %d is meant", focus, seen);
+		return seen;
+		}
 	void RefreshOpen()
 		{
 		if (iSinkWg)
@@ -2973,7 +3013,8 @@ public:
 	void PreviousApp()
 		{
 		CaptureForeground();
-		const TInt front = iEikonEnv->WsSession().GetFocusWindowGroup();
+		TInt place;
+		const TInt front = SeenGroup(place);
 		RefreshOpen();
 		for (TInt i = 0; i < iCards.Count(); i++)
 			if (iCards[i]->iWgId != front)
@@ -6920,19 +6961,20 @@ public:
 		if (!iMove || !iView)
 			return EFalse;
 		RWsSession& ws = iEikonEnv->WsSession();
-		const TInt front = ws.GetFocusWindowGroup();
+		TInt place;
+		const TInt front = iView->SeenGroup(place);
 		CApaWindowGroupName* n = NULL;
 		TRAPD(e, n = CApaWindowGroupName::NewL(ws, front));
-		const TBool no = e != KErrNone || n->IsSystem();
+		const TBool no = e != KErrNone || front == HomeGroup() || n->IsSystem();
 		delete n;
 		if (no || !iMove->Grab(front, aWay, ScreenNow(), iView->Size()))
 			return EFalse;
 		StopWaiting();
 		iAfter = aAfter;
 		if (aAfter == EThenPrevious)
-			ws.SetWindowGroupOrdinalPosition(iPrevious, 1);
+			ws.SetWindowGroupOrdinalPosition(iPrevious, place + 1);
 		else
-			iCoeEnv->RootWin().SetOrdinalPosition(1);
+			iCoeEnv->RootWin().SetOrdinalPosition(place + 1);
 		return ETrue;
 		}
 	// an Etesian application whose first page is left (ettell.h)
@@ -6964,7 +7006,8 @@ public:
 		static const CEtMove::TWay ways[] = { CEtMove::EToRight, CEtMove::EToLeft, CEtMove::EToTop, CEtMove::EToBottom };		// CEtEdges: left, right, bottom, top
 		if (aEdge >= 0 && aEdge <= CEtEdges::ETop && aDoes == TEtDeck::EPrevious)
 			{
-			iPrevious = iView ? iView->PreviousGroup(iEikonEnv->WsSession().GetFocusWindowGroup()) : 0;
+			TInt place;
+			iPrevious = iView ? iView->PreviousGroup(iView->SeenGroup(place)) : 0;
 			if (!iPrevious || !Take(ways[aEdge], EThenPrevious))
 				return EFalse;
 			iView->CaptureForeground();
