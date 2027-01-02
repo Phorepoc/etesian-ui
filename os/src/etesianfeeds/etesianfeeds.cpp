@@ -7,17 +7,17 @@
 //   * a story: title, feed and time, the text the feed gives or the readable version of its page (etreadable.h); keys for this, the page in the browser and the star;
 //   * a new feed: an address is typed, that of a feed or of a site that names one, or words to look for in a public list (etfind.h);
 //   * lists of feeds from other readers and for them (etlists.h): those among the downloads stand on the page for a new feed, a long press on "All stories" writes one.
+//   * the account of a server that keeps the feeds (etsync.h): opened from the settings of the Etesian shell, "account" as the text for the program.
 // Started with "-fetch" (etnews.h) it has no window: it fetches what is new for the Events page and ends.
 // Data: etstories.h, and etnews.h for the Events page.
-#include <apacmdln.h>
-#include <apgcli.h>
-#include <apgtask.h>
+#include <eikseced.h>
 #include <schemehandler.h>
 #include <utf.h>
 #include "etfind.h"
 #include "etlists.h"
 #include "etreadable.h"
 #include "etstories.h"
+#include "../etesianhome/ettell.h"
 #include "../etesianhome/etview.h"
 
 // the Events page wants news while the program is open
@@ -60,9 +60,9 @@ class CEtFeedsView : public CEtView, public MEtStories, public MEtReadable, publ
 	{
 public:
 	enum { KUid = 0xE7016B5D };
-	enum TPage { EList, EStory, EFeeds, EAdd, EName };
+	enum TPage { EList, EStory, EFeeds, EAdd, EName, EAccount, ESignIn };
 	enum { EAll = 0, EStarred = -1 };			// instead of a feed
-	enum TSheet { ESheetStory = 1, ESheetFeed, ESheetRemove, ESheetAll };
+	enum TSheet { ESheetStory = 1, ESheetFeed, ESheetRemove, ESheetAll, ESheetEvery, ESheetLeave, ESheetSignOut };
 
 	~CEtFeedsView()
 		{
@@ -107,6 +107,14 @@ public:
 			iListAt = 0;
 			return;
 			}
+		if (aText == KEtFeedsAccount)
+			{
+			if (iAdding)
+				iStories->Stop();
+			iAdding = EFalse;
+			Go(EAccount);
+			return;
+			}
 		if (!EtFeed::TParser::IsWeb((const char*)aText.Ptr(), aText.Length()))
 			return;
 		iTyped.Copy(aText.Left(iTyped.MaxLength()));
@@ -119,7 +127,10 @@ public:
 		if (aFront)
 			iStories->Refresh(CEtStories::EAlone);
 		else
+			{
 			iStories->Save();
+			iStories->Tell();
+			}
 		}
 
 private:
@@ -135,7 +146,7 @@ private:
 	TInt RowH() const { return iPage == EList ? Sc(76) : Sc(58); }
 	TRect Band() const { return TRect(0, FieldWanted() ? iHeadH + Sc(48) : iHeadH, iW, iH - iToolH); }
 	void LaidOut() { if (iStories) MakePage(); }
-	TInt Rows() const { return iPage == EList ? iRows.Count() : iPage == EFeeds && iStories && iStories->Feeds() ? Extra() + iStories->Feeds() : iPage == EAdd && ShowsFound() ? iFind->Count() : ShowsLists() ? iLists->Count() : 0; }
+	TInt Rows() const { return iPage == EList ? iRows.Count() : iPage == EFeeds && iStories && iStories->Feeds() ? Extra() + iStories->Feeds() : iPage == EAdd && ShowsFound() ? iFind->Count() : ShowsLists() ? iLists->Count() : iPage == EAccount && iStories ? AccountRows() : 0; }
 	TBool ShowsLists() const { return iPage == EAdd && iLists && iLists->Count() && !iTyped.Length() && !iAdding && iAddError == KErrNone && !iFind->Loading(); }
 	// what is typed for a new feed: words, no address
 	TBool Words() const { return iTyped.Length() && (iTyped.Locate(' ') >= 0 || (iTyped.Locate('.') < 0 && iTyped.Locate(':') < 0)); }
@@ -145,7 +156,7 @@ private:
 	TInt Extra() const { return iStories->Stars() ? 2 : 1; }			// the rows above the feeds: all stories, those with a star
 	TInt PageHeight() const { return iPage == EStory ? iStoryH : Rows() ? Rows() * RowH() + Sc(8) : 0; }
 	TRect RowRect(TInt aRow) const { const TInt y = Band().iTl.iY + aRow * RowH() - iScroll; return TRect(0, y, iW, y + RowH()); }
-	TBool FieldWanted() const { return iPage == EAdd || iPage == EName || (iPage == EList && iSearching); }
+	TBool FieldWanted() const { return iPage == EAdd || iPage == EName || iPage == ESignIn || (iPage == EList && iSearching); }
 	TInt FieldEnd() const { return iPage == EList ? SearchEnd().Width() : Sc(14); }
 	TRect FieldBox() const { return SearchRect(); }
 
@@ -182,8 +193,208 @@ private:
 		iSearching = EFalse;
 		Go(EList);
 		}
+	// ---- the account -------------------------------------------------------------------------------------------------------------------------------------------
+	enum { EServer, EUser, EPassword };
+	TInt AccountRows() const { return iStories->Account().service ? (iStories->Hidden() ? 3 : 2) : EtFeed::EServices - 1; }
+	static TPtrC8 Bytes(const char* s) { return TPtrC8((const TUint8*)s); }
+	static TInt LastStep(TInt aService) { return aService == EtFeed::ECloud ? EServer : EPassword; }
+	void SignInL(TInt aService)
+		{
+		iNewAccount = EtFeed::TAccount();
+		iNewAccount.service = aService;
+		StepL(EServer);
+		}
+	void StepL(TInt aStep)
+		{
+		iStep = aStep;
+		iSignError = KErrNone;
+		Go(ESignIn);
+		const char* const text = aStep == EServer ? iNewAccount.server.s : aStep == EUser ? iNewAccount.user.s : iNewAccount.password.s;
+		TBuf<300> t;
+		CnvUtfConverter::ConvertToUnicodeFromUtf8(t, Bytes(text));
+		if (aStep == EPassword)
+			SecretFieldL(t, 60);
+		else
+			OpenFieldL(t, aStep == EServer ? 200 : 60, EAknEditorLowerCase);
+		t.FillZ();
+		DrawNow();
+		}
+	// the system's editor for passwords: stars, the last letter visible for a moment
+	void SecretFieldL(const TDesC& aText, TInt aLimit)
+		{
+		CEikSecretEditor* const f = new (ELeave) CEikSecretEditor;
+		CleanupStack::PushL(f);
+		f->SetContainerWindowL(*this);
+		f->SetBorder(TGulBorder::ENone);
+		f->SetMaxLength(aLimit);
+		f->OverrideColorL(EColorControlText, EtRgb(iInk.text));
+		f->OverrideColorL(EColorControlBackground, EtRgb(iInk.field));
+		f->AknSetFont(*iF[EFBody]);
+		CleanupStack::Pop(f);
+		OtherFieldL(f);
+		if (aText.Length())
+			f->SetText(aText);
+		}
+	template <int N> static TBool Keep(const TDesC& aText, EtFeed::TText<N>& aTo)
+		{
+		TBuf8<N> t;
+		if (CnvUtfConverter::ConvertFromUnicodeToUtf8(t, aText) != KErrNone)
+			return EFalse;
+		t.ZeroTerminate();
+		aTo.Clear();
+		EtFeed::TSync::Put(aTo, (const char*)t.Ptr());
+		return !aTo.full;
+		}
+	void StepOnL()
+		{
+		if (iSigning || !Input())
+			return;
+		TBuf<300> t;
+		if (iOther)
+			static_cast<CEikSecretEditor*>(iOther)->GetText(t);
+		else
+			iField->GetText(t);
+		if (iStep != EPassword)
+			t.Trim();
+		if (!t.Length())
+			return;
+		if (!(iStep == EServer ? Keep(t, iNewAccount.server) : iStep == EUser ? Keep(t, iNewAccount.user) : Keep(t, iNewAccount.password)))
+			{
+			iSignError = EtFeed::ETooLong;
+			DrawNow();
+			return;
+			}
+		if (iStep < LastStep(iNewAccount.service))
+			{
+			StepL(iStep + 1);
+			return;
+			}
+		TRAPD(r, iStories->SignInL(iNewAccount));
+		iSigning = r == KErrNone;
+		iSignError = r;
+		DrawNow();
+		}
+	void AccountSaid(TInt aError)
+		{
+		if (iPage == ESignIn && iSigning)
+			{
+			iSigning = EFalse;
+			iSignError = aError;
+			if (aError == KErrNone)
+				{
+				iNewAccount = EtFeed::TAccount();
+				Go(EAccount);
+				return;
+				}
+			}
+		else if (aError != KErrNone)
+			ErrorText(aError, iStories->Account().service, iNote);
+		StoriesChanged();
+		}
+	static void ErrorText(TInt aError, TInt aService, TDes& aTo)
+		{
+		TBuf<24> name;
+		name.Copy(Bytes(EtFeed::TSync::Name(aService)));
+		switch (aError)
+			{
+		case EtFeed::EWrongPassword: aTo = _L("Wrong user name or password"); break;
+		case EtFeed::EInterfaceOff: aTo = _L("Its settings do not allow this (API)"); break;
+		case EtFeed::ENotSuchServer: aTo.Format(_L("No %S at this address"), &name); break;
+		case EtFeed::EServerFault: aTo = _L("The server reports a fault"); break;
+		case EtFeed::ETooLong: aTo = _L("This is too long"); break;
+		case EtFeed::ERefused: aTo = _L("The server refuses it"); break;
+		default: aTo = aError <= -7400 && aError > -7600 ? _L("The server's certificate is not accepted") : _L("The server does not answer"); break;
+			}
+		}
+	void DrawAccount(CBitmapContext& aGc, const TRect& aStrip) const
+		{
+		static const TInt KColours[EtFeed::EServices] = { 0, 0x0062BE, 0x0082C9, 0xE36F1E, 0x3B8C5A };
+		const EtFeed::TAccount& a = iStories->Account();
+		const TInt x = Sc(14), tile = Sc(36), from = x + tile + Sc(12);
+		for (TInt i = 0; i < Rows(); i++)
+			{
+			const TRect r = RowRect(i);
+			if (!r.Intersects(aStrip))
+				continue;
+			Ground(aGc, i, r);
+			const TInt service = a.service ? (i ? 0 : a.service) : i + 1;
+			TBuf<320> title, below;
+			TBool red = EFalse;
+			if (service)
+				{
+				title.Copy(Bytes(EtFeed::TSync::Name(service)));
+				const TRect t(TPoint(x, r.iTl.iY + (RowH() - tile) / 2), TSize(tile, tile));
+				iShapes->Squircle(aGc, t, 0, EtRgb(KColours[service]));
+				Text(aGc, EFRow, title.Left(1), t, KRgbWhite, CGraphicsContext::ECenter);
+				below = service == EtFeed::ECloud ? _L("The feeds it shares") : _L("Feeds, stories, read and starred");
+				}
+			if (a.service && !i)
+				{
+				red = iStories->AccountError() != KErrNone;
+				if (red)
+					ErrorText(iStories->AccountError(), a.service, below);
+				else
+					{
+					below.Copy(Bytes(a.server.s));
+					if (a.user.n)
+						{
+						TBuf<100> user;
+						CnvUtfConverter::ConvertToUnicodeFromUtf8(user, Bytes(a.user.s));
+						below.Insert(0, _L(", "));
+						below.Insert(0, user);
+						}
+					}
+				}
+			else if (a.service && i == Rows() - 1)
+				title = _L("Sign out");
+			else if (a.service)
+				{
+				title = _L("Show the removed feeds again");
+				below.Format(iStories->Hidden() == 1 ? _L("1 feed of the server") : _L("%d feeds of the server"), iStories->Hidden());
+				}
+			const TInt left = service ? from : x;
+			if (below.Length())
+				{
+				Text(aGc, EFRow, title, TRect(left, r.iTl.iY + Sc(9), iW - x, r.iTl.iY + Sc(30)), EtRgb(iInk.text));
+				Text(aGc, EFSum, below, TRect(left, r.iTl.iY + Sc(30), iW - x, r.iTl.iY + Sc(48)), EtRgb(red ? iInk.bad : iInk.faint));
+				}
+			else
+				Text(aGc, EFRow, title, TRect(left, r.iTl.iY, iW - x, r.iBr.iY), EtRgb(iInk.text));
+			}
+		}
+	void OpenAccountRowL(TInt aRow)
+		{
+		if (!iStories->Account().service)
+			SignInL(aRow + 1);
+		else if (aRow == Rows() - 1)
+			{
+			iSheet->Begin(ESheetSignOut, _L("Sign out"));
+			iSheet->Row(_L("Keep the feeds here"));
+			iSheet->Row(_L("Remove the feeds here"));
+			iSheet->Row(_L("Cancel"));
+			ShowSheet();
+			}
+		else if (aRow)
+			{
+			iStories->ShowHidden();
+			StoriesChanged();
+			}
+		}
 	TBool StepBack()
 		{
+		if (iPage == ESignIn)
+			{
+			if (iSigning)
+				iStories->Stop();
+			iSigning = EFalse;
+			if (iStep > EServer)
+				{
+				TRAP_IGNORE(StepL(iStep - 1));
+				}
+			else
+				Go(EAccount);
+			return ETrue;
+			}
 		if (iPage == EAdd && iAdding)
 			{
 			iAdding = EFalse;
@@ -494,7 +705,7 @@ private:
 		}
 	// the keys of a story: back, readable version, the page in the browser, star
 	enum { KTools = 4 };
-	TRect ToolKey(TInt aI) const { TRect r(LeftKey()); r.Move(aI * (iW - 2 * Sc(11) - iTb) / (KTools - 1), 0); return r; }
+	TRect ToolKey(TInt aI) const { TRect r(LeftKey()); r.Move(aI * (iW - 2 * Sc(9) - iTb) / (KTools - 1), 0); return r; }
 	TRect StarIn(const TRect& aKey) const { TRect r(aKey); r.Shrink(aKey.Width() / 4, aKey.Height() / 4); return r; }
 	void DrawFrame(CWindowGc& aGc) const
 		{
@@ -508,12 +719,10 @@ private:
 				const TRgb ink = iWhole || iReadable->IsActive() ? EtRgb(iInk.accent) : EtRgb(iInk.sign);
 				const TRect a = ToolKey(1), b = ToolKey(2);
 				const TInt w = a.Width();
-				KeyGround(aGc, a);
 				iShapes->Outline(aGc, TRect(a.iTl + TPoint(33 * w / 100, 28 * w / 100), TSize(35 * w / 100, 45 * w / 100)), Sc(3), thin, ink);
 				for (TInt i = 0; i < 4; i++)
 					Way(aGc, a, lines + 4 * i, 2, thin, ink);
 				static const TInt8 mid[] = { 50, 28, 56, 34, 60, 42, 61, 50, 60, 58, 56, 66, 50, 72, 44, 66, 40, 58, 39, 50, 40, 42, 44, 34, 50, 28 }, one[] = { 31, 42, 69, 42 }, two[] = { 31, 58, 69, 58 };
-				KeyGround(aGc, b);
 				const TRect g(b.iTl + TPoint(27 * w / 100, 27 * w / 100), TSize(46 * w / 100, 46 * w / 100));
 				iShapes->Outline(aGc, g, g.Width() / 2, thin, EtRgb(iInk.sign));
 				Way(aGc, b, mid, 13, thin, EtRgb(iInk.sign));
@@ -530,6 +739,16 @@ private:
 			Head(aGc, _L("Name of the feed"));
 			iShapes->Ends(aGc, SearchRect(), Sc(22), 0, EtRgb(iInk.field));
 			CEtView::Go(aGc, _L("Save"));
+			}
+		else if (iPage == EAccount)
+			Head(aGc, _L("Account of a server"));
+		else if (iPage == ESignIn)
+			{
+			TBuf<24> name;
+			name.Copy(Bytes(EtFeed::TSync::Name(iNewAccount.service)));
+			Head(aGc, name);
+			iShapes->Ends(aGc, SearchRect(), Sc(22), 0, EtRgb(iInk.field));
+			CEtView::Go(aGc, iSigning ? _L("Wait ...") : iStep < LastStep(iNewAccount.service) ? _L("Next") : _L("Sign in"));
 			}
 		else if (iPage == EAdd)
 			{
@@ -576,6 +795,19 @@ private:
 			DrawStory(aGc, aStrip);
 		else if (iPage == EName)
 			Middle(aGc, FeedName(iPicked));
+		else if (iPage == EAccount)
+			DrawAccount(aGc, aStrip);
+		else if (iPage == ESignIn)
+			{
+			TBuf<80> error;
+			if (iSignError != KErrNone)
+				ErrorText(iSignError, iNewAccount.service, error);
+			const TPtrC ask(iStep == EServer ? _L("The address of the server") : iStep == EUser ? _L("The user name there") : iNewAccount.service == EtFeed::EFreshRss ? _L("The API password of your profile") : _L("The password"));
+			if (error.Length())
+				Middle(aGc, error, ask);
+			else
+				Middle(aGc, iSigning ? _L("Signing in ...") : ask);
+			}
 		else if (iPage == EAdd)
 			{
 			if (iAdding)
@@ -698,14 +930,17 @@ private:
 			TInt end = iW - x;
 			if (i < extra)
 				{
-				TBuf<40> n;
+				TBuf<80> n;
 				const TInt many = i ? iStories->Stars() : iStories->Unread(EAll);
+				const TBool failed = !i && iStories->AccountError() != KErrNone;
 				if (i)
 					n.Format(many == 1 ? _L("1 story") : _L("%d stories"), many);
 				else
 					n.Format(many == 1 ? _L("1 unread story") : _L("%d unread stories"), many);
-				Text(aGc, EFRow, i ? _L("Starred") : _L("All stories"), TRect(x, r.iTl.iY + Sc(9), end, r.iTl.iY + Sc(30)), KRgbWhite);
-				Text(aGc, EFSum, n, TRect(x, r.iTl.iY + Sc(30), end, r.iTl.iY + Sc(48)), EtRgb(KEtFaint));
+				if (failed)
+					n.Append(_L(", the account's not updated"));
+				Text(aGc, EFRow, i ? _L("Starred") : _L("All stories"), TRect(x, r.iTl.iY + Sc(9), end, r.iTl.iY + Sc(30)), EtRgb(iInk.text));
+				Text(aGc, EFSum, n, TRect(x, r.iTl.iY + Sc(30), end, r.iTl.iY + Sc(48)), EtRgb(failed ? iInk.bad : iInk.faint));
 				continue;
 				}
 			const CEtFeed& f = iStories->Feed(i - extra);
@@ -775,7 +1010,7 @@ private:
 			iSheet->Row(_L("Send as a message"));
 			iSheet->Row(_L("Mark all as read"));
 			}
-		else if (iPage == EAdd)
+		else if (iPage != EFeeds)
 			return EFalse;
 		else
 			{
@@ -784,6 +1019,7 @@ private:
 				iSheet->Begin(ESheetAll, _L("All stories"));
 				iSheet->Row(_L("Mark all as read"));
 				iSheet->Row(_L("Save the list of feeds"));
+				iSheet->Row(_L("Update feeds"));
 				iSheet->Row(_L("Cancel"));
 				ShowSheet();
 				return ETrue;
@@ -801,6 +1037,30 @@ private:
 		iSheet->Row(_L("Cancel"));
 		ShowSheet();
 		return ETrue;
+		}
+	// minutes, as many as the sheet has rows
+	enum { KChoices = 8 };
+	static TInt Every(TInt aRow)
+		{
+		static const TInt16 KMinutes[KChoices] = { 15, 30, 60, 180, 360, 720, 1440, 0 };
+		return KMinutes[aRow];
+		}
+	void AskEvery()
+		{
+		TInt now = KChoices - 1;
+		for (TInt i = 0; i < KChoices; i++)
+			if (Every(i) == iStories->Every())
+				now = i;
+		iSheet->Begin(ESheetEvery, _L("Update feeds"), now);
+		iSheet->Row(_L("Every 15 minutes"));
+		iSheet->Row(_L("Every 30 minutes"));
+		iSheet->Row(_L("Every hour"));
+		iSheet->Row(_L("Every 3 hours"));
+		iSheet->Row(_L("Every 6 hours"));
+		iSheet->Row(_L("Every 12 hours"));
+		iSheet->Row(_L("Once a day"));
+		iSheet->Row(_L("Only when opened"));
+		ShowSheet();
 		}
 	void SheetPicked(TInt aSheet, TInt aRow)
 		{
@@ -838,6 +1098,15 @@ private:
 			}
 		else if (aSheet == ESheetFeed && aRow == 2)
 			iStories->TurnQuiet(iPicked);
+		else if (aSheet == ESheetFeed && aRow == 3 && iStories->Remote(iPicked))
+			{
+			iSheet->Begin(ESheetLeave, _L("Remove this feed and its stories?"));
+			iSheet->Row(_L("Remove here only"));
+			if (EtFeed::TSync::Changes(iStories->Account().service))
+				iSheet->Row(_L("Remove on the server too"));
+			iSheet->Row(_L("Cancel"));
+			ShowSheet();
+			}
 		else if (aSheet == ESheetFeed && aRow == 3)
 			{
 			iSheet->Begin(ESheetRemove, _L("Remove this feed and its stories?"));
@@ -860,14 +1129,28 @@ private:
 			else
 				iNote.Format(_L("The list cannot be saved (%d)"), r);
 			}
-		else if (aSheet == ESheetRemove && aRow == 0)
+		else if (aSheet == ESheetAll && aRow == 2)
+			AskEvery();
+		else if (aSheet == ESheetEvery && aRow >= 0 && aRow < KChoices)
+			iStories->SetEvery(Every(aRow));
+		else if ((aSheet == ESheetRemove || aSheet == ESheetLeave) && aRow == 0)
 			iStories->Remove(iPicked);
+		else if (aSheet == ESheetLeave && aRow == 1 && EtFeed::TSync::Changes(iStories->Account().service))
+			{
+			TRAPD(r, iStories->RemoveThereL(iPicked));
+			if (r != KErrNone)
+				iNote.Format(_L("The feed cannot be removed (%d)"), r);
+			}
+		else if (aSheet == ESheetSignOut && (aRow == 0 || aRow == 1))
+			iStories->SignOut(aRow == 0);
 		StoriesChanged();
 		}
 	void OpenRowL(TInt aRow)
 		{
 		if (iPage == EList)
 			Open(aRow);
+		else if (iPage == EAccount)
+			OpenAccountRowL(aRow);
 		else if (ShowsLists())
 			{
 			TInt n = 0;
@@ -917,27 +1200,7 @@ private:
 		if (title->Length() && s->iLink->Length())
 			t.Append(' ');
 		t.Append(*s->iLink);
-		TApaTaskList all(iCoeEnv->WsSession());
-		TApaTask task(all.FindApp(messages));
-		if (task.Exists())
-			{
-			User::LeaveIfError(task.SendMessage(messages, *text));
-			task.BringToForeground();
-			}
-		else
-			{
-			RApaLsSession ls;
-			User::LeaveIfError(ls.Connect());
-			CleanupClosePushL(ls);
-			TApaAppInfo info;
-			User::LeaveIfError(ls.GetAppInfo(info, messages));
-			CApaCommandLine* const cmd = CApaCommandLine::NewLC();
-			cmd->SetExecutableNameL(info.iFullName);
-			cmd->SetCommandL(EApaCommandRun);
-			cmd->SetTailEndL(*text);
-			User::LeaveIfError(ls.StartApp(*cmd));
-			CleanupStack::PopAndDestroy(2, &ls);
-			}
+		TEtTell::OpenL(iCoeEnv->WsSession(), messages, *text);
 		CleanupStack::PopAndDestroy(2, title);
 		}
 	void OpenPage()
@@ -964,7 +1227,7 @@ private:
 		}
 	void TappedL(const TPoint& aP, TInt aHeld)
 		{
-		const TBool lists = iPage == EList || iPage == EFeeds, found = iPage == EAdd && Rows();
+		const TBool lists = iPage == EList || iPage == EFeeds, found = (iPage == EAdd || iPage == EAccount) && Rows();
 		if (iPage == EStory && ToolKey(1).Contains(aP))
 			TurnReadable();
 		else if (iPage == EStory && ToolKey(2).Contains(aP))
@@ -978,6 +1241,8 @@ private:
 			}
 		else if (iPage == EName && GoKey().Contains(aP))
 			Named();
+		else if (iPage == ESignIn && GoKey().Contains(aP))
+			StepOnL();
 		else if (iPage == EList && iSearching && SearchEnd().Contains(aP))
 			NoSearch();
 		else if (lists && MidKey().Contains(aP))
@@ -1009,10 +1274,12 @@ private:
 			if (!Rows())
 				return enter;
 			}
-		if (iPage == EName)
+		if (iPage == EName || iPage == ESignIn)
 			{
-			if (enter)
+			if (enter && iPage == EName)
 				Named();
+			else if (enter)
+				StepOnL();
 			return enter;
 			}
 		if (iPage == EStory)
@@ -1058,6 +1325,9 @@ private:
 	TBuf<KQuery> iQuery;
 	TInt iSerial = 0, iPicked = 0, iAddError = KErrNone;
 	TBool iAdding = EFalse, iLooked = EFalse;
+	EtFeed::TAccount iNewAccount;	// what is typed for it
+	TInt iStep = 0, iSignError = KErrNone;
+	TBool iSigning = EFalse;
 	TBuf<CEtStories::KLongestUrl> iTyped;
 	};
 
@@ -1080,6 +1350,7 @@ public:
 			CActiveScheduler::Stop();
 		}
 	void FeedAdded(TInt, TInt) {}
+	void AccountSaid(TInt) {}
 	void GoL(CEtStories::TWhy aWhy)
 		{
 		TEtOne::Define();

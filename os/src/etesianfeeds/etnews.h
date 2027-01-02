@@ -15,6 +15,7 @@ const TInt KEtFeedsUid = 0xE7016B5D;
 _LIT(KEtNewsFile, "C:\\system\\etesian\\news.dat");
 _LIT(KEtNewsNew, "C:\\system\\etesian\\news.new");
 _LIT(KEtNewsDir, "C:\\system\\etesian\\");
+_LIT8(KEtFeedsAccount, "account");			// for the open program, or after its name: the page of the account
 _LIT(KEtFetch, "-fetch");
 _LIT(KEtFetchNow, "-fetchnow");			// somebody asked for it
 
@@ -84,6 +85,7 @@ public:
 	~CEtStoryWatch()
 		{
 		Cancel();
+		delete iClock;
 		iTimer.Close();
 		iFs.Close();
 		}
@@ -128,9 +130,45 @@ public:
 			one.ReadL(in);
 			aAll.AppendL(one);
 			}
+		TInt every = 0;				// how often somebody wants the feeds fetched, in minutes (not in the files of 0.9.0)
+		TRAPD(r, every = in.ReadInt32L());
 		CleanupStack::PopAndDestroy(&in);
+		SetEvery(r == KErrNone && every >= KQuarter && every <= 1440 ? every : 0);
 		}
 private:
+	enum { KQuarter = 15 };
+	// a look at the time every quarter of an hour, only while an interval is set
+	void SetEvery(TInt aMinutes)
+		{
+		if (aMinutes == iEvery)
+			return;
+		iEvery = aMinutes;
+		RDebug::Printf("PH: [etesianhome] feeds every %d minutes", iEvery);
+		if (!iEvery)
+			{
+			delete iClock;
+			iClock = NULL;
+			}
+		else if (!iClock)
+			{
+			TRAP_IGNORE(iClock = CPeriodic::NewL(EPriorityLow));
+			if (iClock)
+				iClock->Start(KQuarter * 60 * 1000000, KQuarter * 60 * 1000000, TCallBack(Quarter, this));
+			}
+		}
+	static TInt Quarter(TAny* aSelf)
+		{
+		static_cast<CEtStoryWatch*>(aSelf)->Look();
+		return ETrue;
+		}
+	void Look()
+		{
+		TTime now;
+		now.UniversalTime();
+		TTimeIntervalMinutes old(0);
+		if (iAsked.Int64() == 0 || now < iAsked || now.MinutesFrom(iAsked, old) != KErrNone || old.Int() >= iEvery - 1)
+			Fetch(EFalse);
+		}
 	void Watch()
 		{
 		iFs.NotifyChange(ENotifyEntry, iStatus, KEtNewsDir);
@@ -168,6 +206,8 @@ private:
 	RTimer iTimer;
 	TBool iWaits = EFalse;
 	TTime iAsked = TTime(0);
+	CPeriodic* iClock = NULL;
+	TInt iEvery = 0;
 	};
 #endif
 

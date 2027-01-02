@@ -3,6 +3,7 @@
 
 // etfetch.h -- one address after another into memory or into a file, with the system's HTTP stack, its TLS and its certificate authorities. What is longer than asked for is given up at once: a radio
 // station has no end. A certificate that cannot be verified ends the fetch; there is nobody to ask. The connection is kept until Close().
+// Ask() is for the server of an account: with a sign-in and a body, and the answer counts whatever its number is. Such a question is never sent on to another address, the sign-in is for this one.
 #ifndef ETFETCH_H
 #define ETFETCH_H
 
@@ -11,8 +12,9 @@
 #include <f32file.h>
 #include <http.h>
 #include <uri8.h>
+#include "etsync.h"
 
-class CEtFetcher : public CActive, private MHTTPTransactionCallback
+class CEtFetcher : public CActive, private MHTTPTransactionCallback, private MHTTPDataSupplier
 	{
 public:
 	CEtFetcher(TInt aMost) : CActive(EPriorityStandard), iMost(aMost) { CActiveScheduler::Add(this); }
@@ -21,15 +23,14 @@ public:
 	// aStatus completes with KErrNone when the text is there: Take()
 	void Get(const TDesC8& aUrl, TRequestStatus& aStatus)
 		{
-		aStatus = KRequestPending;
-		iClient = &aStatus;
-		iAnswer = 0;
-		iGot = 0;
-		iError = KErrNone;
-		iLast = User::NTickCount();
-		TRAPD(r, GetL(aUrl));
-		if (r != KErrNone)
-			Done(r);
+		iAsk = NULL;
+		Begin(aUrl, aStatus);
+		}
+	// aAsk stays until the end. One fetcher either gets or asks
+	void Ask(const EtFeed::TAsk& aAsk, TRequestStatus& aStatus)
+		{
+		iAsk = &aAsk;
+		Begin(TPtrC8((const TUint8*)aAsk.url.s, aAsk.url.n), aStatus);
 		}
 	// what comes goes there instead, until NULL is given
 	void ToFile(RFile* aFile) { iFile = aFile; }
@@ -58,6 +59,18 @@ public:
 		}
 
 private:
+	void Begin(const TDesC8& aUrl, TRequestStatus& aStatus)
+		{
+		aStatus = KRequestPending;
+		iClient = &aStatus;
+		iAnswer = 0;
+		iGot = 0;
+		iError = KErrNone;
+		iLast = User::NTickCount();
+		TRAPD(r, GetL(aUrl));
+		if (r != KErrNone)
+			Done(r);
+		}
 	void GetL(const TDesC8& aUrl)
 		{
 		delete iText;
@@ -108,6 +121,8 @@ private:
 		// (the stack takes the address as a number of 32 bits, on 64 bit too: programs' memory lies in one window of 4 GB)
 		info.SetPropertyL(pool.StringF(HTTP::EHttpSocketConnection, table), THTTPHdrVal((TInt)(TUint32)(unsigned long)&iConnection));
 		info.SetPropertyL(pool.StringF(HTTP::ESecureDialog, table), THTTPHdrVal(pool.StringF(HTTP::EDialogNoPrompt, table)));
+		if (iAsk)
+			iSession.FilterCollection().RemoveFilter(pool.StringF(HTTP::ERedirect, table));
 		}
 	void SubmitL()
 		{
@@ -117,11 +132,18 @@ private:
 			User::Leave(KErrArgument);
 		RStringPool pool = iSession.StringPool();
 		const TStringTable& table = RHTTPSession::GetTable();
-		iTransaction = iSession.OpenTransactionL(uri, *this, pool.StringF(HTTP::EGET, table));
+		iTransaction = iSession.OpenTransactionL(uri, *this, pool.StringF(!iAsk || iAsk->method == EtFeed::TAsk::EGet ? HTTP::EGET : iAsk->method == EtFeed::TAsk::EPost ? HTTP::EPOST : HTTP::EDELETE, table));
 		iRuns = ETrue;
 		RHTTPHeaders headers = iTransaction.Request().GetHeaderCollection();
 		HeaderL(headers, HTTP::EUserAgent, _L8("Mozilla/5.0 (compatible; Etesian Feeds)"));
 		HeaderL(headers, HTTP::EAccept, _L8("*/*"));
+		if (iAsk && iAsk->auth.n)
+			headers.SetRawFieldL(pool.StringF(HTTP::EAuthorization, table), TPtrC8((const TUint8*)iAsk->auth.s, iAsk->auth.n), _L8(","));
+		if (iAsk && iAsk->body.n)
+			{
+			HeaderL(headers, HTTP::EContentType, iAsk->json ? _L8("application/json") : _L8("application/x-www-form-urlencoded"));
+			iTransaction.Request().SetBody(*this);
+			}
 		iTransaction.SubmitL();
 		}
 	void HeaderL(RHTTPHeaders& aHeaders, TInt aWhich, const TDesC8& aValue)
@@ -162,6 +184,18 @@ private:
 		iText->Des().Append(aPart);
 		}
 
+	TBool Good() const { return iAnswer == 200 || (iAsk && iAnswer > 200 && iAnswer < 300); }
+
+	// MHTTPDataSupplier: the body, in one piece
+	TBool GetNextDataPart(TPtrC8& aPart)
+		{
+		aPart.Set((const TUint8*)iAsk->body.s, iAsk->body.n);
+		return ETrue;
+		}
+	void ReleaseData() {}
+	TInt OverallDataSize() { return iAsk->body.n; }
+	TInt Reset() { return KErrNone; }
+
 	// MHTTPTransactionCallback
 	void MHFRunL(RHTTPTransaction aTransaction, const THTTPEvent& aEvent)
 		{
@@ -177,7 +211,7 @@ private:
 			TPtrC8 part;
 			body->GetNextDataPart(part);
 			TInt r = KErrNone;
-			if (iAnswer == 200)
+			if (Good())
 				TRAP(r, TakeL(part));
 			body->ReleaseData();
 			if (r != KErrNone)
@@ -185,10 +219,10 @@ private:
 			break;
 			}
 		case THTTPEvent::ESucceeded:
-			Done(iAnswer == 200 && (iFile ? iGot > 0 : iText != NULL) ? KErrNone : KErrNotFound);
+			Done(iAsk || (iAnswer == 200 && (iFile ? iGot > 0 : iText != NULL)) ? KErrNone : KErrNotFound);
 			break;
 		case THTTPEvent::EFailed:
-			Done(iError != KErrNone ? iError : iAnswer >= 300 ? KErrNotFound : KErrDisconnected);
+			Done(iError != KErrNone ? iError : iAnswer >= 300 ? (iAsk ? KErrNone : KErrNotFound) : KErrDisconnected);
 			break;
 		default:
 			if (aEvent.iStatus < 0 && iError == KErrNone)
@@ -208,6 +242,7 @@ private:
 	RHTTPSession iSession;
 	RHTTPTransaction iTransaction;
 	TBool iOpen = EFalse, iRuns = EFalse;
+	const EtFeed::TAsk* iAsk = NULL;
 	HBufC8* iUrl = NULL;
 	HBufC8* iText = NULL;
 	TRequestStatus* iClient = NULL;

@@ -359,10 +359,12 @@ private:
 	};
 
 class TArticle;
+struct TJson;
 
 class TParser
 	{
 	friend class TArticle;
+	friend struct TJson;
 public:
 	// ETrue: this was a feed. Items come newest or oldest first, as the feed has them
 	bool Parse(const char* aText, int aLength, MItems& aItems)
@@ -754,8 +756,9 @@ private:
 		}
 	static int Len(const char* s)
 		{
+		const volatile char* const v = s;		// (an ordinary loop would be made a strlen(), which this program has no library for)
 		int n = 0;
-		while (s[n])
+		while (v[n])
 			n++;
 		return n;
 		}
