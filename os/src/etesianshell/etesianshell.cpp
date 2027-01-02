@@ -11,6 +11,7 @@
 #include "../phedevmenu/pheshelltheme.h"
 #include "../etesianhome/etview.h"
 #include "../etesianhome/ethand.h"
+#include "../etesianhome/etdeck.h"
 #include "../etesianhome/ettell.h"
 #include "../etesianfeeds/etnews.h"
 
@@ -18,7 +19,7 @@ const TUid KDevMenuRepo = { 0xE7015A01 };
 const TUint32 KKeyShellId = 10, KKeyShellTries = 11, KKeyShellNote = 12, KKeyOrientation = 13;
 // the additions (guide 01-principles 11) are off until someone wants them; edge gestures are the N9's own, on without a key. pheshellsel does not read these: Etesian Home
 // does, whenever it goes to the background
-const TUint32 KKeyEdgeGestures = 20, KKeyBackSwipe = 21, KKeySquircles = 22, KKeyDoubleTap = 23, KKeyWidgets = 24, KKeyStandby = 25, KKeyBadges = 27, KKeyRow = 28, KKeyGround = 30, KKeyBanner = 31, KKeyFar = 32, KKeyLook = 33, KKeyColour = 34, KKeyNight = 35;
+const TUint32 KKeyEdgeGestures = 20, KKeySquircles = 22, KKeyDoubleTap = 23, KKeyWidgets = 24, KKeyStandby = 25, KKeyBadges = 27, KKeyRow = 28, KKeyGround = 30, KKeyBanner = 31, KKeyFar = 32, KKeyLook = 33, KKeyColour = 34, KKeyNight = 35;
 // the theme hook (core's pheshelltheme.h, the same code pheshellsel's guard uses): Etesian's own theme is active while the Etesian shell is chosen;
 // the theme that was active before is kept (developer-menu repository keys 15 / 16) and put back when S^3 is chosen again or the guard falls back
 _LIT(KEtesianThemeName, "Etesian");
@@ -71,7 +72,7 @@ class CEtSettings : public CEtView
 public:
 	enum { KUid = 0xE7016B52 };
 	// the rows from the top, and the groups they stand in
-	enum TRow { ERShell, ERScreen, ERWidgets, ERGround, ERShape, ERBadges, ERApps, ERBanner, ERFeeds, EREdge, ERFar, ERBack, ERTap, ERHand, ERStandby, ERLook, ERColour, ERNight, ERows };
+	enum TRow { ERShell, ERScreen, ERWidgets, ERGround, ERShape, ERBadges, ERApps, ERBanner, ERFeeds, EREdge, ERFar, ERLeft, ERRight, ERLow, ERUp, ERTap, ERHand, ERStandby, ERLook, ERColour, ERNight, ERows };
 	enum TGroup { EGShell, EGHome, EGApps, EGNews, EGHand, EGLock, EGroups };
 
 	void ConstructL(const TRect& aRect)
@@ -120,7 +121,8 @@ private:
 		iV[ERBanner] = Of(*repo, KKeyBanner, 0, 1, 0);
 		iV[EREdge] = Of(*repo, KKeyEdgeGestures, 0, 1, 1);
 		iV[ERFar] = Of(*repo, KKeyFar, 20, 50, 50) / 10 * 10;
-		iV[ERBack] = Of(*repo, KKeyBackSwipe, 0, 2, 0);
+		for (TInt i = 0; i < TEtDeck::ESides; i++)
+			iV[ERLeft + i] = TEtDeck::Does(*repo, i);
 		iV[ERTap] = Of(*repo, KKeyDoubleTap, 0, 1, 0);
 		iV[ERStandby] = Of(*repo, KKeyStandby, 0, 1, 0);
 		iV[ERLook] = Of(*repo, KKeyLook, 0, 3, 0);
@@ -141,7 +143,10 @@ private:
 		case ERBanner: return KKeyBanner;
 		case EREdge: return KKeyEdgeGestures;
 		case ERFar: return KKeyFar;
-		case ERBack: return KKeyBackSwipe;
+		case ERLeft:
+		case ERRight:
+		case ERLow:
+		case ERUp: return TEtDeck::KKey + aRow - ERLeft;
 		case ERTap: return KKeyDoubleTap;
 		case ERHand: return TEtHand::KKey;
 		case ERLook: return KKeyLook;
@@ -283,7 +288,10 @@ private:
 		case ERFeeds: return _L("Account of Feeds");
 		case EREdge: return _L("Edge gestures");
 		case ERFar: return _L("Swipe distance to leave an application");
-		case ERBack: return _L("Back by swiping in");
+		case ERLeft: return _L("From the left edge");
+		case ERRight: return _L("From the right edge");
+		case ERLow: return _L("From the bottom");
+		case ERUp: return _L("From the top");
 		case ERTap: return _L("Double tap to lock");
 		case ERHand: return _L("Size in single hand mode");
 		case ERLook: return _L("Standby screen shows");
@@ -309,6 +317,14 @@ private:
 	// the choices of a row; empty: there are no more
 	static TPtrC Name(TInt aRow, TInt aChoice)
 		{
+		if (aRow >= ERLeft && aRow <= ERUp)
+			{
+			static const TText* const KDoes[TEtDeck::EDoes] = { _S("Open applications (N9)"), _S("Events"), _S("Applications"), _S("Previous application"), _S("Lock screen"), _S("Torch"),
+				_S("Silent on and off"), _S("Back") };
+			if (aRow == ERUp && aChoice == TEtDeck::EAsN9)
+				return _L("Close the application (N9)");
+			return aChoice < (aRow <= ERRight ? (TInt)TEtDeck::EDoes : (TInt)TEtDeck::EBack) ? TPtrC(KDoes[aChoice]) : TPtrC();
+			}
 		switch (aRow * 10 + aChoice)
 			{
 		case ERShell * 10: return _L("Etesian");
@@ -332,9 +348,6 @@ private:
 		case ERFar * 10 + 1: return _L("40 %");
 		case ERFar * 10 + 2: return _L("30 %");
 		case ERFar * 10 + 3: return _L("20 %");
-		case ERBack * 10: return _L("Off");
-		case ERBack * 10 + 1: return _L("From the left edge");
-		case ERBack * 10 + 2: return _L("From the right edge");
 		case ERLook * 10: return _L("Date");
 		case ERLook * 10 + 1: return _L("Date and weather");
 		case ERLook * 10 + 2: return _L("Date, battery, music");

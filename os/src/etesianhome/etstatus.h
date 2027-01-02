@@ -66,6 +66,9 @@ public:
 		Read();
 		TRAP_IGNORE(GlyphsL());
 		}
+	// from an edge of the screen
+	void Torch() { Tap(ETorch); }
+	void Silent() { Tap(iProfile == ESilentId ? (TInt)ERinging : (TInt)ESilent); }
 	TInt Switches() const
 		{
 		TInt n = 0;
@@ -482,6 +485,9 @@ private:
 			break;
 		case EBeep:
 			TRAP(r, ProfileL(EMeetingId));
+			break;
+		case ERinging:			// a touch on the bar itself is a slide (Slide)
+			TRAP(r, ProfileL(EGeneralId));
 			break;
 		case EBluetooth:
 			r = iBt->SetPowerState(iBtOn ? EBTPowerOff : EBTPowerOn);

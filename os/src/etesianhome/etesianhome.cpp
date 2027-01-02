@@ -79,6 +79,7 @@
 #include "etbanner.h"
 #include "etkeep.h"
 #include "etsounds.h"
+#include "etdeck.h"
 #include "etstandby.h"
 #include "ethand.h"
 #include "../etesiancontacts/etface.h"
@@ -2903,6 +2904,27 @@ public:
 		DrawNow();
 		SyncLive();
 		}
+	// the application that was in front before this one
+	void PreviousApp()
+		{
+		CaptureForeground();
+		const TInt front = iEikonEnv->WsSession().GetFocusWindowGroup();
+		RefreshOpen();
+		for (TInt i = 0; i < iCards.Count(); i++)
+			if (iCards[i]->iWgId != front)
+				{
+				ActivateCard(i);
+				return;
+				}
+		}
+	void EdgeSwitch(TInt aWhat)
+		{
+		iMenu->Ready(iUnit * 256 / 320);
+		if (aWhat == TEtDeck::ETorch)
+			iMenu->Torch();
+		else if (aWhat == TEtDeck::ESilent)
+			iMenu->Silent();
+		}
 	void ActivateCard(TInt aIndex)
 		{
 		if (aIndex < 0 || aIndex >= iCards.Count())
@@ -4887,6 +4909,7 @@ public:
 	virtual void EdgeDrawRow(CWindowGc& aGc, const TRect& aStrip) = 0;
 	virtual TInt EdgeRowHit(const TRect& aStrip, const TPoint& aP) = 0;
 	virtual void EdgeRowLaunch(TInt aIndex) = 0;
+	virtual void EdgeDoes(TInt aWhat) = 0;	// the user has chosen something else for this edge (TEtDeck)
 	virtual void EdgeClosed() = 0;			// the front application was asked to close: Home to the front, Open apps
 	};
 
@@ -5053,13 +5076,14 @@ private:
 		delete gc;
 		iWs.Flush();
 		}
-	// the settings of the Etesian shell app (CenRep E7015A01): key 20 edge gestures (absent = on), key 21 Back by swiping in (0 off, 1 left, 2 right),
+	// the settings of the Etesian shell app (CenRep E7015A01): key 20 edge gestures (absent = on), keys 36 to 39 what each edge does (etdeck.h),
 	// key 32 the share of the screen in percent a swipe must cross (50, 40, 30, 20)
 	void ReadConfig()
 		{
 		iCfgOn = ETrue;
-		iCfgBack = 0;
 		iCfgFar = 50;
+		for (TInt i = 0; i < TEtDeck::ESides; i++)
+			iCfgDoes[i] = TEtDeck::EAsN9;
 		CRepository* r = NULL;
 		TRAPD(e, r = CRepository::NewL(TUid::Uid(0xE7015A01)));
 		if (e == KErrNone && r)
@@ -5067,8 +5091,8 @@ private:
 			TInt v = 1;
 			if (r->Get(20, v) == KErrNone)
 				iCfgOn = v != 0;
-			if (r->Get(21, v) == KErrNone && v >= 0 && v <= 2)
-				iCfgBack = v;
+			for (TInt i = 0; i < TEtDeck::ESides; i++)
+				iCfgDoes[i] = TEtDeck::Does(*r, i);			// the sides are numbered as the strips are
 			if (r->Get(32, v) == KErrNone && v >= 20 && v <= 50)
 				iCfgFar = v;
 			delete r;
@@ -5148,7 +5172,7 @@ private:
 					iLastIn = inNow;
 					iLastMs = ms;
 					}
-				if (iGesture && iEdge == ETop && !iDone)
+				if (iGesture && iEdge == ETop && !iDone && iCfgDoes[ETop] == TEtDeck::EAsN9)
 					Darken(inNow);
 				}
 				if (!iGesture && !iDone)
@@ -5233,7 +5257,7 @@ private:
 			RDebug::Printf("PH: [etesianedges] edge %d: moving back, cancelled", iEdge);
 			return;
 			}
-		if ((iEdge == ELeft && iCfgBack == 1) || (iEdge == ERight && iCfgBack == 2))
+		if (iCfgDoes[iEdge] == TEtDeck::EBack)
 			{
 			if (in >= pxPerMm * 64 / 10)
 				{
@@ -5247,7 +5271,9 @@ private:
 		RDebug::Printf("PH: [etesianedges] edge %d inward %d of %d: %s", iEdge, in, span, commit ? "commit" : "spring back");
 		if (!commit)
 			return;
-		if (iEdge == ETop)
+		if (iCfgDoes[iEdge] != TEtDeck::EAsN9)
+			iAct.EdgeDoes(iCfgDoes[iEdge]);
+		else if (iEdge == ETop)
 			CloseFront();
 		else
 			iAct.EdgeMinimise();
@@ -5425,7 +5451,7 @@ private:
 	TBool iUpPending = EFalse;
 	RWindow iShade;
 	TBool iShadeOn = EFalse, iRowShown = EFalse, iCfgOn = ETrue;
-	TInt iShadeAlpha = -100, iCfgBack = 0, iCfgFar = 50, iLastIn = 0, iLastMs = 0, iV = 0;
+	TInt iShadeAlpha = -100, iCfgDoes[TEtDeck::ESides] = {}, iCfgFar = 50, iLastIn = 0, iLastMs = 0, iV = 0;
 	TTime iDownTime;
 	TBool iEnabled = EFalse, iPassing = EFalse, iTracking = EFalse, iGesture = EFalse, iDone = EFalse;
 	};
@@ -6271,6 +6297,24 @@ public:
 		iView->SetStatusActions(this);
 		}
 	// ---- MEtEdgeActions: what the edge swipes do
+	void EdgeDoes(TInt aWhat)
+		{
+		RDebug::Printf("PH: [etesianhome] edge swipe: %d", aWhat);
+		if (!iView)
+			return;
+		switch (aWhat)
+			{
+			case TEtDeck::EEvents:
+			case TEtDeck::EApps:
+				iView->CaptureForeground();
+				iView->SetPage(aWhat == TEtDeck::EEvents ? EPageEvents : EPageApps);
+				ToHome(EFalse);
+				break;
+			case TEtDeck::EPrevious: iView->PreviousApp(); break;
+			case TEtDeck::ELock: StatusLock(); break;
+			default: iView->EdgeSwitch(aWhat); break;
+			}
+		}
 	void ToHome(TBool aOpenApps)
 		{
 		if (!iView)
