@@ -5805,7 +5805,9 @@ private:
 				}
 			return;
 			}
-		const TBool fast = perSec > pxPerMm * 143 || iV > pxPerMm * 143;
+		// (a screen can report a wrong size in millimetres: never more than 900 units of the design, whose short side has 320)
+		const TInt least = Min(pxPerMm * 143, Min(iScreen.iWidth, iScreen.iHeight) * 900 / 320);
+		const TBool fast = perSec > least || iV > least;
 		const TBool commit = fast ? in * 100 > span * 8 : in * 100 > span * iCfgFar;
 		RDebug::Printf("PH: [etesianedges] edge %d inward %d of %d in %d ms, last %d px/s: %s", iEdge, in, span, ms, iV, commit ? "commit" : "spring back");
 		if (taken)
