@@ -5779,6 +5779,8 @@ private:
 		const TInt span = (iEdge == EBottom || iEdge == ETop) ? iScreen.iHeight : iScreen.iWidth;
 		const TInt ms = ElapsedMs() < 1 ? 1 : ElapsedMs();
 		const TInt perSec = in * 1000 / ms;
+		if (ElapsedMs() - iLastMs > 100)
+			iV = 0;							// the finger stood still before it was lifted
 		const TInt pxPerMm = Mm(10);
 		const TBool taken = iTaken;
 		iTaken = EFalse;
@@ -5802,7 +5804,7 @@ private:
 			}
 		const TBool fast = perSec > pxPerMm * 143 || iV > pxPerMm * 143;
 		const TBool commit = fast ? in * 100 > span * 8 : in * 100 > span * iCfgFar;
-		RDebug::Printf("PH: [etesianedges] edge %d inward %d of %d: %s", iEdge, in, span, commit ? "commit" : "spring back");
+		RDebug::Printf("PH: [etesianedges] edge %d inward %d of %d in %d ms, last %d px/s: %s", iEdge, in, span, ms, iV, commit ? "commit" : "spring back");
 		if (taken)
 			{
 			iAct.EdgeLetGo(commit);
