@@ -869,8 +869,8 @@ private:
 			iPicked = iItems[aRow]->iStart;
 		iSheet->Begin(series ? ESheetDeleteDay : ESheetDelete, iMode == ETodo ? _L("Delete this to-do?") : _L("Delete this entry?"));
 		if (series)
-			iSheet->Row(_L("Only this day"));
-		iSheet->Row(series ? _L("Every repetition") : _L("Delete"));
+			iSheet->Row(_L("Only this day"), ETrue);
+		iSheet->Row(series ? _L("Every repetition") : _L("Delete"), ETrue);
 		iSheet->Row(_L("Cancel"));
 		ShowSheet();
 		DrawNow();

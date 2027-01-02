@@ -375,7 +375,7 @@ private:
 		else if (aSheet == ESheetTalk && aRow == 1 && at >= 0)
 			{
 			iSheet->Begin(ESheetDeleteTalk, _L("Delete the whole conversation?"));
-			iSheet->Row(_L("Delete"));
+			iSheet->Row(_L("Delete"), ETrue);
 			iSheet->Row(_L("Cancel"));
 			ShowSheet();
 			}

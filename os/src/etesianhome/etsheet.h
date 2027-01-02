@@ -7,6 +7,7 @@
 #define ETSHEET_H
 
 #include "etframe.h"
+#include "etlit.h"
 #include "etshapes.h"
 #include "ettouch.h"
 
@@ -39,12 +40,22 @@ public:
 		iTitle = aTitle.Left(iTitle.MaxLength());
 		iChosen = aChosen;
 		iCount = 0;
+		iHarm = 0;
 		iHeld = KNone;
 		}
-	void Row(const TDesC& aText)
+	// aHarm: in a question, this answer takes something away
+	void Row(const TDesC& aText, TBool aHarm = EFalse)
 		{
+		if (aHarm && iCount < KRows)
+			iHarm |= 1 << iCount;
 		if (iCount < KRows)
 			iRow[iCount++] = aText.Left(iRow[0].MaxLength());
+		}
+	// the fonts of a question (a sheet whose title ends with a question mark): its text and its buttons. They belong to the caller
+	void Asking(const CFont& aBig, const CFont& aKey)
+		{
+		iBigFont = &aBig;
+		iKeyFont = &aKey;
 		}
 	// aUnit: 1 dp in 1/256 pixel. The fonts belong to the caller
 	void Show(const TRect& aPage, TInt aUnit, const CFont& aTitle, const CFont& aRow)
@@ -61,6 +72,11 @@ public:
 		iUnit = aUnit;
 		iTitleFont = &aTitle;
 		iRowFont = &aRow;
+		if (Asks())
+			{
+			PlaceQuestion();
+			return;
+			}
 		const TInt w = Min(aPage.Width() - 2 * Dp(8), Dp(340));
 		iTitleH = iTitle.Length() ? Dp(32) : 0;
 		iRowH = Max(iRowFont->HeightInPixels() + Dp(6), Min(Dp(52), (aPage.Height() - 2 * Dp(8) - iTitleH) / Max(1, iCount)));
@@ -130,6 +146,11 @@ public:
 	// on its way up the panel is lower by iBelow and the page behind it is not as dark yet
 	void Draw(CBitmapContext& aGc) const
 		{
+		if (Asks())
+			{
+			DrawQuestion(aGc);
+			return;
+			}
 		CEtSheet* const self = const_cast<CEtSheet*>(this);
 		const TRect place = iPanel;
 		self->iPanel.Move(0, place.Height() * iBelow / KFull);
@@ -138,7 +159,122 @@ public:
 		}
 
 private:
-	enum { KFull = 1024, KRiseTime = 220 };
+	enum { KFull = 1024, KRiseTime = 220, KFadeTime = 200, KLines = 4 };
+
+	// ---- a question ------------------------------------------------------------------------------------------------------------------------------------------------
+	TBool Asks() const { return iBigFont && iTitle.Length() && iTitle[iTitle.Length() - 1] == '?'; }
+	void PlaceQuestion()
+		{
+		// the lines of the question, broken between words
+		const TInt wide = Min(iPage.Width() - 2 * Dp(16), Dp(420));
+		TPtrC rest(iTitle);
+		iLines = 0;
+		while (rest.Length() && iLines < KLines)
+			{
+			TInt n = iBigFont->TextCount(rest, wide);
+			if (n < rest.Length())
+				{
+				const TInt gap = rest.Left(n + 1).LocateReverse(' ');
+				if (gap > 0)
+					n = gap;
+				}
+			n = Max(1, n);
+			iLine[iLines++].Set(rest.Left(n));
+			rest.Set(rest.Mid(n));
+			while (rest.Length() && rest[0] == ' ')
+				rest.Set(rest.Mid(1));
+			}
+		iRowH = Dp(40);
+		iTitleH = iLines * Dp(25) + Dp(16);
+		const TSize key(Min(Dp(215), wide), iRowH);
+		const TInt h = iTitleH + iCount * iRowH + (iCount - 1) * Dp(8);
+		iPanel = TRect(TPoint(iPage.iTl.iX + (iPage.Width() - wide) / 2, iPage.iTl.iY + (iPage.Height() - h) / 2), TSize(wide, h));
+		if (iKeySize != key)
+			{
+			iKeySize = key;
+			TRAP_IGNORE(MakeKeyL(0, 0xFFFFFF));
+			TRAP_IGNORE(MakeKeyL(1, 0xDA201E));
+			iShade = -1;
+			}
+		}
+	// the picture of a button, and under the finger: the light comes from below
+	void MakeKeyL(TInt aAt, TUint32 aColour)
+		{
+		const TUint32 top = EtMix(0xFFFFFF, aColour, 26), end = EtMix(0, aColour, 31), rim = EtMix(0, aColour, 77);
+		MakeLitL(iKey[aAt][0], iKeyMask, iKeySize.iWidth, iKeySize.iHeight, 0, 2, top, aColour, end, EtMix(0xFFFFFF, aColour, 102), rim);
+		MakeLitL(iKey[aAt][1], iKeyMask, iKeySize.iWidth, iKeySize.iHeight, 0, 2, end, KNoMid, aColour, rim, rim);
+		}
+	TRect KeyPlace(TInt aI) const
+		{
+		return TRect(TPoint(iPanel.iTl.iX + (iPanel.Width() - iKeySize.iWidth) / 2, iPanel.iTl.iY + iTitleH + aI * (iRowH + Dp(8))), iKeySize);
+		}
+	// the mask of the buttons while the question comes: as much of it as there is light
+	const CFbsBitmap& Shaded(TInt aLight) const
+		{
+		if (aLight >= KFull)
+			return iKeyMask;
+		if (iShade < 0 && (iFadeMask.Handle() == 0 || iFadeMask.SizeInPixels() != iKeySize))
+			{
+			iFadeMask.Reset();
+			if (iFadeMask.Create(iKeySize, EGray256) != KErrNone)
+				return iKeyMask;
+			}
+		if (iShade != aLight)
+			{
+			iShade = aLight;
+			iFadeMask.LockHeap();
+			const TUint8* const from = (const TUint8*)iKeyMask.DataAddress();
+			TUint8* const to = (TUint8*)iFadeMask.DataAddress();
+			for (TInt i = CFbsBitmap::ScanLineLength(iKeySize.iWidth, EGray256) * iKeySize.iHeight - 1; i >= 0; i--)
+				to[i] = (TUint8)(from[i] * aLight / KFull);
+			iFadeMask.UnlockHeap();
+			}
+		return iFadeMask;
+		}
+	void DrawQuestion(CBitmapContext& aGc) const
+		{
+		const TInt light = KFull - iBelow, mid = iPage.iTl.iY + iPage.Height() / 2;
+		const TInt size = 922 + 102 * light / KFull;			// the parts stand closer to the middle at first: 0.9 to 1
+		aGc.SetPenStyle(CGraphicsContext::ENullPen);
+		aGc.SetBrushStyle(CGraphicsContext::ESolidBrush);
+		aGc.SetBrushColor(TRgb(0, 0, 0, 0xE0 * light / KFull));
+		aGc.DrawRect(iPage);
+		for (TInt i = 0; i < iLines; i++)
+			{
+			TRect r(iPanel.iTl.iX, iPanel.iTl.iY + i * Dp(25), iPanel.iBr.iX, iPanel.iTl.iY + (i + 1) * Dp(25));
+			r.Move(0, (r.iTl.iY - mid) * size / KFull - (r.iTl.iY - mid));
+			Centred(aGc, *iBigFont, iLine[i], r, TRgb(0xFF, 0xFF, 0xFF, 0xFF * light / KFull));
+			}
+		const CFbsBitmap& mask = Shaded(light);
+		for (TInt i = 0; i < iCount; i++)
+			{
+			TRect r = KeyPlace(i);
+			r.Move(0, (r.iTl.iY - mid) * size / KFull - (r.iTl.iY - mid));
+			const TBool red = (iHarm >> i) & 1, down = i == iHeld;
+			aGc.SetBrushStyle(CGraphicsContext::ENullBrush);
+			aGc.BitBltMasked(r.iTl, &iKey[red ? 1 : 0][down ? 1 : 0], TRect(TPoint(0, 0), iKeySize), &mask, EFalse);
+			if (i == iFocus && !iBelow)
+				{
+				TRect ring(r);
+				ring.Grow(Dp(3), Dp(3));
+				iShapes.Ends(aGc, ring, ring.Height() / 2, Max(1, Dp(2)), TRgb(0x45, 0x91, 0xFF));
+				}
+			if (!iBelow || light > KFull / 2)
+				Centred(aGc, *iKeyFont, iRow[i], r, down ? (red ? TRgb(0xF0, 0xBC, 0xBB) : TRgb(0x8C, 0x8C, 0x8C)) : red ? TRgb(0xFF, 0xFF, 0xFF) : TRgb(0, 0, 0));
+			}
+		}
+	static void Centred(CBitmapContext& aGc, const CFont& aFont, const TDesC& aText, const TRect& aR, TRgb aColour)
+		{
+		aGc.UseFont(&aFont);
+		aGc.SetBrushStyle(CGraphicsContext::ENullBrush);
+		aGc.SetPenStyle(CGraphicsContext::ESolidPen);
+		aGc.SetPenColor(aColour);
+		EtDrawText(aGc, aFont, aText, aR, (aR.Height() + aFont.AscentInPixels() - aFont.DescentInPixels()) / 2, CGraphicsContext::ECenter);
+		aGc.DiscardFont();
+		aGc.SetPenStyle(CGraphicsContext::ENullPen);
+		}
+
+	// ---- the way up -----------------------------------------------------------------------------------------------------------------------------------------------
 
 	void Rise()
 		{
@@ -166,7 +302,7 @@ private:
 		}
 	void Step()
 		{
-		const TReal f = (TReal)(User::NTickCount() - iStart) / (TReal)KRiseTime;
+		const TReal f = (TReal)(User::NTickCount() - iStart) / (TReal)(Asks() ? KFadeTime : KRiseTime);
 		if (f >= 1.0)
 			Rest();
 		else
@@ -235,7 +371,7 @@ private:
 	TInt At(const TPoint& aP) const
 		{
 		for (TInt i = 0; i < iCount; i++)
-			if (RowRect(i).Contains(aP))
+			if ((Asks() ? KeyPlace(i) : RowRect(i)).Contains(aP))
 				return i;
 		return KNone;
 		}
@@ -269,6 +405,14 @@ private:
 	TInt iBelow = 0;					// of KFull: how far the panel still has to go
 	const CFont* iTitleFont = NULL;		// not owned
 	const CFont* iRowFont = NULL;		// not owned
+	const CFont* iBigFont = NULL;		// not owned; a question's
+	const CFont* iKeyFont = NULL;		// not owned
+	TPtrC iLine[KLines];				// the lines of the question, in iTitle
+	TInt iLines = 0;
+	TUint iHarm = 0;					// a bit for each answer that takes something away
+	mutable CFbsBitmap iKey[2][2], iKeyMask, iFadeMask;	// white and red; as it is and pressed
+	TSize iKeySize;
+	mutable TInt iShade = -1;
 	TBuf<48> iTitle;
 	TBuf<48> iRow[KRows];
 	TInt iCount = 0, iChosen = KNone, iFocus = KNone, iHeld = KNone, iSheet = 0;

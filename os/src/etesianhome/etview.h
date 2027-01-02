@@ -50,7 +50,7 @@ public:
 class CEtView : public CCoeControl, public MEtRolled, public MEtSheet, public MEikEdwinObserver
 	{
 public:
-	enum TFont { EFHead, EFName, EFRow, EFBody, EFSum, EFLetter, EFBig, EFonts };
+	enum TFont { EFHead, EFName, EFRow, EFBody, EFSum, EFLetter, EFBig, EFKey, EFonts };
 	enum TSign { EBack, EPlus, EPen, EBin, EHandset, ESearch, ECross, ERefresh };
 
 	~CEtView()
@@ -522,6 +522,8 @@ private:
 		iF[EFSum] = Font(KEtFont, Sc(13), EFalse);
 		iF[EFLetter] = Font(KEtFont, Sc(13), ETrue);
 		iF[EFBig] = Font(KEtFont, Sc(28), ETrue);
+		iF[EFKey] = Font(KEtFont, Sc(15), ETrue);
+		iSheet->Asking(*iF[EFHead], *iF[EFKey]);
 		iHeadH = Sc(iW > iH ? 42 : 48);
 		iToolH = Sc(iW > iH ? 37 : 48);
 		iPlate = Sc(40);

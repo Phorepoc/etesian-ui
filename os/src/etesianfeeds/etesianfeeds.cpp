@@ -368,9 +368,9 @@ private:
 			SignInL(aRow + 1);
 		else if (aRow == Rows() - 1)
 			{
-			iSheet->Begin(ESheetSignOut, _L("Sign out"));
+			iSheet->Begin(ESheetSignOut, _L("Sign out?"));
 			iSheet->Row(_L("Keep the feeds here"));
-			iSheet->Row(_L("Remove the feeds here"));
+			iSheet->Row(_L("Remove the feeds here"), ETrue);
 			iSheet->Row(_L("Cancel"));
 			ShowSheet();
 			}
@@ -1103,16 +1103,16 @@ private:
 		else if (aSheet == ESheetFeed && aRow == 3 && iStories->Remote(iPicked))
 			{
 			iSheet->Begin(ESheetLeave, _L("Remove this feed and its stories?"));
-			iSheet->Row(_L("Remove here only"));
+			iSheet->Row(_L("Remove here only"), ETrue);
 			if (EtFeed::TSync::Changes(iStories->Account().service))
-				iSheet->Row(_L("Remove on the server too"));
+				iSheet->Row(_L("Remove on the server too"), ETrue);
 			iSheet->Row(_L("Cancel"));
 			ShowSheet();
 			}
 		else if (aSheet == ESheetFeed && aRow == 3)
 			{
 			iSheet->Begin(ESheetRemove, _L("Remove this feed and its stories?"));
-			iSheet->Row(_L("Remove"));
+			iSheet->Row(_L("Remove"), ETrue);
 			iSheet->Row(_L("Cancel"));
 			ShowSheet();
 			}

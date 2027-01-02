@@ -622,7 +622,7 @@ private:
 		TBuf<32> t;
 		Clock(iAlarms->At(aRow).iMinute, t);
 		iSheet->Begin(ESheetRow, t);
-		iSheet->Row(_L("Delete"));
+		iSheet->Row(_L("Delete"), ETrue);
 		iSheet->Row(_L("Cancel"));
 		ShowSheet();
 		return ETrue;
@@ -692,7 +692,7 @@ private:
 				{
 				iPicked = iNow.iId;
 				iSheet->Begin(ESheetDelete, _L("Delete this alarm?"));
-				iSheet->Row(_L("Delete"));
+				iSheet->Row(_L("Delete"), ETrue);
 				iSheet->Row(_L("Cancel"));
 				ShowSheet();
 				DrawNow();

@@ -65,9 +65,9 @@ private:
 			KeepField();
 			if (iDirty)
 				{
-				iSheet->Begin(ESheetDiscard, _L("Changes are not saved"));
+				iSheet->Begin(ESheetDiscard, _L("Save the changes?"));
 				iSheet->Row(_L("Save"));
-				iSheet->Row(_L("Discard"));
+				iSheet->Row(_L("Discard"), ETrue);
 				ShowSheet();
 				}
 			else
@@ -733,7 +733,7 @@ private:
 		iShort = iName.Left(iShort.MaxLength());
 		t.Format(_L("Delete %S?"), &iShort);
 		iSheet->Begin(ESheetDelete, t);
-		iSheet->Row(_L("Delete"));
+		iSheet->Row(_L("Delete"), ETrue);
 		iSheet->Row(_L("Cancel"));
 		ShowSheet();
 		DrawNow();
