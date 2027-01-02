@@ -398,7 +398,7 @@ private:
 		}
 
 	// ---- drawing -------------------------------------------------------------------------------------------------------------------------------------------------
-	void DrawFrame(CWindowGc& aGc) const
+	void DrawFrame(CBitmapContext& aGc) const
 		{
 		Head(aGc, iPage < 0 ? _L("Etesian settings") : GroupName(iPage));
 		Key(aGc, LeftKey(), EBack);
@@ -647,6 +647,7 @@ private:
 	void Turn(TInt aPage)
 		{
 		const TInt was = iPage;
+		Slide((aPage >= 0) - (was >= 0));
 		Still();
 		if (was < 0)
 			iMainScroll = iScroll;

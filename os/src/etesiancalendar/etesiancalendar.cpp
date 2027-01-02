@@ -291,6 +291,8 @@ private:
 	// ---- pages -------------------------------------------------------------------------------------------------------------------------------------------------
 	void Go(TPage aPage)
 		{
+		static const TInt8 level[] = { 0, 0, 0, 0, 1, 2 };		// how far in each page lies
+		Slide(level[aPage] - level[iPage]);
 		Still();
 		CloseField();
 		if (iPage == EWeek)
@@ -504,7 +506,7 @@ private:
 		}
 
 	// ---- drawing -----------------------------------------------------------------------------------------------------------------------------------------------
-	void DrawFrame(CWindowGc& aGc) const
+	void DrawFrame(CBitmapContext& aGc) const
 		{
 		if (iPage == ENotes)
 			{

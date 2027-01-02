@@ -141,6 +141,8 @@ private:
 	// ---- pages -------------------------------------------------------------------------------------------------------------------------------------------------
 	void Go(TPage aPage)
 		{
+		static const TInt8 level[] = { 0, 0, 1, 1 };		// how far in each page lies
+		Slide(level[aPage] - level[iPage]);
 		Still();
 		CloseField();
 		iPage = aPage;
@@ -402,7 +404,7 @@ private:
 		const TTime t(TDateTime(2026, EJanuary, 0, aMinute / 60, aMinute % 60, 0, 0));
 		TRAP_IGNORE(t.FormatL(aOut, _L("%-B%J%:1%T%+B")));
 		}
-	void DrawFrame(CWindowGc& aGc) const
+	void DrawFrame(CBitmapContext& aGc) const
 		{
 		if (iPage == EAlarm)
 			{

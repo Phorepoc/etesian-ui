@@ -191,6 +191,8 @@ private:
 	// ---- pages --------------------------------------------------------------------------------------------------------------------------------------------
 	void Go(TPage aPage)
 		{
+		static const TInt8 level[] = { 0, 1, 2, 3, 3 };		// how far in each page lies
+		Slide(level[aPage] - level[iPage]);
 		Still();
 		if (iPage == EList && aPage != EList)
 			iListAt = iScroll;
@@ -698,7 +700,7 @@ private:
 			}
 		}
 	// the letter under the finger at the edge
-	void DrawOver(CWindowGc& aGc, const TRect& aB) const
+	void DrawOver(CBitmapContext& aGc, const TRect& aB) const
 		{
 		if (!iJump)
 			return;
@@ -709,7 +711,7 @@ private:
 		l.Append(iJump);
 		Text(aGc, EFBig, l, r, KRgbWhite, CGraphicsContext::ECenter);
 		}
-	void DrawFrame(CWindowGc& aGc) const
+	void DrawFrame(CBitmapContext& aGc) const
 		{
 		CEtView::Head(aGc, Head());
 		if (iPage == EList)

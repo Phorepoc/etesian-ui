@@ -6,6 +6,7 @@
 #ifndef ETVIEW_H
 #define ETVIEW_H
 
+#include <e32math.h>
 #include <e32debug.h>
 #include <eikstart.h>
 #include <aknapp.h>
@@ -56,6 +57,8 @@ public:
 	~CEtView()
 		{
 		delete iGlideTimer;
+		DropSlide();
+		delete iSlideTimer;
 		delete iNoteTimer;
 		delete iLongTimer;
 		delete iRoll;
@@ -110,9 +113,9 @@ protected:
 	// ---- what an application says ------------------------------------------------------------------------------------------------------------------------------
 	virtual TRect Band() const = 0;														// the part that scrolls
 	virtual TInt PageHeight() const = 0;
-	virtual void DrawFrame(CWindowGc& aGc) const = 0;									// around the band; the ground and the bar are there already
+	virtual void DrawFrame(CBitmapContext& aGc) const = 0;									// around the band; the ground and the bar are there already
 	virtual void DrawPage(CBitmapContext& aGc, const TRect& aStrip) const = 0;			// this strip of the band; its ground is there already
-	virtual void DrawOver(CWindowGc&, const TRect&) const {}							// on top of the band, does not scroll
+	virtual void DrawOver(CBitmapContext&, const TRect&) const {}							// on top of the band, does not scroll
 	virtual TBool Black() const { return EFalse; }										// black whatever the user has chosen
 	virtual TBool Rolls() const { return ETrue; }										// the picture of the page can be moved (no field in it)
 	virtual void LaidOut() {}															// new measures
@@ -135,6 +138,7 @@ protected:
 		iShapes = new (ELeave) CEtShapes;
 		iRoll = new (ELeave) CEtRoll;
 		iGlideTimer = CEtFrames::NewL(CActive::EPriorityStandard);
+		iSlideTimer = CEtFrames::NewL(CActive::EPriorityStandard);
 		iLongTimer = CPeriodic::NewL(CActive::EPriorityStandard);
 		iNoteTimer = CPeriodic::NewL(CActive::EPriorityStandard);
 		iSheet = new (ELeave) CEtSheet(*this, *iShapes);
@@ -511,6 +515,7 @@ private:
 		}
 	void Layout(const TRect& aRect)
 		{
+		DropSlide();
 		iW = aRect.Width();
 		iH = aRect.Height();
 		iUnit = Min(iW, iH);
@@ -551,7 +556,89 @@ private:
 		}
 	void Draw(const TRect&) const
 		{
-		CWindowGc& gc = SystemGc();
+		if (iSlide && const_cast<CEtView*>(this)->DrawSlide(SystemGc()))
+			return;
+		Paint(SystemGc());
+		}
+	// ---- from page to page (design guide 07: 350 ms, a page further in comes from the right, Back sends it there again). The bar at the bottom stays
+	// to be called before the page changes; aDeeper: levels further in, less than 0 = back, 0 = a page beside this one, which is just there
+	void Slide(TInt aDeeper)
+		{
+		DropSlide();
+		if (!aDeeper || !IsVisible() || iH <= iToolH)
+			return;
+		TRAPD(r, iSlideFrom = PictureL());
+		if (r == KErrNone)
+			iSlide = aDeeper > 0 ? 1 : -1;
+		}
+	void DropSlide()
+		{
+		if (iSlideTimer)
+			iSlideTimer->Cancel();
+		iSlide = 0;
+		iSlideAt = 0;
+		delete iSlideFrom;
+		iSlideFrom = NULL;
+		delete iSlideTo;
+		iSlideTo = NULL;
+		}
+	CFbsBitmap* PictureL() const
+		{
+		CFbsBitmap* const b = new (ELeave) CFbsBitmap;
+		CleanupStack::PushL(b);
+		User::LeaveIfError(b->Create(TSize(iW, iH), EColor16MU));
+		CFbsBitmapDevice* const dev = CFbsBitmapDevice::NewL(b);
+		CleanupStack::PushL(dev);
+		CFbsBitGc* gc = NULL;
+		User::LeaveIfError(dev->CreateContext(gc));
+		Paint(*gc);
+		delete gc;
+		CleanupStack::PopAndDestroy(dev);
+		CleanupStack::Pop(b);
+		return b;
+		}
+	// EFalse: no memory for it, the page is just there
+	TBool DrawSlide(CWindowGc& aGc)
+		{
+		if (!iSlideTo)
+			{
+			TRAPD(r, iSlideTo = PictureL());
+			if (r != KErrNone)
+				{
+				DropSlide();
+				return EFalse;
+				}
+			iSlideBegun = User::NTickCount();
+			iSlideTimer->Start(TCallBack(SlideTick, this));
+			}
+		const TInt h = iH - iToolH, x = iSlideAt;
+		const TRect page(0, 0, iW, h);
+		aGc.BitBlt(TPoint(0, h), iSlideTo, TRect(0, h, iW, iH));
+		aGc.SetClippingRect(page);
+		aGc.BitBlt(TPoint(iSlide > 0 ? -x : x, 0), iSlideFrom, page);
+		if (x > 0)
+			aGc.BitBlt(TPoint(iSlide > 0 ? iW - x : x - iW, 0), iSlideTo, page);
+		aGc.CancelClippingRect();
+		return ETrue;
+		}
+	static TInt SlideTick(TAny* aSelf)
+		{
+		CEtView* const self = static_cast<CEtView*>(aSelf);
+		const TInt ms = (TInt)(User::NTickCount() - self->iSlideBegun);
+		if (ms >= 350)
+			{
+			self->DropSlide();
+			self->DrawNow();
+			return 0;
+			}
+		TReal left = 0;
+		Math::Pow(left, 1.0 - (TReal)ms / 350, 3.0);
+		self->iSlideAt = (TInt)(self->iW * (1.0 - left));
+		self->DrawNow(TRect(0, 0, self->iW, self->iH - self->iToolH));
+		return 0;
+		}
+	void Paint(CBitmapContext& gc) const
+		{
 		const TRect b = Band();
 		if (!iMoving)
 			{
@@ -609,7 +696,7 @@ private:
 		v->DrawBand();
 		return EFalse;
 		}
-	TInt CountComponentControls() const { return FieldThere() ? 1 : 0; }
+	TInt CountComponentControls() const { return FieldThere() && !iSlide ? 1 : 0; }		// a field waits until its page is there
 	CCoeControl* ComponentControl(TInt) const { return Input(); }
 
 	void AskKeyboard()
@@ -683,6 +770,11 @@ private:
 		}
 	void HandlePointerEventL(const TPointerEvent& aE)
 		{
+		if (iSlide && aE.iType == TPointerEvent::EButton1Down)
+			{
+			DropSlide();				// a touch does not wait for the motion
+			DrawNow();
+			}
 		if (iSheet->Visible())
 			{
 			if (iSheet->Pointer(aE))
@@ -808,6 +900,11 @@ protected:
 	TEtInk iInk;
 	TInt iW = 0, iH = 0, iUnit = 0, iHeadH = 0, iToolH = 0, iPlate = 0, iBigPlate = 0, iTb = 0;
 	TInt iScroll = 0, iSel = -1, iHeld = -1;
+	CEtFrames* iSlideTimer = NULL;
+	CFbsBitmap* iSlideFrom = NULL;	// the page that goes and the one that comes
+	CFbsBitmap* iSlideTo = NULL;
+	TInt iSlide = 0, iSlideAt = 0;	// 1 further in, -1 back; how far, in pixels
+	TUint iSlideBegun = 0;
 	TPoint iDown;
 	TBool iOnBar = EFalse;			// the finger went down on the bar and is still there
 	TEtBackKey iBack;

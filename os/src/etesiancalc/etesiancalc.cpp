@@ -245,7 +245,7 @@ private:
 			aTo.Append(aFrom[i] == '.' ? TUint(point) : aFrom[i] == '-' ? 0x2212u : TUint(aFrom[i]));
 		}
 	TBool Black() const { return ETrue; }			// as the one it is modelled on
-	void DrawFrame(CWindowGc& aGc) const { Key(aGc, LeftKey(), EBack); }
+	void DrawFrame(CBitmapContext& aGc) const { Key(aGc, LeftKey(), EBack); }
 	void DrawPage(CBitmapContext& aGc, const TRect&) const
 		{
 		const TRect erase = KeyRect(KErase);

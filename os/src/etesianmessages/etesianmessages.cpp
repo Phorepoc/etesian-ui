@@ -113,6 +113,8 @@ private:
 	// ---- pages -------------------------------------------------------------------------------------------------------------------------------------------------
 	void Go(TPage aPage)
 		{
+		static const TInt8 level[] = { 0, 1, 1 };		// how far in each page lies
+		Slide(level[aPage] - level[iPage]);
 		Still();
 		if (iPage == EList && aPage != EList)
 			iListAt = iScroll;
@@ -447,7 +449,7 @@ private:
 		}
 
 	// ---- drawing -----------------------------------------------------------------------------------------------------------------------------------------------
-	void DrawFrame(CWindowGc& aGc) const
+	void DrawFrame(CBitmapContext& aGc) const
 		{
 		if (iPage == ETalk)
 			{

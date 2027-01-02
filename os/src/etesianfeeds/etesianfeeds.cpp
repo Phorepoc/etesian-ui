@@ -163,6 +163,8 @@ private:
 	// ---- pages -------------------------------------------------------------------------------------------------------------------------------------------------
 	void Go(TPage aPage)
 		{
+		static const TInt8 level[] = { 1, 2, 0, 1, 1, 1, 2 };		// how far in each page lies
+		Slide(level[aPage] - level[iPage]);
 		Still();
 		const TPage from = iPage;
 		if (from == EList && aPage == EStory)
@@ -707,7 +709,7 @@ private:
 	enum { KTools = 4 };
 	TRect ToolKey(TInt aI) const { TRect r(LeftKey()); r.Move(aI * (iW - 2 * KeyLeft() - iTb) / (KTools - 1), 0); return r; }
 	TRect StarIn(const TRect& aKey) const { TRect r(aKey); r.Shrink(aKey.Width() / 4, aKey.Height() / 4); return r; }
-	void DrawFrame(CWindowGc& aGc) const
+	void DrawFrame(CBitmapContext& aGc) const
 		{
 		const TInt thin = Max(1, Sc(3) / 2);
 		if (iPage == EStory)
