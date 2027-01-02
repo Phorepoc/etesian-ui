@@ -19,7 +19,6 @@ class MEtBehind
 public:
 	virtual void Behind(TInt aShare, const TRect& aSeen) = 0;		// draw the home screen in this part of the display; aShare 0 (far away) .. 1024 (here)
 	virtual void Placed(TInt aShare, const TRect& aSeen) = 0;		// the window of the application has moved there
-	virtual void Placed(TInt aShare, const TRect& aSeen) = 0;		// the window of the application has moved there
 	virtual void BehindEnd() = 0;									// the motion is over
 	virtual void Moved(TInt aWhat) = 0;								// TEtMove::TEnd
 	};
@@ -173,7 +172,6 @@ private:
 			iHome.Behind(iShare, seen);
 		Place(far);
 		iHome.Placed(iShare, seen);
-		iHome.Placed(iShare, seen);
 		}
 	void Run(TInt aTo, TInt aMs, TEnd aEnd)
 		{
@@ -198,7 +196,6 @@ private:
 			iDrawn = 0;
 			const TUint was = User::NTickCount();
 			iHome.Behind(iShare, TRect());			// nothing to see of it yet, but its picture is ready
-			iHome.Behind(iShare, TRect());			// nothing to see of it yet, but its picture is ready
 			Set(iFrom);
 			iWs.Finish();
 			iBegun = iSeen = User::NTickCount();
@@ -206,10 +203,7 @@ private:
 			return;
 			}
 		const TUint now = User::NTickCount();
-		const TInt since = (TInt)(now - iSeen);
-		iGap = Max(iGap, since);
-		if (since > KMostAtOnce)
-			iBegun += since - KMostAtOnce;		// held up (a program that starts for the first time loads much): it goes on from where it was
+		iGap = Max(iGap, (TInt)(now - iSeen));
 		iSeen = now;
 		const TInt ms = (TInt)(now - iBegun);
 		if (ms >= iMs)
@@ -244,7 +238,6 @@ private:
 	RWsSession& iWs;
 	TInt iHomeGroup;
 	CEtFrames* iFrames = NULL;
-	enum { KMostAtOnce = 50 };			// milliseconds
 	TInt iGroup = 0, iScale = KPheWgPlaceOne, iSpan = 0, iAt = 0, iShare = 0, iFrom = 0, iTo = 0, iMs = 1, iCount = 0, iDrawn = 0, iFirst = 0, iGap = 0;
 	TUint iBegun = 0, iSeen = 0;
 	TSize iScreen;

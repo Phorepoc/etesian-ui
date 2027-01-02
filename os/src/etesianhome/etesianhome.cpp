@@ -5624,6 +5624,8 @@ private:
 				if (aEdge < 0 || aEdge >= ECount)
 					return;
 				iAct.EdgeStill();
+				iGiven = EFalse;
+				iOwnUp = EFalse;
 				iTaken = EFalse;
 				iEdge = (aEdge == ETopBand) ? (TInt)ETop : aEdge;
 				iStart = p;
@@ -5637,8 +5639,13 @@ private:
 				iLastMs = 0;
 				iV = 0;
 				iTracking = ETrue;
+				iRestAt = p;
+				iTimer->Cancel();
+				iTimer->Start(120000, 120000, TCallBack(RestTick, this));
 				break;
 			case TPointerEvent::EDrag:
+				if (iGiven)
+					GiveOn(EFalse, p);
 				if (!iTracking)
 					return;
 				if (iPoints.Count() < 200)
@@ -5662,6 +5669,7 @@ private:
 					if (in > iSlop && in > ac)
 						{
 						iGesture = ETrue;
+						iTimer->Cancel();
 						const TInt does = iCfgDoes[iEdge];
 						const TInt ms = ElapsedMs();
 						if (ms > 400)
@@ -5685,6 +5693,13 @@ private:
 					}
 				break;
 			case TPointerEvent::EButton1Up:
+				if (iOwnUp)						// the one Pass() sent, the finger is still down
+					{
+					iOwnUp = EFalse;
+					return;
+					}
+				if (iGiven)
+					GiveOn(ETrue, p);
 				if (!iTracking)
 					return;
 				iTimer->Cancel();
@@ -5711,6 +5726,22 @@ private:
 			default:
 				break;
 			}
+		}
+	// a finger that stays where it is does not swipe: the key under it (the lowest part of every bar lies in the zone) shows that it is pressed, and a long press works
+	static TInt RestTick(TAny* aThis)
+		{
+		CEtEdges* s = static_cast<CEtEdges*>(aThis);
+		if (!s->iTracking || s->iGesture || s->iDone)
+			{
+			s->iTimer->Cancel();
+			return 0;
+			}
+		const TPoint p = s->iPoints.Count() ? s->iPoints[s->iPoints.Count() - 1] : s->iStart;
+		const TPoint d = p - s->iRestAt;
+		s->iRestAt = p;
+		if (d.iX * d.iX + d.iY * d.iY <= s->iSlop * s->iSlop / 4)
+			s->Pass(ETrue);					// starts the timer again for the strips to come back
+		return 0;
 		}
 	void StartHold()
 		{
@@ -5922,6 +5953,25 @@ private:
 		return aP;
 		}
 	// not a gesture: the strips step aside and the pointer sequence goes to what is under them
+	// the strips are back while the finger given to an application is still down, and its window does not hold the pointer (few but ours do): they
+	// go away again, and the application gets the end it missed
+	void GiveOn(TBool aUp, const TPoint& aP)
+		{
+		iPassing = ETrue;
+		Apply();
+		if (aUp)
+			{
+			iGiven = EFalse;
+			TRawEvent ev;
+			ev.Set(TRawEvent::EButton1Down, Digitiser(aP).iX, Digitiser(aP).iY);
+			iWs.SimulateRawEvent(ev);
+			ev.Set(TRawEvent::EButton1Up, Digitiser(aP).iX, Digitiser(aP).iY);
+			iWs.SimulateRawEvent(ev);
+			iWs.Flush();
+			}
+		iTimer->Cancel();
+		iTimer->Start(400000, 400000, TCallBack(BackTick, this));
+		}
 	void Pass(TBool aMoved)
 		{
 		if (iDone)
@@ -5931,6 +5981,15 @@ private:
 		Apply();
 		TRawEvent ev;
 		const TPoint s0 = iPoints.Count() ? iPoints[0] : iStart;
+		if (aMoved)
+			{
+			// the finger is down and the strip holds the pointer, hidden or not: an up of its own, which the strip does not look at any more, sets it free
+			iTracking = EFalse;
+			iGiven = ETrue;
+			iOwnUp = ETrue;
+			ev.Set(TRawEvent::EButton1Up, Digitiser(s0).iX, Digitiser(s0).iY);
+			iWs.SimulateRawEvent(ev);
+			}
 		ev.Set(TRawEvent::EPointerMove, Digitiser(s0).iX, Digitiser(s0).iY);
 		iWs.SimulateRawEvent(ev);
 		ev.Set(TRawEvent::EButton1Down, Digitiser(s0).iX, Digitiser(s0).iY);
@@ -5982,6 +6041,9 @@ private:
 	RWindow iWin[ECount];
 	CPeriodic* iTimer = NULL;
 	RArray<TPoint> iPoints;
+	TBool iOwnUp = EFalse;
+	TBool iGiven = EFalse;				// the finger that went down on a strip belongs to the application now
+	TPoint iRestAt;						// where the finger was at the last look
 	TSize iScreen;
 	TBool iStripsLive = EFalse;
 	TInt iMode = -1, iZone = 20, iSlop = 8, iEdge = 0;
