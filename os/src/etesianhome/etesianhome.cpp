@@ -96,7 +96,7 @@ const TUint32 KLogsNewMissedCalls = 6;
 // the stock task switcher's exclusions (tsfswengine): the hidden-apps property, and apps that are never shown
 const TUid KPSUidUikonCat = { 0x101F8773 };
 const TUint32 KUikAppHiddenList = 0x10;
-const TUint32 KAlwaysHiddenUids[] = { 0x100056CF /* screensaver */, 0x102750F0 /* idle app */ };
+const TUint32 KAlwaysHiddenUids[] = { 0x100056CF /* screensaver */, 0x102750F0 /* idle app */, 0x10283322 /* lock program */ };
 
 // Etesian dark-mode tokens (design/tokens, AGPL-3.0-only)
 const TUint32 KColBg = 0x000000;
