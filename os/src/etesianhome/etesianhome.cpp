@@ -63,6 +63,7 @@
 #include "etshapes.h"
 #include "etframe.h"
 #include "etmove.h"
+#include "ettell.h"
 #include "etroll.h"
 #include "etscale.h"
 #include "etmusic.h"
@@ -6832,6 +6833,30 @@ public:
 		iCoeEnv->RootWin().SetOrdinalPosition(1);
 		return ETrue;
 		}
+	// an Etesian application whose first page is left (ettell.h)
+	MCoeMessageObserver::TMessageResponse HandleMessageL(TUint32 aFrom, TUid aMessage, const TDesC8& aText)
+		{
+		_LIT8(KLeave, "leave ");
+		if (aMessage.iUid != (TInt)TEtTell::KHome || aText.Left(6) != KLeave)
+			return CAknAppUi::HandleMessageL(aFrom, aMessage, aText);
+		TInt group = 0;
+		TLex8 lex(aText.Mid(6));
+		if (lex.Val(group) != KErrNone || group <= 0)
+			return MCoeMessageObserver::EMessageHandled;
+		RWsSession& ws = iEikonEnv->WsSession();
+		CArrayFixFlat<TInt>* const ids = new (ELeave) CArrayFixFlat<TInt>(8);
+		const TBool mine = ws.WindowGroupList(0, ids) == KErrNone && ids->Count() > 1 && (*ids)[0] == group && (*ids)[1] == HomeGroup();
+		delete ids;
+		if (mine && !Moving() && Take(CEtMove::EToRight, EThenEnd))
+			iMove->LetGo(ETrue, EFalse);
+		else
+			{
+			TApaTask t(ws);
+			t.SetWgId(group);
+			t.EndTask();
+			}
+		return MCoeMessageObserver::EMessageHandled;
+		}
 	TBool EdgeTake(TInt aEdge, TInt aDoes)
 		{
 		static const CEtMove::TWay ways[] = { CEtMove::EToRight, CEtMove::EToLeft, CEtMove::EToTop, CEtMove::EToBottom };		// CEtEdges: left, right, bottom, top
@@ -6870,6 +6895,13 @@ public:
 			t.SetWgId(iMove->Group());
 			t.EndTask();
 			EdgeClosed();
+			}
+		else if (after == EThenEnd)
+			{
+			TApaTask t(iEikonEnv->WsSession());
+			t.SetWgId(iMove->Group());
+			ToHome(EFalse);
+			t.EndTask();
 			}
 		else
 			ToHome(EFalse);
@@ -7174,7 +7206,7 @@ public:
 private:
 	CEtHomeContainer* iView = NULL;
 	TInt iMenuKey = -1;
-	enum { EThenHome, EThenClose };		// what happens when the application has left the display
+	enum { EThenHome, EThenClose, EThenEnd };		// what happens when the application has left the display
 	CEtMove* iMove = NULL;
 	CEtFrames* iWait = NULL;			// runs while a program starts
 	TUid iAwait = { 0 };

@@ -27,6 +27,7 @@
 #include "etframe.h"
 #include "etroll.h"
 #include "etsheet.h"
+#include "ettell.h"
 #include "etnative.h"
 #include "etlit.h"
 #include "etink.h"
@@ -149,7 +150,15 @@ protected:
 		SetRect(aRect);
 		Layout(aRect);
 		}
-	void Leave() { CEikonEnv::Static()->EikAppUi()->HandleCommandL(EEikCmdExit); }
+	void Leave()
+		{
+		if (!iLeaving && TEtTell::Leave(iCoeEnv->WsSession(), iCoeEnv->RootWin().Identifier()))
+			{
+			iLeaving = ETrue;				// and if nobody answers, the next touch ends it
+			return;
+			}
+		CEikonEnv::Static()->EikAppUi()->HandleCommandL(EEikCmdExit);
+		}
 
 	// ---- measures ----------------------------------------------------------------------------------------------------------------------------------------------
 	TInt Sc(TInt aDp) const { return (aDp * iUnit + 160) / 320; }
@@ -905,6 +914,7 @@ protected:
 	CFbsBitmap* iSlideTo = NULL;
 	TInt iSlide = 0, iSlideAt = 0;	// 1 further in, -1 back; how far, in pixels
 	TUint iSlideBegun = 0;
+	TBool iLeaving = EFalse;
 	TPoint iDown;
 	TBool iOnBar = EFalse;			// the finger went down on the bar and is still there
 	TEtBackKey iBack;

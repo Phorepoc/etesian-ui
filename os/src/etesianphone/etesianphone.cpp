@@ -40,6 +40,7 @@
 #include "../etesianhome/etlit.h"
 #include "../etesianhome/etink.h"
 #include "../etesianhome/etbackkey.h"
+#include "../etesianhome/ettell.h"
 
 const TUid KEtesianPhoneUid = { 0xE7016B53 };
 _LIT(KFiraRegular, "Fira Sans");
@@ -454,6 +455,13 @@ public:
 			}
 		gc.CancelClippingRect();
 		}
+	void Leave()
+		{
+		if (!iLeaving && TEtTell::Leave(iCoeEnv->WsSession(), iCoeEnv->RootWin().Identifier()))
+			iLeaving = ETrue;
+		else
+			CEikonEnv::Static()->EikAppUi()->HandleCommandL(EEikCmdExit);
+		}
 	TKeyResponse OfferKeyEventL(const TKeyEvent& aKey, TEventCode aType)
 		{
 		if (aType != EEventKey)
@@ -488,7 +496,7 @@ public:
 			}
 		if (c == EKeyEscape)
 			{
-			CEikonEnv::Static()->EikAppUi()->HandleCommandL(EEikCmdExit);
+			Leave();
 			return EKeyWasConsumed;
 			}
 		return EKeyWasNotConsumed;
@@ -511,7 +519,7 @@ public:
 			}
 		if (BackRect().Contains(p))
 			{
-			CEikonEnv::Static()->EikAppUi()->HandleCommandL(EEikCmdExit);
+			Leave();
 			return;
 			}
 		for (TInt t = 0; t < 2; t++)
@@ -558,6 +566,7 @@ private:
 	TInt iInkOf = KErrNotFound;
 	CEtShapes* iShapes = NULL;
 	CFbsBitmap iKeyBmp, iKeyMask, iCallBmp, iCallMask;
+	TBool iLeaving = EFalse;
 	CFbsBitmap iTabBmp[2], iTabMask;		// the row of two parts, plain and chosen
 	TInt iW = 0, iH = 0, iUnit = 0, iHeaderH = 0, iTabH = 0, iToolH = 0, iNumH = 0, iKey = 0, iTbSize = 0, iScroll = 0, iTab = 0, iStatus = 0;
 	TInt iTop = 0, iPadX = 0, iPadY = 0, iSide = 0;		// the content's top, the pad's corner, the width of the side with the number
