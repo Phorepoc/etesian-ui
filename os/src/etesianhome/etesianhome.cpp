@@ -7185,14 +7185,31 @@ public:
 		iAwait = aUid;
 		iAwaited = iReady = 0;
 		iAwaitSince = User::NTickCount();
+		iHeld = ETrue;
+		iCoeEnv->RootWin().SetOrdinalPosition(0, 1);
 		iView->Ring(ETrue);
 		iWait->Start(TCallBack(WaitTick, this));
+		}
+	// in front of the program that starts until its window group has been found and put aside: on a busy start that takes a second, and the program
+	// would stand there whole before it slides in
+	void LetFront(TInt aGroup)
+		{
+		if (!iHeld)
+			return;
+		iHeld = EFalse;
+		iCoeEnv->RootWin().SetOrdinalPosition(0, 0);
+		if (!aGroup)
+			return;
+		TApaTask task(iEikonEnv->WsSession());
+		task.SetWgId(aGroup);
+		task.BringToForeground();
 		}
 	void StopWaiting()
 		{
 		if (!iWait || !iWait->IsActive())
 			return;
 		iWait->Cancel();
+		LetFront(0);
 		iAwaited = 0;
 		iView->Ring(EFalse);
 		if (!Moving())
@@ -7205,7 +7222,7 @@ public:
 		}
 	// the program makes its window group first, before it has any window: the group is put beside the display at once. When the program says it is ready it
 	// gets a moment for its first drawing, then it slides in
-	enum { KRingMost = 10000 };		// milliseconds (the design)
+	enum { KRingMost = 10000, KHeldMost = 3000 };		// milliseconds (the first one: the design)
 	void WaitStep()
 		{
 		RWsSession& ws = iEikonEnv->WsSession();
@@ -7220,14 +7237,18 @@ public:
 				if (!iMove->ComeIn(task.WgId(), ScreenNow(), iView->Size()))
 					{
 					RDebug::Printf("PH: [etesianhome] %08x comes without motion", iAwait.iUid);
+					LetFront(task.WgId());
 					StopWaiting();
 					return;
 					}
 				iAwaited = task.WgId();
 				iAppeared = ms;
+				LetFront(iAwaited);
 				}
 			else if (ms > KRingMost)
 				StopWaiting();
+			else if (ms > KHeldMost)
+				LetFront(0);					// (a call, for example, may want the display)
 			return;
 			}
 		CApaWindowGroupName* n = NULL;
@@ -7518,6 +7539,7 @@ private:
 	CEtFrames* iWait = NULL;			// runs while a program starts
 	TUid iAwait = { 0 };
 	TInt iPrevious = 0;					// the application behind the one that is swiped away
+	TBool iHeld = EFalse;
 	TInt iAfter = EThenHome, iAwaited = 0, iReady = 0, iAppeared = 0;
 	TUint iAwaitSince = 0;
 	CEtEdges* iEdges = NULL;
