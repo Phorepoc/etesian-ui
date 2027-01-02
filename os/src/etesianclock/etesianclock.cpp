@@ -109,7 +109,7 @@ private:
 	TInt Rows() const { return iPage == EList && iAlarms ? iAlarms->Count() : iPage == EWorld && iWorld ? iWorld->Count() + 1 : iPage == EFind && iWorld ? iWorld->Found() : 0; }
 	TInt PageHeight() const { return iPage == EAlarm ? 0 : Rows() * RowH() + Sc(8); }
 	// the two keys in the middle: the alarms, the world
-	TRect ViewKey(TInt aView) const { return TRect(TPoint(iW / 2 + (aView == EList ? -iTb - Sc(5) : Sc(5)), iH - iToolH + Sc(4)), TSize(iTb, iTb)); }
+	TRect ViewKey(TInt aView) const { return EvenKey(aView == EList ? 1 : 2, 4); }
 	TRect RowRect(TInt aRow) const { const TRect b = Band(); const TInt y = b.iTl.iY + aRow * RowH() - iScroll; return TRect(b.iTl.iX, y, b.iBr.iX, y + RowH()); }
 	TRect SwitchRect(const TRect& aRow) const { return TRect(TPoint(aRow.iTl.iX + Sc(11), aRow.iTl.iY + (aRow.Height() - Sc(28)) / 2), TSize(Sc(46), Sc(28))); }
 	// the parts of an alarm's page
@@ -342,8 +342,7 @@ private:
 	void DrawViewKey(CBitmapContext& aGc, TInt aView) const
 		{
 		const TRect r = ViewKey(aView);
-		if (aView == iPage)
-			Lit(aGc, r);
+		Press(aGc, r);
 		ViewSign(aGc, aView, Lip(r), EtRgb(iInk.lip));
 		ViewSign(aGc, aView, r, EtRgb(iInk.sign));
 		}

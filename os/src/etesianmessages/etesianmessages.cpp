@@ -459,6 +459,7 @@ private:
 			if (!FieldThere())
 				Text(aGc, EFBody, iWriting ? _L("") : _L("Write your message"), TRect(w.iTl.iX + Sc(14), w.iTl.iY, w.iBr.iX - Sc(14), w.iBr.iY), EtRgb(iInk.faint));
 			static const TInt8 plane[] = { 27, 30, 76, 50, 27, 70, 35, 50, 27, 30 }, fold[] = { 35, 50, 55, 50 };
+			Press(aGc, RightKey());
 			Way(aGc, RightKey(), plane, 5, Max(1, Sc(3) / 2), iWriting ? EtRgb(iInk.accent) : EtRgb(iInk.faint));
 			Way(aGc, RightKey(), fold, 2, Max(1, Sc(3) / 2), iWriting ? EtRgb(iInk.accent) : EtRgb(iInk.faint));
 			}

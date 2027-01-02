@@ -432,7 +432,7 @@ public:
 		iLabelH = iF[EFLabel]->HeightInPixels() + 2;
 		iCellH = Sc(4) + iTile + Sc(4) + iLabelH + Sc(8);
 		iBottomH = KShowPageDots ? Sc(36) : 0;		// no band under the grid unless the page dots are shown: the grid runs to the bottom edge
-		iEditBandH = Sc(36);							// the band of the Done / Close all buttons in edit mode
+		iEditBandH = Sc(iW > iH ? 37 : 48);				// the bar of the Done / Close all buttons in edit mode
 		TRAP_IGNORE(MakeLitL(iTileBmp, iMaskBmp, iTile, iTile, 0, ETrue, 0x2A2A2A, KNoMid, 0x080808, 0x505050, 0x393839));
 		const TInt evt = Sc(44);		// notification thumbnails are 43-44 dp squircles
 		TRAP_IGNORE(MakeLitL(iEvTile, iEvMask, evt, evt, 0, ETrue, 0x2A2A2A, KNoMid, 0x080808, 0x505050, 0x393839));
@@ -460,8 +460,13 @@ public:
 		MakeRow();			// as many as there are columns now
 		// the lit Done / Close all buttons and the red close squircle
 		iBtnW = Sc(120);
-		iBtnH = Sc(32);
-		TRAP_IGNORE(MakeLitL(iBtnBmp, iBtnMask, iBtnW, iBtnH, iBtnH * 21 / 100, 2, 0x1C1C1C, 0x101010, 0x080808, 0x393839, 0x393839));
+		iBtnH = (55 * iUnit + 320) / 640;			// 27.5 dp: the 41 n9px of the edit bar
+		for (TInt i = 0; i < EKeyWidths; i++)
+			{
+			const TInt w = i ? EditRect(0).Width() : iBtnW;
+			TRAP_IGNORE(MakeLitL(iBtnBmp[i][0], iBtnMask[i], w, iBtnH, 0, 2, 0x1C1C1C, 0x101010, 0x080808, 0x393839, 0x393839));
+			TRAP_IGNORE(MakeLitL(iBtnBmp[i][1], iBtnMask[i], w, iBtnH, 0, 2, 0x080808, KNoMid, 0x0C0C0C, 0x393839, 0x393839));
+			}
 		iXSize = iCardW * 28 / 100;
 		TRAP_IGNORE(MakeLitL(iXBmp, iXMask, iXSize, iXSize, 0, ETrue, 0xF78673, KNoMid, 0xEF2C10, 0xFFB5A8, 0xB01E0C));
 		TRAP_IGNORE(MakeLitL(iWxBmp, iWxMask, Sc(28), Sc(28), 0, ETrue, 0xF78673, KNoMid, 0xEF2C10, 0xFFB5A8, 0xB01E0C));
@@ -1945,12 +1950,13 @@ public:
 			gc.SetPenStyle(CGraphicsContext::ENullPen);
 			}
 		}
-	TRect DoneRect() const { return TRect(TPoint(iW / 2 - iBtnW - Sc(6), iH - iEditBandH + (iEditBandH - iBtnH) / 2), TSize(iBtnW, iBtnH)); }
-	TRect CloseAllRect() const { return TRect(TPoint(iW / 2 + Sc(6), iH - iEditBandH + (iEditBandH - iBtnH) / 2), TSize(iBtnW, iBtnH)); }
+	TInt EditGap() const { return (16 * iUnit + 480) / 960; }			// 8 n9px
+	TRect DoneRect() const { return TRect(TPoint(iW / 2 - iBtnW - EditGap() / 2, iH - iEditBandH + (iEditBandH - iBtnH) / 2), TSize(iBtnW, iBtnH)); }
+	TRect CloseAllRect() const { return TRect(TPoint(iW / 2 + EditGap() - EditGap() / 2, iH - iEditBandH + (iEditBandH - iBtnH) / 2), TSize(iBtnW, iBtnH)); }
 	// edit mode of Applications: Done, New folder, Order
 	TRect EditRect(TInt aI) const
 		{
-		const TInt gap = Sc(8), w = Min(iBtnW, (iW - 4 * gap) / 3);
+		const TInt gap = EditGap(), w = Min(iBtnW, (iW - 2 * iMargin - 2 * gap) / 3);
 		return TRect(TPoint(iW / 2 - w * 3 / 2 - gap + aI * (w + gap), iH - iEditBandH + (iEditBandH - iBtnH) / 2), TSize(w, iBtnH));
 		}
 	TInt HitTest(const TPoint& aP) const
@@ -3916,13 +3922,29 @@ public:
 		else if (aApp.iIcon && aApp.iIcon->Mask())
 			gc.DrawBitmapMasked(dst, aApp.iIcon, TRect(TPoint(0, 0), aApp.iIcon->SizeInPixels()), aApp.iIcon->Mask(), ETrue);
 		}
+	// the bar under the edit keys: #141414 to black, a lighter line on top
+	void EditBar(CBitmapContext& gc, const TRect& aR) const
+		{
+		gc.SetPenStyle(CGraphicsContext::ENullPen);
+		gc.SetBrushStyle(CGraphicsContext::ESolidBrush);
+		const TInt h = aR.Height(), line = Max(1, Sc(1));
+		for (TInt y = 0; y < h; y++)
+			{
+			const TInt g = 0x14 * (h - y) / h;
+			gc.SetBrushColor(y < line ? Rgb(0x2A2A2A) : TRgb(g, g, g));
+			gc.DrawRect(TRect(aR.iTl.iX, aR.iTl.iY + y, aR.iBr.iX, aR.iTl.iY + y + 1));
+			}
+		}
 	void DrawLitButton(CBitmapContext& gc, const TRect& aR, const TDesC& aText) const
 		{
 		gc.SetBrushStyle(CGraphicsContext::ENullBrush);
-		gc.BitBltMasked(aR.iTl, &iBtnBmp, TRect(TPoint(0, 0), aR.Size()), &iBtnMask, ETrue);
+		// a picture for each of the widths: a wider one would lose its right end
+		const TInt n = aR.Width() == iBtnW ? 0 : 1;
+		const TBool down = iFinger && aR.Contains(iFingerAt);
+		gc.BitBltMasked(aR.iTl, &iBtnBmp[n][down ? 1 : 0], TRect(TPoint(0, 0), aR.Size()), &iBtnMask[n], ETrue);
 		gc.UseFont(iF[EFBtn]);
 		gc.SetPenStyle(CGraphicsContext::ESolidPen);
-		gc.SetPenColor(Rgb(KColFg));
+		gc.SetPenColor(Rgb(down ? 0x8C8C8C : KColFg));
 		gc.DrawText(aText, aR, Baseline(iF[EFBtn], aR), CGraphicsContext::ECenter);
 		gc.DiscardFont();
 		gc.SetPenStyle(CGraphicsContext::ENullPen);
@@ -4064,7 +4086,10 @@ public:
 		gc.SetPenStyle(CGraphicsContext::ENullPen);
 		gc.DrawRect(TRect(0, 0, iW, iStatusH));
 		gc.SetBrushColor(Rgb(KColBg));
-		gc.DrawRect(TRect(0, iH - ((iEdit || iEditApps || iEditEv || iEditWi) ? iEditBandH : iBottomH), iW, iH));
+		if (iEdit || iEditApps || iEditEv || iEditWi)
+			EditBar(gc, TRect(0, iH - iEditBandH, iW, iH));
+		else
+			gc.DrawRect(TRect(0, iH - iBottomH, iW, iH));
 		const CFont* f = iF[EFLabel];
 		gc.UseFont(f);
 		gc.SetPenStyle(CGraphicsContext::ESolidPen);
@@ -4329,12 +4354,31 @@ public:
 			}
 		return 0;
 		}
+	void PressEvents(TBool aDown)
+		{
+		if (iPage != EPageEvents || iSheet->Visible() || iMenu->Visible() || !iEv->Press(TPoint(iFingerAt.iX, iFingerAt.iY + iScroll), aDown))
+			return;
+		iRoll->Stale();
+		DrawNow();
+		}
+	TBool OnEditBar() const { return (iEdit || iEditApps || iEditEv || iEditWi) && iFingerAt.iY >= iH - iEditBandH; }
 	void HandlePointerEventL(const TPointerEvent& aE)
 		{
 		if (aE.iType == TPointerEvent::EButton1Down)
+			{
 			iFinger = ETrue;
+			iFingerAt = aE.iPosition;
+			if (OnEditBar())
+				DrawNow();
+			PressEvents(ETrue);
+			}
 		else if (aE.iType == TPointerEvent::EButton1Up)
+			{
 			iFinger = EFalse;
+			if (OnEditBar())
+				DrawNow();
+			PressEvents(EFalse);
+			}
 		if (iMenu->Visible())
 			{
 			if (iMenu->Pointer(aE))
@@ -4827,7 +4871,9 @@ private:
 	TSize iSizeFrom;
 	CEtShapes* iShapes = NULL;		// smooth rounded boxes, rings and lines
 	CFbsBitmap iEvTile, iEvMask;		// the 44 dp one of the Events rows
-	CFbsBitmap iBtnBmp, iBtnMask;		// the lit Done / Close all button
+	enum { EKeyWidths = 2 };				// two keys side by side, or three
+	CFbsBitmap iBtnBmp[EKeyWidths][2], iBtnMask[EKeyWidths];		// the lit keys of the edit bar, as they are and pressed
+	TPoint iFingerAt;
 	CFbsBitmap iXBmp, iXMask;			// the red close squircle
 	CFbsBitmap iWxBmp, iWxMask;			// a widget's
 	CPeriodic* iClock = NULL;

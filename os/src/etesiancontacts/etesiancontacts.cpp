@@ -611,9 +611,9 @@ private:
 			}
 		}
 	TInt CardTop() const { return iBigPlate + Sc(24); }
-	TRect StarKey() const { return TRect(TPoint(iW - Sc(11) - iTb, Band().iTl.iY + Sc(8) + (iBigPlate - iTb) / 2 - iScroll), TSize(iTb, iTb)); }
+	TRect StarKey() const { return TRect(TPoint(iW - Sc(11) - Sc(40), Band().iTl.iY + Sc(8) + (iBigPlate - Sc(40)) / 2 - iScroll), TSize(Sc(40), Sc(40))); }
 	TRect LineRect(TInt aLine) const { const TInt y = Band().iTl.iY + CardTop() + aLine * RowH() - iScroll; return TRect(0, y, iW, y + RowH()); }
-	TRect MessageKey(TInt aLine) const { const TRect r = LineRect(aLine); return TRect(TPoint(iW - Sc(11) - iTb, r.iTl.iY + (r.Height() - iTb) / 2), TSize(iTb, iTb)); }
+	TRect MessageKey(TInt aLine) const { const TRect r = LineRect(aLine); return TRect(TPoint(iW - Sc(11) - Sc(40), r.iTl.iY + (r.Height() - Sc(40)) / 2), TSize(Sc(40), Sc(40))); }
 	void DrawCard(CBitmapContext& aGc) const
 		{
 		const TInt y = Band().iTl.iY + Sc(8) - iScroll, x = Sc(11) + iBigPlate + Sc(14);
@@ -622,7 +622,7 @@ private:
 		Text(aGc, EFName, iName.Length() ? (const TDesC&)iName : (const TDesC&)KNoName, TRect(x, top, StarKey().iTl.iX - Sc(8), top + nh), EtRgb(iInk.text));
 		KeyGround(aGc, StarKey());
 		TRect star(StarKey());
-		star.Shrink(iTb * 22 / 100, iTb * 22 / 100);
+		star.Shrink(Sc(40) * 22 / 100, Sc(40) * 22 / 100);
 		Star(aGc, star, iTop, iTop ? EtRgb(KEtStar) : EtRgb(iInk.text));
 		if (lines)
 			Text(aGc, EFBody, iCompany, TRect(x, top + nh, StarKey().iTl.iX - Sc(8), top + nh + lines), EtRgb(iInk.dim));

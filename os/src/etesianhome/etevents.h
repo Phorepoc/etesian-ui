@@ -38,6 +38,7 @@
 #include <asclisession.h>
 #include <asshdalarm.h>
 #include "etshapes.h"
+#include "etdarkkey.h"
 #define ETNEWS_HOME
 #include "../etesianfeeds/etnews.h"
 
@@ -349,6 +350,16 @@ public:
 			if (r.iRect.Intersects(aView))
 				DrawRow(aGc, r, aEdit, aView);
 			}
+		}
+	// the finger goes down on a button (aDown) or leaves it; ETrue: draw again
+	TBool Press(const TPoint& aP, TBool aDown)
+		{
+		const TInt was = iDown;
+		iDown = -1;
+		for (TInt i = 0; aDown && i < iRows.Count(); i++)
+			if (iRows[i].iType == EHead && iRows[i].iKind != CEtEvent::ECalendar && ClearRect(iRows[i].iRect).Contains(aP))
+				iDown = iRows[i].iKind;
+		return iDown != was;
 		}
 	// a touch at a point of the list; ETrue: draw again
 	TBool Tap(const TPoint& aP, TBool aEdit)
@@ -926,7 +937,7 @@ private:
 		}
 	TRect ClearRect(const TRect& aHead) const
 		{
-		const TInt w = iFace[EButton]->TextWidthInPixels(_L("Clear")) + 2 * Dp(16), h = Dp(26);
+		const TInt w = iFace[EButton]->TextWidthInPixels(_L("Clear")) + 2 * Dp(12), h = Dp(30);
 		return TRect(TPoint(aHead.iBr.iX - w, aHead.iTl.iY + (aHead.Height() - h) / 2), TSize(w, h));
 		}
 	void When(const CEtEvent& aE, TDes& aText) const
@@ -958,9 +969,9 @@ private:
 			if (aRow.iKind != CEtEvent::ECalendar)
 				{
 				const TRect c = ClearRect(r);
-				iShapes.Ends(aGc, c, c.Height() / 2, 0, TRgb(0x2A, 0x2A, 0x2A));
-				iShapes.Ends(aGc, c, c.Height() / 2, Max(1, Dp(1)), TRgb(0x50, 0x50, 0x50));
-				Text(aGc, *iFace[EButton], _L("Clear"), c, white, CGraphicsContext::ECenter);
+				const TBool down = iDown == aRow.iKind;
+				iKey.Draw(aGc, c, down);
+				Text(aGc, *iFace[EButton], _L("Clear"), c, TEtDarkKey::Label(down), CGraphicsContext::ECenter);
 				right = c.iTl.iX - Dp(10);
 				}
 			const TInt left = r.iTl.iX + iFace[EHeader]->TextWidthInPixels(name) + Dp(10), y = r.iTl.iY + r.Height() / 2;
@@ -1065,6 +1076,8 @@ private:
 	TBool iEditing = EFalse;
 	TInt iLeft = 0, iWidth = 0, iTop = 0, iUnit = 256, iNew = 0;
 	const CFont* iFace[EFaces] = {};
+	TEtDarkKey iKey;								// the button of a head line
+	TInt iDown = -1;								// the kind of the head line with the finger on its button
 	CLogClient* iLogs = NULL;
 	CLogViewEvent* iLogView = NULL;
 	};

@@ -27,6 +27,7 @@
 #include <cmgenconnsettings.h>
 #include "pheorient.h"
 #include "etshapes.h"
+#include "etdarkkey.h"
 #include "etmusic.h"
 #include "etlocation.h"
 #include "ethand.h"
@@ -122,7 +123,7 @@ public:
 			{
 		case TPointerEvent::EButton1Down:
 			iHeld = At(p);
-			return Slide(p);
+			return Slide(p) || iHeld == ESettings || iHeld == ELock;
 		case TPointerEvent::EDrag:
 			return Slide(p);
 		case TPointerEvent::EButton1Up:
@@ -139,7 +140,7 @@ public:
 				return ETrue;
 				}
 			if (held != At(p))
-				return EFalse;
+				return held == ESettings || held == ELock;
 			if (held == EMusic)
 				{
 				iMusic.Tap(iMusic.At(p, iBox[EMusic], iUnit));
@@ -189,8 +190,8 @@ public:
 			Label(aGc, iBox[EBrightness], _L("Brightness"));
 			Bar(aGc, iBox[EBrightness], iBrightness, 100, TRgb(0x45, 0x91, 0xFF));
 			}
-		Button(aGc, iBox[ESettings], _L("Settings"));
-		Button(aGc, iBox[ELock], _L("Lock phone"));
+		Button(aGc, iBox[ESettings], _L("Settings"), iHeld == ESettings);
+		Button(aGc, iBox[ELock], _L("Lock phone"), iHeld == ELock);
 		}
 
 private:
@@ -607,11 +608,10 @@ private:
 		if (aLevel > 0)
 			Box(aGc, TRect(aR.iTl, TSize(aR.Width() * Min(aLevel, aOf) / aOf, aR.Height())), aColour);
 		}
-	void Button(CBitmapContext& aGc, const TRect& aR, const TDesC& aText) const
+	void Button(CBitmapContext& aGc, const TRect& aR, const TDesC& aText, TBool aDown) const
 		{
-		iShapes.Ends(aGc, aR, aR.Height() / 2, 0, TRgb(0x2A, 0x2A, 0x2A));
-		iShapes.Ends(aGc, aR, aR.Height() / 2, Max(1, Dp(1)), TRgb(0x50, 0x50, 0x50));
-		Text(aGc, *iFace[EButton], aText, aR, TRgb(0xFF, 0xFF, 0xFF), CGraphicsContext::ECenter);
+		iKey.Draw(aGc, aR, aDown);
+		Text(aGc, *iFace[EButton], aText, aR, TEtDarkKey::Label(aDown), CGraphicsContext::ECenter);
 		}
 	void Row(CBitmapContext& aGc, TInt aItem) const
 		{
@@ -712,6 +712,7 @@ private:
 	const CFont* iFace[EFaces] = {};
 	TRect iPanel;
 	TRect iBox[EItems];
+	TEtDarkKey iKey;
 	TInt iHeld = ENothing;
 	MProEngEngine* iProfiles = NULL;
 	CBTEngSettings* iBt = NULL;

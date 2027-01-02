@@ -39,6 +39,7 @@
 #include "../etesianhome/etcall.h"
 #include "../etesianhome/etlit.h"
 #include "../etesianhome/etink.h"
+#include "../etesianhome/etbackkey.h"
 
 const TUid KEtesianPhoneUid = { 0xE7016B53 };
 _LIT(KFiraRegular, "Fira Sans");
@@ -177,12 +178,13 @@ public:
 		iF[2] = Font(KFiraRegular, Sc(13), EFalse);		// small
 		iF[3] = Font(KFiraRegular, Sc(16), ETrue);		// call list names: 16 bold
 		iF[4] = Font(KFiraRegular, Sc(14), EFalse);		// summaries: 14 regular
-		iF[5] = Font(KFiraRegular, Sc(15), ETrue);		// tabs, buttons
+		iF[5] = Font(KFiraRegular, Sc(15), ETrue);		// buttons
+		iF[7] = Font(KFiraRegular, Sc(13), ETrue);		// the two parts
 		// lying: the title and the tabs share a row; the number and the buttons are on the left, the pad has the right half to itself
 		iLying = iW > iH;
 		iHeaderH = iLying ? Sc(42) : Sc(48);
-		iTabH = Sc(36);
-		iToolH = Sc(iLying ? 56 : 48);
+		iTabH = Sc(44);
+		iToolH = Sc(iLying ? 37 : 48);
 		iNumH = Sc(60);
 		iTop = iLying ? iHeaderH : iHeaderH + iTabH;
 		iPadX = iLying ? iW / 2 : 0;
@@ -193,9 +195,12 @@ public:
 		iKey = Min(Min(avail / 4, (iW - iPadX) / 3 - Sc(16)), Sc(72));
 		iF[6] = Font(KFiraLight, Min(Sc(32), iKey * 6 / 10), EFalse);		// the keys
 		TRAP_IGNORE(MakeLitL(iKeyBmp, iKeyMask, iKey, iKey, 0, ETrue, iInk.padTop, KNoMid, iInk.padEnd, iInk.padRimTop, iInk.padRimEnd));
-		const TInt tb = iToolH - Sc(8);
+		const TSize tabs(Tabs().Size());
+		TRAP_IGNORE(MakeLitL(iTabBmp[0], iTabMask, tabs.iWidth, tabs.iHeight, 0, 2, iInk.padTop, KNoMid, iInk.padEnd, iInk.padRimTop, iInk.padRimEnd));
+		TRAP_IGNORE(MakeLitL(iTabBmp[1], iTabMask, tabs.iWidth, tabs.iHeight, 0, 2, iInk.fill, KNoMid, iInk.fill, iInk.fill, iInk.fill));
+		const TInt tb = Sc(iLying ? 34 : 40);
 		iTbSize = tb;
-		TRAP_IGNORE(MakeLitL(iBackBmp, iBackMask, Sc(34), Sc(33), 0, ETrue, iInk.keyTop, iInk.keyMid, iInk.keyEnd, iInk.keyRimTop, iInk.keyRimEnd));
+		iBack.Make(iUnit, iInk);
 		TRAP_IGNORE(MakeLitL(iCallBmp, iCallMask, tb * 3 / 2, tb, 0, 2, 0x84C638, KNoMid, 0x509600, 0xB8E57A, 0x3E7400));
 		}
 	TRect KeyRect(TInt aIdx) const		// 0..11: 1 2 3 4 5 6 7 8 9 * 0 #
@@ -204,14 +209,22 @@ public:
 		const TInt gx = (iW - iPadX - 3 * iKey) / 4, gy = Sc(6);
 		return TRect(TPoint(iPadX + gx + c * (iKey + gx), iPadY + r * (iKey + gy)), TSize(iKey, iKey));
 		}
-	TRect BackRect() const { return TRect(TPoint(Sc(9), iH - iToolH + Sc(4)), TSize(iTbSize, iTbSize)); }
-	TRect CallRect() const { return TRect(TPoint(iSide / 2 - iTbSize * 3 / 4, iH - iToolH + Sc(4)), TSize(iTbSize * 3 / 2, iTbSize)); }
-	TRect DelRect() const { return TRect(TPoint(iSide - Sc(9) - iTbSize, iH - iToolH + Sc(4)), TSize(iTbSize, iTbSize)); }
+	TInt KeyLeft() const { return (88 * iUnit / 320 * 2 / 3 - iTbSize + 1) / 2; }		// the middle of the key 29.33 dp from the edge
+	TInt KeyTop() const { return iH - iToolH + (iToolH - iTbSize + 1) / 2; }
+	TRect BackRect() const { return TRect(TPoint(KeyLeft(), KeyTop()), TSize(iTbSize, iTbSize)); }
+	TRect CallRect() const { return TRect(TPoint(iSide / 2 - iTbSize * 3 / 4, KeyTop()), TSize(iTbSize * 3 / 2, iTbSize)); }
+	TRect DelRect() const { return TRect(TPoint(iSide - KeyLeft() - iTbSize, KeyTop()), TSize(iTbSize, iTbSize)); }
+	// Keypad | Calls: one shape, 33 dp high
+	TRect Tabs() const
+		{
+		const TInt h = Sc(33), x = iLying ? iW / 2 : 0, y = iLying ? (iHeaderH - h) / 2 : iHeaderH;
+		return TRect(x + Sc(11), y, iW - Sc(11), y + h);
+		}
 	TRect TabRect(TInt aTab) const
 		{
-		if (iLying)
-			return TRect(TPoint(iW / 2 + aTab * iW / 4, 0), TSize(iW / 4, iHeaderH));
-		return TRect(TPoint(aTab * iW / 2, iHeaderH), TSize(iW / 2, iTabH));
+		const TRect r = Tabs();
+		const TInt mid = r.iTl.iX + r.Width() / 2;
+		return aTab ? TRect(mid, r.iTl.iY, r.iBr.iX, r.iBr.iY) : TRect(r.iTl.iX, r.iTl.iY, mid, r.iBr.iY);
 		}
 	TRect NumberRect() const
 		{
@@ -331,22 +344,17 @@ public:
 		gc.SetPenStyle(CGraphicsContext::ESolidPen);
 		gc.SetPenColor(EtRgb(iInk.text));
 		gc.DrawText(_L("Phone"), hr, Baseline(iF[0], hr), CGraphicsContext::ELeft);
-		// tabs: Keypad | Calls, the selected one with the accent rule
-		gc.UseFont(iF[5]);
+		// Keypad | Calls: the chosen part is flat and has the accent colour
+		gc.UseFont(iF[7]);
 		for (TInt t = 0; t < 2; t++)
 			{
 			const TRect tr = TabRect(t);
-			gc.SetPenColor(t == iTab ? EtRgb(iInk.text) : EtRgb(iInk.faint));
-			gc.DrawText(t == 0 ? _L("Keypad") : _L("Calls"), tr, Baseline(iF[5], tr), CGraphicsContext::ECenter);
-			if (t == iTab)
-				{
-				gc.SetPenStyle(CGraphicsContext::ENullPen);
-				gc.SetBrushStyle(CGraphicsContext::ESolidBrush);
-				gc.SetBrushColor(EtRgb(iInk.accent));
-				gc.DrawRect(TRect(tr.iTl.iX + Sc(24), tr.iBr.iY - Max(2, Sc(2)), tr.iBr.iX - Sc(24), tr.iBr.iY));
-				gc.SetBrushStyle(CGraphicsContext::ENullBrush);
-				gc.SetPenStyle(CGraphicsContext::ESolidPen);
-				}
+			TRect part(tr);
+			part.Move(-Tabs().iTl);
+			gc.SetBrushStyle(CGraphicsContext::ENullBrush);
+			gc.BitBltMasked(tr.iTl, &iTabBmp[t == iTab ? 1 : 0], part, &iTabMask, ETrue);
+			gc.SetPenColor(t == iTab ? KRgbWhite : EtRgb(iInk.text));
+			gc.DrawText(t == 0 ? _L("Keypad") : _L("Calls"), tr, Baseline(iF[7], tr), CGraphicsContext::ECenter);
 			}
 		gc.SetBrushStyle(CGraphicsContext::ENullBrush);
 		if (iTab == ETabKeypad)
@@ -354,13 +362,8 @@ public:
 		else
 			DrawCalls(gc);
 		// the toolbar: Back (lit squircle) on the left, Call in the middle, Backspace right
-		const TRect b = BackRect();
-		const TSize key = iBackBmp.SizeInPixels();
 		const TRgb sign = EtRgb(iInk.sign);
-		gc.BitBltMasked(b.iTl + TPoint((b.Width() - key.iWidth) / 2, (b.Height() - key.iHeight) / 2), &iBackBmp, TRect(TPoint(0, 0), key), &iBackMask, ETrue);
-		const TPoint mid(b.iTl.iX + b.Width() * 4 / 10, b.iTl.iY + b.Height() / 2);
-		iShapes->Line(gc, TPoint(b.iTl.iX + b.Width() * 6 / 10, b.iTl.iY + b.Height() / 4), mid, Sc(2), sign);
-		iShapes->Line(gc, mid, TPoint(b.iTl.iX + b.Width() * 6 / 10, b.iTl.iY + b.Height() * 3 / 4), Sc(2), sign);
+		iBack.Draw(gc, *iShapes, BackRect(), iUnit, iInk, iOnBar && BackRect().Contains(iDown));
 		gc.SetPenStyle(CGraphicsContext::ESolidPen);
 		gc.SetPenColor(KRgbWhite);
 		if (iTab == ETabKeypad)
@@ -492,9 +495,20 @@ public:
 		}
 	void HandlePointerEventL(const TPointerEvent& aE)
 		{
+		const TPoint p = aE.iPosition;
+		if (aE.iType == TPointerEvent::EButton1Down && p.iY >= iH - iToolH)
+			{
+			iDown = p;
+			iOnBar = ETrue;
+			DrawNow();
+			}
 		if (aE.iType != TPointerEvent::EButton1Up)
 			return;
-		const TPoint p = aE.iPosition;
+		if (iOnBar)
+			{
+			iOnBar = EFalse;
+			DrawNow();
+			}
 		if (BackRect().Contains(p))
 			{
 			CEikonEnv::Static()->EikAppUi()->HandleCommandL(EEikCmdExit);
@@ -532,6 +546,9 @@ public:
 	void Relayout(const TRect& aRect) { SetRect(aRect); Layout(aRect); DrawNow(); }
 	TBuf<32> iNumber;
 private:
+	TPoint iDown;
+	TBool iOnBar = EFalse;		// the finger is on the bar
+	TEtBackKey iBack;
 	static const TText KKeys[12];
 	CEtCall* iDial = NULL;
 	CEtPhoneId* iPhoneId = NULL;
@@ -540,7 +557,8 @@ private:
 	TEtInk iInk;
 	TInt iInkOf = KErrNotFound;
 	CEtShapes* iShapes = NULL;
-	CFbsBitmap iKeyBmp, iKeyMask, iBackBmp, iBackMask, iCallBmp, iCallMask;
+	CFbsBitmap iKeyBmp, iKeyMask, iCallBmp, iCallMask;
+	CFbsBitmap iTabBmp[2], iTabMask;		// the row of two parts, plain and chosen
 	TInt iW = 0, iH = 0, iUnit = 0, iHeaderH = 0, iTabH = 0, iToolH = 0, iNumH = 0, iKey = 0, iTbSize = 0, iScroll = 0, iTab = 0, iStatus = 0;
 	TInt iTop = 0, iPadX = 0, iPadY = 0, iSide = 0;		// the content's top, the pad's corner, the width of the side with the number
 	TBool iLying = EFalse;

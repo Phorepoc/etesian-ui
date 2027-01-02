@@ -29,6 +29,7 @@
 #include "etnative.h"
 #include "etlit.h"
 #include "etink.h"
+#include "etbackkey.h"
 
 _LIT(KEtFont, "Fira Sans");
 _LIT(KEtFontLight, "Fira Sans Light");
@@ -149,10 +150,15 @@ protected:
 	// ---- measures ----------------------------------------------------------------------------------------------------------------------------------------------
 	TInt Sc(TInt aDp) const { return (aDp * iUnit + 160) / 320; }
 	TInt Baseline(const CFont* aF, const TRect& aR) const { return (aR.Height() + aF->AscentInPixels() - aF->DescentInPixels()) / 2; }
-	TRect LeftKey() const { return TRect(TPoint(Sc(9), iH - iToolH + Sc(4)), TSize(iTb, iTb)); }
-	TRect RightKey() const { return TRect(TPoint(iW - Sc(9) - iTb, iH - iToolH + Sc(4)), TSize(iTb, iTb)); }
-	TRect MidKey() const { return TRect(TPoint((iW - iTb) / 2, iH - iToolH + Sc(4)), TSize(iTb, iTb)); }
-	TRect GoKey() const { return TRect(TPoint((iW - Sc(112)) / 2, iH - iToolH + Sc(4)), TSize(Sc(112), iTb)); }
+	// the middle of the first and of the last key stands 29.33 dp from the edge, however large the keys are
+	TInt KeyLeft() const { return (88 * iUnit / 320 * 2 / 3 - iTb + 1) / 2; }
+	TInt KeyTop() const { return iH - iToolH + (iToolH - iTb + 1) / 2; }
+	TRect LeftKey() const { return TRect(TPoint(KeyLeft(), KeyTop()), TSize(iTb, iTb)); }
+	TRect RightKey() const { return TRect(TPoint(iW - KeyLeft() - iTb, KeyTop()), TSize(iTb, iTb)); }
+	// key aI of aN that stand evenly, the first and the last one at the edges
+	TRect EvenKey(TInt aI, TInt aN) const { TRect r(LeftKey()); r.Move(aI * (RightKey().iTl.iX - LeftKey().iTl.iX) / (aN - 1), 0); return r; }
+	TRect MidKey() const { return TRect(TPoint((iW - iTb) / 2, KeyTop()), TSize(iTb, iTb)); }
+	TRect GoKey() const { return TRect(TPoint((iW - Sc(112)) / 2, KeyTop()), TSize(Sc(112), iTb)); }
 	TRect SearchRect() const { return TRect(Sc(11), iHeadH + Sc(4), iW - Sc(11), iHeadH + Sc(40)); }
 	TRect SearchEnd() const { const TRect r = SearchRect(); return TRect(r.iBr.iX - r.Height(), r.iTl.iY, r.iBr.iX, r.iBr.iY); }
 	TInt MaxScroll() const { return Max(0, PageHeight() - Band().Height()); }
@@ -410,14 +416,17 @@ protected:
 		{
 		if (aSign == EBack)
 			{
-			const TSize s = iBackBmp.SizeInPixels();
-			aGc.BitBltMasked(aR.iTl + TPoint((aR.Width() - s.iWidth) / 2, (aR.Height() - s.iHeight) / 2), &iBackBmp, TRect(TPoint(0, 0), s), &iBackMask, ETrue);
-			Sign(aGc, aR, aSign, EtRgb(iInk.sign));
+			iBack.Draw(aGc, *iShapes, aR, iUnit, iInk, Pressed(aR));
 			return;
 			}
+		if (Pressed(aR))
+			Lit(aGc, aR);
 		Sign(aGc, Lip(aR), aSign, EtRgb(iInk.lip));
 		Sign(aGc, aR, aSign, EtRgb(iInk.sign));
 		}
+	// the finger is on this key of the bar
+	TBool Pressed(const TRect& aR) const { return iOnBar && aR.Contains(iDown); }
+	void Press(CBitmapContext& aGc, const TRect& aR) const { if (Pressed(aR)) Lit(aGc, aR); }
 	// where the lit edge of a sign on the bar lies
 	TRect Lip(const TRect& aR) const { TRect r(aR); r.Move(0, iInk.lipY * Max(1, Sc(1))); return r; }
 	// the ground of the sign that is chosen on the bar
@@ -427,8 +436,9 @@ protected:
 	void Go(CBitmapContext& aGc, const TDesC& aText) const
 		{
 		const TRect g = GoKey();
-		aGc.BitBltMasked(g.iTl, &iGoBmp, TRect(TPoint(0, 0), g.Size()), &iGoMask, ETrue);
-		Text(aGc, EFRow, aText, g, KRgbWhite, CGraphicsContext::ECenter);
+		const TBool down = Pressed(g);
+		aGc.BitBltMasked(g.iTl, down ? &iGoDown : &iGoBmp, TRect(TPoint(0, 0), g.Size()), &iGoMask, ETrue);
+		Text(aGc, EFRow, aText, g, down ? EtRgb(EtMix(0xFFFFFF, iInk.fill, 178)) : TRgb(KRgbWhite), CGraphicsContext::ECenter);
 		}
 	// a switch in the middle of aR, 42 x 26 dp; its knob stands at the right end when it is on
 	void Switch(CBitmapContext& aGc, const TRect& aR, TBool aOn) const
@@ -448,15 +458,16 @@ protected:
 			iShapes->Line(aGc, aR.iTl + TPoint(aPoints[2 * i - 2] * w / 100, aPoints[2 * i - 1] * w / 100), aR.iTl + TPoint(aPoints[2 * i] * w / 100, aPoints[2 * i + 1] * w / 100), aPen, aColour);
 		}
 	void Star(CBitmapContext& aGc, const TRect& aR, TBool aFull, TRgb aColour) const { iShapes->Star(aGc, aR, aFull ? 0 : Max(1, Sc(3) / 2), aColour); }
-	void Sign(CBitmapContext& aGc, const TRect& aR, TSign aSign, TRgb aColour) const
+	void Sign(CBitmapContext& aGc, const TRect& aKey, TSign aSign, TRgb aColour) const
 		{
-		static const TInt8 back[] = { 60, 25, 40, 50, 60, 75 }, plusA[] = { 25, 50, 75, 50 }, plusB[] = { 50, 25, 50, 75 }, crossA[] = { 36, 36, 64, 64 }, crossB[] = { 36, 64, 64, 36 },
+		const TInt side = Sc(40);			// a sign is as large on the lower bar of landscape
+		const TRect aR(aKey.iTl + TPoint((aKey.Width() - side) / 2, (aKey.Height() - side) / 2), TSize(side, side));
+		static const TInt8 plusA[] = { 25, 50, 75, 50 }, plusB[] = { 50, 25, 50, 75 }, crossA[] = { 36, 36, 64, 64 }, crossB[] = { 36, 64, 64, 36 },
 			pen[] = { 30, 62, 66, 26, 75, 35, 37, 71, 28, 72, 30, 62 }, binA[] = { 27, 34, 73, 34 }, binB[] = { 43, 27, 57, 27 }, binC[] = { 32, 34, 36, 74, 64, 74, 68, 34 }, binD[] = { 50, 43, 50, 65 },
 			glass[] = { 59, 59, 71, 71 }, tip[] = { 68, 27, 68, 41, 54, 41 }, phone[] = { 32, 29, 40, 27, 45, 40, 39, 45, 55, 61, 60, 55, 73, 60, 71, 68, 63, 73, 45, 65, 35, 55, 27, 37, 32, 29 };
 		const TInt thick = Sc(2), thin = Max(1, Sc(3) / 2);
 		switch (aSign)
 			{
-		case EBack: Way(aGc, aR, back, 3, thick, aColour); break;
 		case EPlus: Way(aGc, aR, plusA, 2, thick, aColour); Way(aGc, aR, plusB, 2, thick, aColour); break;
 		case ECross: Way(aGc, aR, crossA, 2, thick, aColour); Way(aGc, aR, crossB, 2, thick, aColour); break;
 		case ERefresh: iShapes->Turn(aGc, aR, thick, aColour); Way(aGc, aR, tip, 3, thick, aColour); break;
@@ -512,18 +523,19 @@ private:
 		iF[EFLetter] = Font(KEtFont, Sc(13), ETrue);
 		iF[EFBig] = Font(KEtFont, Sc(28), ETrue);
 		iHeadH = Sc(iW > iH ? 42 : 48);
-		iToolH = Sc(48);
+		iToolH = Sc(iW > iH ? 37 : 48);
 		iPlate = Sc(40);
 		iBigPlate = Sc(64);
-		iTb = iToolH - Sc(8);
+		iTb = Sc(iW > iH ? 34 : 40);
 		for (TInt i = 0; i < KColours; i++)
 			iPlateBmp[i].Reset();
 		iBigOf = -1;
 		Ground(KNoName, EFalse);			// with the masks, which pictures of persons use as well
 		Ground(KNoName, ETrue);
-		TRAP_IGNORE(MakeLitL(iKeyBmp, iKeyMask, iTb, iTb, 0, ETrue, iInk.keyTop, iInk.keyMid, iInk.keyEnd, iInk.keyRimTop, iInk.keyRimEnd));
-		TRAP_IGNORE(MakeLitL(iBackBmp, iBackMask, Sc(34), Sc(33), 0, ETrue, iInk.keyTop, iInk.keyMid, iInk.keyEnd, iInk.keyRimTop, iInk.keyRimEnd));
+		TRAP_IGNORE(MakeLitL(iKeyBmp, iKeyMask, Sc(40), Sc(40), 0, ETrue, iInk.keyTop, iInk.keyMid, iInk.keyEnd, iInk.keyRimTop, iInk.keyRimEnd));
+		iBack.Make(iUnit, iInk);
 		TRAP_IGNORE(MakeLitL(iGoBmp, iGoMask, Sc(112), iTb, 0, 2, EtMix(0xFFFFFF, iInk.fill, 26), iInk.fill, EtMix(0, iInk.fill, 31), EtMix(0xFFFFFF, iInk.fill, 102), EtMix(0, iInk.fill, 77)));
+		TRAP_IGNORE(MakeLitL(iGoDown, iGoMask, Sc(112), iTb, 0, 2, EtMix(0, iInk.fill, 31), KNoMid, iInk.fill, EtMix(0, iInk.fill, 77), EtMix(0, iInk.fill, 77)));
 		TRAP_IGNORE(MakeLitL(iSwBmp[0], iSwMask, Sc(42), Sc(26), 0, 2, 0x2D2E2D, KNoMid, 0x2D2E2D, 0x181818, 0x181818));
 		TRAP_IGNORE(MakeLitL(iSwBmp[1], iSwMask, Sc(42), Sc(26), 0, 2, EtMix(0xFFFFFF, iInk.fill, 46), iInk.fill, EtMix(0, iInk.fill, 13), EtMix(0, iInk.fill, 26), EtMix(0, iInk.fill, 26)));
 		iRoll->Free();
@@ -701,8 +713,12 @@ private:
 				DrawBand();
 				}
 			iGrabbed = b.Contains(p) && Grab(p);
-			if (!b.Contains(p) && p.iY >= b.iBr.iY)		// a key of the bar
+			if (!b.Contains(p) && p.iY >= iH - iToolH)		// a key of the bar
+				{
 				EtFeelKey();
+				iOnBar = ETrue;
+				DrawNow(TRect(0, iH - iToolH, iW, iH));
+				}
 			if (iGrabbed)
 				Grabbed(p);
 			else if (b.Contains(p) && !iCaught)
@@ -737,6 +753,11 @@ private:
 			break;
 		case TPointerEvent::EButton1Up:
 			{
+			if (iOnBar)
+				{
+				iOnBar = EFalse;
+				DrawNow(TRect(0, iH - iToolH, iW, iH));
+				}
 			if (iGrabbed)
 				{
 				iGrabbed = EFalse;
@@ -786,6 +807,8 @@ protected:
 	TInt iW = 0, iH = 0, iUnit = 0, iHeadH = 0, iToolH = 0, iPlate = 0, iBigPlate = 0, iTb = 0;
 	TInt iScroll = 0, iSel = -1, iHeld = -1;
 	TPoint iDown;
+	TBool iOnBar = EFalse;			// the finger went down on the bar and is still there
+	TEtBackKey iBack;
 	TBuf<64> iNote;			// what became of something; gone with the next touch, or after a few seconds
 	TBuf<64> iNoted;		// the one the time runs for
 
@@ -798,7 +821,7 @@ private:
 	TEtGlide iGlide;
 	mutable CFbsBitmap iPlateBmp[KColours], iPlateMask, iBigBmp, iBigMask;
 	mutable TInt iBigOf = -1;
-	CFbsBitmap iKeyBmp, iKeyMask, iBackBmp, iBackMask, iGoBmp, iGoMask, iSwBmp[2], iSwMask;
+	CFbsBitmap iKeyBmp, iKeyMask, iGoBmp, iGoDown, iGoMask, iSwBmp[2], iSwMask;
 	TInt iFrom = 0;
 	TBool iDragging = EFalse, iCaught = EFalse, iInField = EFalse, iGrabbed = EFalse, iLongDone = EFalse, iSideways = EFalse;
 	mutable TBool iMoving = EFalse;

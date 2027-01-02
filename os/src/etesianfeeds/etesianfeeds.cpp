@@ -705,7 +705,7 @@ private:
 		}
 	// the keys of a story: back, readable version, the page in the browser, star
 	enum { KTools = 4 };
-	TRect ToolKey(TInt aI) const { TRect r(LeftKey()); r.Move(aI * (iW - 2 * Sc(9) - iTb) / (KTools - 1), 0); return r; }
+	TRect ToolKey(TInt aI) const { TRect r(LeftKey()); r.Move(aI * (iW - 2 * KeyLeft() - iTb) / (KTools - 1), 0); return r; }
 	TRect StarIn(const TRect& aKey) const { TRect r(aKey); r.Shrink(aKey.Width() / 4, aKey.Height() / 4); return r; }
 	void DrawFrame(CWindowGc& aGc) const
 		{
@@ -731,6 +731,7 @@ private:
 				}
 			if (Now())
 				{
+				Press(aGc, RightKey());
 				Star(aGc, StarIn(RightKey()), Now()->iStar, Now()->iStar ? EtRgb(KStar) : EtRgb(iInk.sign));
 				}
 			}
@@ -768,6 +769,7 @@ private:
 				SearchField(aGc, ETrue);
 			if (iStories->Feeds())
 				{
+				Press(aGc, MidKey());
 				Sign(aGc, MidKey(), ERefresh, iStories->Busy() ? EtRgb(iInk.accent) : EtRgb(iInk.sign));
 				}
 			if (iPage == EFeeds)

@@ -182,11 +182,7 @@ private:
 		}
 	TInt RowH() const { return Sc(52); }
 	TInt GroupH() const { return Sc(34); }
-	TRect ViewKey(TInt aView) const
-		{
-		const TInt gap = Sc(10);
-		return TRect(TPoint((iW - 4 * iTb - 3 * gap) / 2 + aView * (iTb + gap), iH - iToolH + Sc(4)), TSize(iTb, iTb));
-		}
+	TRect ViewKey(TInt aView) const { return EvenKey(1 + aView, 6); }
 	// the week: the hours at the left, seven days, above them their names and the entries of the whole day
 	TInt HourH() const { return Sc(44); }
 	TInt HoursW() const { return Sc(40); }
@@ -547,8 +543,7 @@ private:
 	void DrawViewKey(CBitmapContext& aGc, TInt aView) const
 		{
 		const TRect r = ViewKey(aView);
-		if (aView == iPage)
-			Lit(aGc, r);
+		Press(aGc, r);
 		ViewSign(aGc, aView, Lip(r), EtRgb(iInk.lip));
 		ViewSign(aGc, aView, r, EtRgb(iInk.sign));
 		}
