@@ -658,6 +658,50 @@ static void FrontL(const TDesC& aArg)
 	RDebug::Printf("PH: [eteventstest] the window group is gone");
 	}
 
+static TInt HogThread(TAny* aBusy)
+	{
+	const TUint32 from = User::NTickCount();
+	while ((TInt)(User::NTickCount() - from) < *static_cast<TInt*>(aBusy))
+		;
+	return KErrNone;
+	}
+
+// "hog WAIT ROUNDS BUSY FREE": nothing below the window server gets a processor for BUSY milliseconds, then FREE ones of rest: what a program does with touches that arrive in one go
+static void HogL(const TDesC& aArg)
+	{
+	TInt v[4] = { 0, 0, 0, 0 };
+	TLex l(aArg);
+	for (TInt i = 0; i < 4; i++)
+		{
+		l.SkipSpace();
+		User::LeaveIfError(l.Val(v[i]));
+		}
+	User::After(v[0] * 1000000);
+	RProcess().SetPriority(EPriorityHigh);
+	RDebug::Printf("PH: [eteventstest] hog: %d times %d ms busy, %d ms free", v[1], v[2], v[3]);
+	for (TInt n = 0; n < v[1]; n++)
+		{
+		enum { KThreads = 8 };
+		RThread t[KThreads];
+		for (TInt i = 0; i < KThreads; i++)
+			{
+			User::LeaveIfError(t[i].Create(KNullDesC, HogThread, 0x2000, NULL, &v[2]));
+			t[i].SetPriority(EPriorityMore);
+			}
+		for (TInt i = 0; i < KThreads; i++)
+			t[i].Resume();
+		for (TInt i = 0; i < KThreads; i++)
+			{
+			TRequestStatus s;
+			t[i].Logon(s);
+			User::WaitForRequest(s);
+			t[i].Close();
+			}
+		User::After(v[3] * 1000);
+		}
+	RDebug::Printf("PH: [eteventstest] hog: done");
+	}
+
 static void MainL()
 	{
 	CActiveScheduler* const as = new (ELeave) CActiveScheduler;
@@ -693,6 +737,14 @@ static void MainL()
 		TRAPD(r, FrontL(arg.Mid(6)));
 		if (r != KErrNone)
 			RDebug::Printf("PH: [eteventstest] front: %d", r);
+		CleanupStack::PopAndDestroy(2, as);
+		return;
+		}
+	if (arg.FindF(_L("hog ")) == 0)
+		{
+		TRAPD(r, HogL(arg.Mid(4)));
+		if (r != KErrNone)
+			RDebug::Printf("PH: [eteventstest] hog: %d", r);
 		CleanupStack::PopAndDestroy(2, as);
 		return;
 		}

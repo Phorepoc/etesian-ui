@@ -12,6 +12,7 @@
 #include <fbs.h>
 #include <bitdev.h>
 #include <bitstd.h>
+#include <coemain.h>
 
 class MEtRolled
 	{
@@ -123,6 +124,11 @@ private:
 	TBool iGood;
 	};
 
+// when the window server saw the touch, in milliseconds. After a stall the touches arrive in one go: the time of their handling would make a flick of any swipe
+inline TUint32 EtTouchTime(const TWsEvent& aEvent) { return (TUint32)(aEvent.Time().Int64() / 1000); }
+// the same for the touch a control is handling now
+inline TUint32 EtTouchTime() { return EtTouchTime(CCoeEnv::Static()->LastEvent()); }
+
 // The glide: the speed of the last tenth of a second dies away like exp(-t / 325 ms)
 class TEtGlide
 	{
@@ -130,7 +136,7 @@ public:
 	void Down() { iCount = 0; iOn = EFalse; }
 	void Move(TInt aY)
 		{
-		const TUint32 now = User::NTickCount();
+		const TUint32 now = EtTouchTime();
 		if (iCount == KSamples)
 			{
 			for (TInt i = 1; i < KSamples; i++)
@@ -146,9 +152,8 @@ public:
 	// the finger left at scroll position aFrom; ETrue = the page goes on (aLeast = pixels per second below which it stands)
 	TBool Up(TInt aFrom, TInt aLeast)
 		{
-		const TUint32 now = User::NTickCount();
 		iOn = EFalse;
-		if (iCount < 2 || now - iT[iCount - 1] > 60)		// it had come to rest
+		if (iCount < 2 || EtTouchTime() - iT[iCount - 1] > 60)		// it had come to rest
 			return EFalse;
 		TInt i = iCount - 1;
 		while (i > 0 && iT[iCount - 1] - iT[i - 1] <= 100)
@@ -160,7 +165,7 @@ public:
 		if (iSpeed < aLeast && iSpeed > -aLeast)
 			return EFalse;
 		iFrom = aFrom;
-		iStart = now;
+		iStart = User::NTickCount();
 		iOn = ETrue;
 		return ETrue;
 		}

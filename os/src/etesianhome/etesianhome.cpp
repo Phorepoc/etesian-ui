@@ -2321,7 +2321,7 @@ public:
 		{
 		BeginStrip();
 		iStripX = aDx > iW ? iW : (aDx < -iW ? -iW : aDx);
-		const TInt now = User::NTickCount();
+		const TInt now = EtTouchTime();
 		iVelX[0] = iVelX[1];
 		iVelT[0] = iVelT[1];
 		iVelX[1] = iStripX;
@@ -5020,7 +5020,7 @@ public:
 	// two touches on empty space one after the other lock the phone, where the settings say so (CenRep E7015A01 key 23)
 	void EmptyTap(const TPoint& aP)
 		{
-		const TUint now = User::NTickCount();
+		const TUint now = EtTouchTime();
 		const TPoint d = aP - iEmptyAt;
 		const TBool second = iEmptyTime && now - iEmptyTime < 450 && Max(d.iX < 0 ? -d.iX : d.iX, d.iY < 0 ? -d.iY : d.iY) < Sc(32);
 		iEmptyAt = aP;
@@ -5592,7 +5592,10 @@ private:
 			Apply();
 			}
 		else if (e.Type() == EEventPointer)
+			{
+			iNow = EtTouchTime(e);
 			Pointer(e.Handle() - 1, *e.Pointer());
+			}
 		Listen();
 		}
 	TInt Inward(const TPoint& aP) const
@@ -5632,7 +5635,7 @@ private:
 				iAnchor = p;
 				iGesture = EFalse;
 				iDone = EFalse;
-				iDownTime.UniversalTime();
+				iDownAt = iNow;
 				iPoints.Reset();
 				iPoints.Append(p);
 				iLastIn = 0;
@@ -5671,7 +5674,9 @@ private:
 						iGesture = ETrue;
 						iTimer->Cancel();
 						const TInt does = iCfgDoes[iEdge];
-						const TInt ms = ElapsedMs();
+						TTime clock;
+						clock.UniversalTime();
+						const TInt ms = (TInt)((TUint32)(clock.Int64() / 1000) - iDownAt);
 						if (ms > 400)
 							RDebug::Printf("PH: [etesianhome] a swipe is seen %d ms after the touch", ms);
 						iTaken = (does == TEtDeck::EAsN9 || does == TEtDeck::EEvents || does == TEtDeck::EApps || does == TEtDeck::EPrevious) && iAct.EdgeTake(iEdge, does);
@@ -5831,12 +5836,7 @@ private:
 		RDebug::Printf("PH: [etesianedges] top swipe: closing window group %d", fg);
 		iAct.EdgeClosed();
 		}
-	TInt ElapsedMs() const
-		{
-		TTime now;
-		now.UniversalTime();
-		return (TInt)(now.MicroSecondsFrom(iDownTime).Int64() / 1000);
-		}
+	TInt ElapsedMs() const { return (TInt)(iNow - iDownAt); }		// from the touch to the event that is handled
 	void SendBack()
 		{
 		TRawEvent ev;
@@ -6053,7 +6053,7 @@ private:
 	TBool iShadeOn = EFalse, iRowShown = EFalse, iCfgOn = ETrue;
 	CRepository* iCfg = NULL;
 	TInt iShadeAlpha = -100, iCfgDoes[TEtDeck::ESides] = {}, iCfgFar = 50, iLastIn = 0, iLastMs = 0, iV = 0;
-	TTime iDownTime;
+	TUint32 iNow = 0, iDownAt = 0;
 	TBool iEnabled = EFalse, iPassing = EFalse, iTracking = EFalse, iGesture = EFalse, iDone = EFalse;
 	};
 
@@ -6774,26 +6774,24 @@ private:
 				if (iFollows)					// a touch while the layer slides: it is where it wants to go
 					Arrive();
 				iDown = pe.iParentPosition;
-				iDownTime.UniversalTime();
+				iDownAt = EtTouchTime(e);
 				iLastAt = iDown;
-				iLastTime = User::NTickCount();
+				iLastTime = iDownAt;
 				iSpeed = 0;
 				iWoke = iStandby;				// the touch that wakes the phone presses nothing
 				Awake("a touch");
 				}
 			else if (pe.iType == TPointerEvent::EDrag)
-				Dragged(pe.iParentPosition);
+				Dragged(pe.iParentPosition, EtTouchTime(e));
 			else if (pe.iType == TPointerEvent::EButton1Up && iFollows)
-				LetGo();
+				LetGo(EtTouchTime(e));
 			else if (pe.iType == TPointerEvent::EButton1Up)
 				{
 				// a swipe so quick that no drag was reported. Guide 23-phone-behaviour: a drag in any direction unlocks past 35 % of the screen on that axis, or on
 				// a flick faster than 1000 dp/s
 				const TInt dx = pe.iParentPosition.iX - iDown.iX, dy = pe.iParentPosition.iY - iDown.iY;
 				const TInt ax = dx < 0 ? -dx : dx, ay = dy < 0 ? -dy : dy;
-				TTime nowT;
-				nowT.UniversalTime();
-				TInt ms = (TInt)(nowT.MicroSecondsFrom(iDownTime).Int64() / 1000);
+				TInt ms = (TInt)(EtTouchTime(e) - iDownAt);
 				if (ms < 1) ms = 1;
 				const TInt far = ax > ay ? ax : ay;
 				const TBool pastThird = ax * 100 > iScreen.iWidth * 35 || ay * 100 > iScreen.iHeight * 35;
@@ -6815,7 +6813,7 @@ private:
 	// ---- the layer follows the finger along one axis; let go, it slides off past 35 % of the display or on a flick (160 ms, else 220 ms), or springs back (260 ms) ----
 	TInt Along(const TPoint& aP) const { return iAcross ? aP.iX - iDown.iX : aP.iY - iDown.iY; }
 	TInt Span() const { return iAcross ? iScreen.iWidth : iScreen.iHeight; }
-	void Dragged(const TPoint& aP)
+	void Dragged(const TPoint& aP, TUint32 aNow)
 		{
 		if (!iShown || iWoke || iStandby || iFrames->IsActive())
 			return;
@@ -6827,13 +6825,12 @@ private:
 			iAcross = ax >= ay;
 			iFollows = ETrue;
 			}
-		const TUint now = User::NTickCount();
-		const TInt ms = (TInt)(now - iLastTime);
+		const TInt ms = (TInt)(aNow - iLastTime);
 		if (ms >= 30)
 			{
 			iSpeed = (Along(aP) - Along(iLastAt)) * 1000 / ms;
 			iLastAt = aP;
-			iLastTime = now;
+			iLastTime = aNow;
 			}
 		Put(Along(aP));
 		}
@@ -6851,12 +6848,12 @@ private:
 		iWin.SetPosition(iAcross ? TPoint(iFar, 0) : TPoint(0, iFar));
 		iWs.Flush();
 		}
-	void LetGo()
+	void LetGo(TUint32 aNow)
 		{
 		if (iFrames->IsActive())
 			return;
 		const TInt way = iFar < 0 ? -1 : 1;
-		const TInt speed = (TInt)(User::NTickCount() - iLastTime) > 100 ? 0 : iSpeed * way;			// the finger stood still before it was lifted
+		const TInt speed = (TInt)(aNow - iLastTime) > 100 ? 0 : iSpeed * way;			// the finger stood still before it was lifted
 		const TBool flick = speed > Sc(1000);
 		iOff = iFar && speed > -Sc(1000) && (flick || Abs(iFar) * 100 > Span() * 35);
 		iFrom = iFar;
@@ -6956,11 +6953,11 @@ private:
 	CEtFrames* iFrames = NULL;
 	TBool iFollows = EFalse, iAcross = EFalse, iOff = EFalse;	// the layer is under the finger or on its way; along x; it goes
 	TInt iFar = 0, iFrom = 0, iTo = 0, iMs = 1, iCount = 0, iSpeed = 0;
-	TUint iBegun = 0, iLastTime = 0;
+	TUint iBegun = 0;
+	TUint32 iLastTime = 0, iDownAt = 0;
 	TPoint iLastAt;
 	TBool iShown = EFalse, iDrawn = EFalse, iDispOff = EFalse, iAside = EFalse, iAsking = EFalse;
 	TInt iLastMin = -1, iTick = 0;
-	TTime iDownTime;
 	};
 
 class CEtHomeAppUi : public CAknAppUi, public MEtEdgeActions, public MEtLockSource, public MEtStatusActions, private MEtBanner, private MEtPower, private MEtBehind
