@@ -7205,6 +7205,7 @@ public:
 		}
 	// the program makes its window group first, before it has any window: the group is put beside the display at once. When the program says it is ready it
 	// gets a moment for its first drawing, then it slides in
+	enum { KRingMost = 10000 };		// milliseconds (the design)
 	void WaitStep()
 		{
 		RWsSession& ws = iEikonEnv->WsSession();
@@ -7225,7 +7226,7 @@ public:
 				iAwaited = task.WgId();
 				iAppeared = ms;
 				}
-			else if (ms > 10000)
+			else if (ms > KRingMost)
 				StopWaiting();
 			return;
 			}
@@ -7240,7 +7241,7 @@ public:
 		if (n->IsAppReady())
 			iReady++;
 		delete n;
-		if (iReady > 3 || ms - iAppeared > 3000)
+		if (iReady > 3 || ms > KRingMost)
 			{
 			RDebug::Printf("PH: [etesianhome] %08x: window after %d ms, in after %d ms", iAwait.iUid, iAppeared, ms);
 			if (ws.GetFocusWindowGroup() == HomeGroup())
