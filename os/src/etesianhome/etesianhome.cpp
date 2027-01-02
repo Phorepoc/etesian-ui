@@ -62,6 +62,7 @@
 #include "etesianhome.hrh"
 #include "etshapes.h"
 #include "etframe.h"
+#include "etmove.h"
 #include "etroll.h"
 #include "etscale.h"
 #include "etmusic.h"
@@ -298,6 +299,9 @@ public:
 	virtual void NewEvent(CEtEvent::TKind aKind, TInt aId, const TDesC& aTitle, const TDesC& aText, TInt aIcon) = 0;
 	virtual void FaceCome() = 0;					// a person's picture is there now
 	virtual void MusicChanged() = 0;
+	virtual TBool BringIn(TInt aGroup) = 0;			// an open application slides in over the home screen; EFalse: it cannot, and nothing has happened
+	virtual void Await(TUid aUid) = 0;				// this program has been started: it slides in when it is ready
+	virtual TBool Moving() const = 0;
 	};
 
 class CEtHomeContainer : public CCoeControl, public MEtSignalObserver, private MPheLiveViewObserver, private MEtStatusMenu, private MEtEventsOwner, private MEtBook, private MEtFaces, private MEtWidgetsOwner, private MEtSheet, private MEikEdwinObserver, private MEtNews, private MEtStoryWatch, private MEtWeather, private MEtCallBar, private MEtRolled, private MApaAppListServObserver
@@ -306,6 +310,8 @@ public:
 	CEtHomeContainer() { for (TInt i = 0; i < EFCount; i++) iF[i] = NULL; }
 	~CEtHomeContainer()
 		{
+		delete iSinkTimer;
+		FreeFar();
 		delete iAppNews;
 		delete iAppTimer;
 		delete iSignal;
@@ -408,6 +414,7 @@ public:
 		iSounds = new (ELeave) CEtSounds;
 		iHoldTimer = CPeriodic::NewL(CActive::EPriorityStandard);
 		iGlideTimer = CEtFrames::NewL(CActive::EPriorityStandard);
+		iSinkTimer = CEtFrames::NewL(CActive::EPriorityStandard);
 		iRoll = new (ELeave) CEtRoll;
 		TRAPD(n, iNews = CEtNews::NewL(*this));
 		if (n != KErrNone)
@@ -1383,7 +1390,7 @@ public:
 			iFold[i] = NULL;
 			}
 		}
-	void DrawFold(CWindowGc& gc) const
+	void DrawFold(CBitmapContext& gc) const
 		{
 		const TInt p = iFoldOpens ? iFoldAt : 1000 - iFoldAt, by = iFoldBy * p / 1000, h = iFoldH * p / 1000, y = iFoldCut - by, end = iH - Low();
 		const TRect band(Band());
@@ -2167,7 +2174,7 @@ public:
 		iFrameTicks = 0;
 		RDebug::Printf("PH: [etesianhome] strip: pages ready in %d ms", (TInt)(User::NTickCount() - t0));
 		}
-	void DrawStripPages(CWindowGc& gc) const
+	void DrawStripPages(CBitmapContext& gc) const
 		{
 		if (iFold[0])
 			{
@@ -2824,6 +2831,8 @@ public:
 	static TInt PreviewTick(TAny* aThis)
 		{
 		CEtHomeContainer* const self = static_cast<CEtHomeContainer*>(aThis);
+		if (self->iStatusAct && self->iStatusAct->Moving())
+			return 0;				// half the home screen would be in the picture
 		self->iPreviewSame = EFalse;
 		self->CaptureForeground();
 		const TInt step = self->iPreviewSame ? Min(self->iPreviewStep * 2, 4 * KPreviewStep) : KPreviewStep;
@@ -2935,10 +2944,16 @@ public:
 		{
 		if (aIndex < 0 || aIndex >= iCards.Count())
 			return;
-		TApaTask t(iEikonEnv->WsSession());
-		t.SetWgId(iCards[aIndex]->iWgId);
-		t.BringToForeground();
 		RDebug::Printf("PH: [etesianhome] card foreground %08x", iCards[aIndex]->iUid.iUid);
+		if (iShown && iPage == EPageOpen && iSinkTimer && iStatusAct && !iStripOn)
+			{
+			iSinkWg = iCards[aIndex]->iWgId;
+			iSink = 1024;
+			iSinkSince = User::NTickCount();
+			iSinkTimer->Start(TCallBack(SinkTick, this));
+			}
+		else
+			ToFront(iCards[aIndex]->iWgId);
 		}
 
 	// ---- Events: what the notifier sources publish that an application may read
@@ -3662,6 +3677,13 @@ public:
 			return;
 		if (!a->iIsFolder)
 			{
+			// where the ring runs: the tile in this cell
+			const TRect c(CellRect(aIndex));
+			iRingAt = TPoint((c.iTl.iX + c.iBr.iX - iTile) / 2, c.iTl.iY + Sc(4));
+			iRing = TRect(iRingAt, TSize(iTile, iTile));
+			iRing.Grow(Sc(1), Sc(1));
+			iRing.Intersection(Band());
+			iRingSince = User::NTickCount();
 			LaunchUid(a->iUid);
 			return;
 			}
@@ -3678,7 +3700,8 @@ public:
 			{
 			if (aTell.Length())
 				task.SendMessage(uid, aTell);
-			task.BringToForeground();
+			if (!iStatusAct || !iStatusAct->BringIn(task.WgId()))
+				task.BringToForeground();
 			RDebug::Printf("PH: [etesianhome] foreground %08x", uid.iUid);
 			return;
 			}
@@ -3695,6 +3718,8 @@ public:
 			CleanupStack::PopAndDestroy(cmd);
 			}
 		RDebug::Printf("PH: [etesianhome] launch %08x r=%d", uid.iUid, r);
+		if (r == KErrNone && iStatusAct && iShown)
+			iStatusAct->Await(uid);
 		}
 
 	// ---- drawing
@@ -3719,7 +3744,7 @@ public:
 		iShapes->Squircle(gc, aR, Sc(2), Rgb(KColAccent));
 		}
 	// the battery (a rounded body, 7 levels), the signal bars with the kind of network, and the small signs, right to left from aRight to aLeft
-	void DrawIndicators(CWindowGc& gc, TInt aLeft, TInt aRight) const
+	void DrawIndicators(CBitmapContext& gc, TInt aLeft, TInt aRight) const
 		{
 		const TInt bh = Sc(9), bw = Sc(18), cy = iStatusH / 2;
 		gc.SetPenStyle(CGraphicsContext::ENullPen);
@@ -3949,6 +3974,232 @@ public:
 		gc.DiscardFont();
 		gc.SetPenStyle(CGraphicsContext::ENullPen);
 		}
+	// the card of the application that is about to come in: smaller and smaller, then nothing
+	void DrawSinking(CBitmapContext& gc, const CEtCard& aCard, const TRect& aCell) const
+		{
+		const TInt w = aCell.Width() * iSink / 1024, h = aCell.Height() * iSink / 1024;
+		if (w < 4 || h < 4)
+			return;
+		const TRect c(TPoint((aCell.iTl.iX + aCell.iBr.iX - w) / 2, (aCell.iTl.iY + aCell.iBr.iY - h) / 2), TSize(w, h));
+		gc.SetPenStyle(CGraphicsContext::ENullPen);
+		gc.SetBrushStyle(CGraphicsContext::ESolidBrush);
+		gc.SetBrushColor(Rgb(KColCard));
+		gc.DrawRect(c);
+		gc.SetBrushStyle(CGraphicsContext::ENullBrush);
+		const TInt edge = Sc(6) * iSink / 1024;
+		const TRect pv(c.iTl + TPoint(edge, edge), TSize(Max(1, iPrevW * iSink / 1024), Max(1, iPrevH * iSink / 1024)));
+		const CEtThumb* const th = ThumbFor(aCard.iWgId);
+		if (th)
+			gc.DrawBitmap(pv, th->iBmp);
+		else if (aCard.iApp)
+			DrawIcon(gc, *aCard.iApp, pv, 45);
+		}
+	// the ring of a program that starts: an arc of 30 % of the icon's squircle, 3 dp wide, once around in 1.1 s
+	void DrawRing(CBitmapContext& gc) const
+		{
+		if (!iRingOn)
+			return;
+		const TInt pen = Max(2, Sc(3)), side = iTile - pen;
+		const TPoint mid(iRingAt + TPoint(iTile / 2, iTile / 2));
+		const TReal start = (TReal)((User::NTickCount() - iRingSince) % 1100) / 1100;
+		const TInt dots = Max(8, side * 11 / 10 * 2 / Max(2, pen));
+		for (TInt i = 0; i <= dots; i++)
+			{
+			TReal x, y;
+			RingPoint(start + 0.3 * i / dots, x, y);
+			const TPoint p(mid.iX + (TInt)(x * side / 2 + (x < 0 ? -0.5 : 0.5)), mid.iY + (TInt)(y * side / 2 + (y < 0 ? -0.5 : 0.5)));
+			iShapes->Fill(gc, TRect(p - TPoint(pen / 2, pen / 2), TSize(pen, pen)), pen / 2, KRgbWhite);
+			}
+		}
+	// a place on the squircle |x|^2.8 + |y|^2.8 = 1, aAround 0 .. 1 clockwise from the top in even steps
+	void RingPoint(TReal aAround, TReal& aX, TReal& aY) const
+		{
+		aAround -= (TInt)aAround;
+		if (!iRingMade)
+			{
+			TReal all = 0, px = 0, py = -1;
+			for (TInt i = 0; i <= KRingSteps; i++)
+				{
+				TReal s, c;
+				Math::Sin(s, 2 * KPi * i / KRingSteps);
+				Math::Cos(c, 2 * KPi * i / KRingSteps);
+				TReal a = 0, b = 0;
+				if (Abs(s) > 1e-6)
+					Math::Pow(a, Abs(s), 2 / 2.8);
+				if (Abs(c) > 1e-6)
+					Math::Pow(b, Abs(c), 2 / 2.8);
+				const TReal x = s < 0 ? -a : a, y = c < 0 ? b : -b;
+				TReal d;
+				Math::Sqrt(d, (x - px) * (x - px) + (y - py) * (y - py));
+				all += d;
+				iRingX[i] = (TReal32)x;
+				iRingY[i] = (TReal32)y;
+				iRingFar[i] = (TReal32)all;
+				px = x;
+				py = y;
+				}
+			iRingMade = ETrue;
+			}
+		const TReal far = aAround * iRingFar[KRingSteps];
+		TInt i = 1;
+		while (i < KRingSteps && iRingFar[i] < far)
+			i++;
+		const TReal step = iRingFar[i] - iRingFar[i - 1], f = step > 0 ? (far - iRingFar[i - 1]) / step : 0;
+		aX = iRingX[i - 1] + (iRingX[i] - iRingX[i - 1]) * f;
+		aY = iRingY[i - 1] + (iRingY[i] - iRingY[i - 1]) * f;
+		}
+	// ---- behind an application that comes or goes (etmove.h): the page from a distance, 0.9 to 1 of its size and 25 to 100 % of its light
+	void Behind(TInt aShare, const TRect& aSeen)
+		{
+		if (!iBehind)
+			{
+			iBehind = ETrue;
+			iRingOn = EFalse;
+			TRAPD(e, MakeFarL());
+			if (e != KErrNone)
+				{
+				RDebug::Printf("PH: [etesianhome] no memory for the page behind the application: %d", e);
+				FreeFar();
+				}
+			}
+		TRect r(aSeen);
+		r.Intersection(Rect());
+		if (r.IsEmpty())
+			return;
+		if (iFar)
+			{
+			iNearAt = !iNearAt;
+			FarAway(*iNear[iNearAt], r, aShare);
+			}
+		ActivateGc();
+		Window().Invalidate(r);
+		Window().BeginRedraw(r);
+		Draw(r);
+		Window().EndRedraw();
+		DeactivateGc();
+		}
+	void BehindEnd()
+		{
+		iBehind = EFalse;
+		iSinkWg = 0;
+		FreeFar();
+		DrawNow();
+		}
+	void FreeFar()
+		{
+		delete iFar;
+		iFar = NULL;
+		for (TInt i = 0; i < 2; i++)
+			{
+			delete iNear[i];
+			iNear[i] = NULL;
+			}
+		}
+	void MakeFarL()
+		{
+		FreeFar();
+		iFar = new (ELeave) CFbsBitmap;
+		User::LeaveIfError(iFar->Create(TSize(iW, iH), EColor16MU));
+		for (TInt i = 0; i < 2; i++)
+			{
+			iNear[i] = new (ELeave) CFbsBitmap;
+			User::LeaveIfError(iNear[i]->Create(TSize(iW, iH), EColor16MU));
+			}
+		CFbsBitmapDevice* const dev = CFbsBitmapDevice::NewL(iFar);
+		CleanupStack::PushL(dev);
+		CFbsBitGc* gc = NULL;
+		User::LeaveIfError(dev->CreateContext(gc));
+		Paint(*gc);
+		delete gc;
+		CleanupStack::PopAndDestroy(dev);
+		}
+	void FarAway(CFbsBitmap& aTo, const TRect& aR, TInt aShare) const
+		{
+		const TInt size = 922 + 102 * aShare / 1024, light = 64 + 192 * aShare / 1024;		// of 1024, of 256
+		const TInt step = (1024 << 16) / size;
+		aTo.LockHeap();
+		const TUint8* const s = (const TUint8*)iFar->DataAddress();
+		TUint8* const d = (TUint8*)aTo.DataAddress();
+		const TInt line = CFbsBitmap::ScanLineLength(iW, EColor16MU);
+		for (TInt y = aR.iTl.iY; y < aR.iBr.iY; y++)
+			{
+			TUint32* const to = (TUint32*)(d + y * line);
+			const TInt sy = (iH << 15) + (2 * y + 1 - iH) * (step >> 1);
+			if (sy < 0 || sy >> 16 >= iH)
+				{
+				for (TInt x = aR.iTl.iX; x < aR.iBr.iX; x++)
+					to[x] = 0xFF000000;
+				continue;
+				}
+			const TUint32* const from = (const TUint32*)(s + (sy >> 16) * line);
+			TInt sx = (iW << 15) + (2 * aR.iTl.iX + 1 - iW) * (step >> 1);
+			for (TInt x = aR.iTl.iX; x < aR.iBr.iX; x++, sx += step)
+				{
+				if (sx < 0 || sx >> 16 >= iW)
+					{
+					to[x] = 0xFF000000;
+					continue;
+					}
+				const TUint32 p = from[sx >> 16];
+				to[x] = 0xFF000000 | ((((p & 0xFF00FF) * light) >> 8) & 0xFF00FF) | ((((p & 0xFF00) * light) >> 8) & 0xFF00);
+				}
+			}
+		aTo.UnlockHeap();
+		}
+	// the ring: on while the program starts
+	void Ring(TBool aOn)
+		{
+		if (aOn == iRingOn)
+			return;
+		iRingOn = aOn && iPage == EPageApps && !iRing.IsEmpty();
+		if (!aOn)
+			{
+			const TRect r(iRing);
+			iRing = TRect();
+			if (!iBehind)
+				DrawNow(r);
+			}
+		}
+	void RingStep()
+		{
+		if (!iRingOn || iBehind || iStripOn || iRolling || iPage != EPageApps)
+			return;
+		ActivateGc();
+		Window().Invalidate(iRing);
+		Window().BeginRedraw(iRing);
+		Draw(iRing);
+		Window().EndRedraw();
+		DeactivateGc();
+		iEikonEnv->WsSession().Flush();
+		}
+	static TInt SinkTick(TAny* aThis)
+		{
+		CEtHomeContainer* const self = static_cast<CEtHomeContainer*>(aThis);
+		const TInt ms = (TInt)(User::NTickCount() - self->iSinkSince);
+		if (ms < 110)
+			{
+			const TInt f = ms * 1024 / 110;				// Accelerate(1.5): the cube of the time
+			self->iSink = 1024 - (TInt)((TInt64)f * f * f >> 20);
+			self->DrawNow();
+			return 0;
+			}
+		self->iSinkTimer->Cancel();
+		self->iSink = 0;
+		self->DrawNow();
+		const TInt wg = self->iSinkWg;
+		if (!self->iStatusAct->BringIn(wg))
+			{
+			self->iSinkWg = 0;
+			self->ToFront(wg);
+			}
+		return 0;
+		}
+	void ToFront(TInt aWg)
+		{
+		TApaTask t(iEikonEnv->WsSession());
+		t.SetWgId(aWg);
+		t.BringToForeground();
+		}
 	void DrawOpen(CBitmapContext& gc) const
 		{
 		if (iCards.Count() == 0)
@@ -3967,6 +4218,11 @@ public:
 			if (c.iBr.iY + iXSize <= PaintTop() || c.iTl.iY - iXSize >= PaintBottom())
 				continue;
 			const CEtCard* card = iCards[i];
+			if (card->iWgId == iSinkWg)
+				{
+				DrawSinking(gc, *card, c);
+				continue;
+				}
 			iShapes->Fill(gc, c, Sc(4), Rgb(KColCard));			// cards: radius 8 (chapter 05)
 			iShapes->Outline(gc, c, Sc(4), 1, Rgb(KColRim));
 			gc.SetBrushStyle(CGraphicsContext::ENullBrush);
@@ -4044,11 +4300,39 @@ public:
 			iRoll->Show(gc, RollBand().iTl);
 			return;
 			}
+		if (iBehind)
+			{
+			if (iNear[iNearAt])
+				gc.BitBlt(aRect.iTl, iNear[iNearAt], aRect);
+			else
+				{
+				gc.SetBrushStyle(CGraphicsContext::ESolidBrush);
+				gc.SetBrushColor(KRgbBlack);
+				gc.DrawRect(aRect);
+				}
+			return;
+			}
 		if (iStripOn && aRect == Band())
 			{
 			DrawStripPages(gc);
 			return;
 			}
+		if (iRingOn && aRect == iRing)
+			{
+			gc.SetPenStyle(CGraphicsContext::ENullPen);
+			gc.SetBrushStyle(CGraphicsContext::ESolidBrush);
+			gc.SetBrushColor(Rgb(KColBg));
+			gc.DrawRect(aRect);
+			gc.SetClippingRect(aRect);
+			DrawApps(gc);
+			DrawRing(gc);
+			gc.CancelClippingRect();
+			return;
+			}
+		Paint(gc);
+		}
+	void Paint(CBitmapContext& gc) const
+		{
 		gc.SetPenStyle(CGraphicsContext::ENullPen);
 		gc.SetBrushStyle(CGraphicsContext::ESolidBrush);
 		gc.SetBrushColor(Rgb(KColBg));
@@ -4064,6 +4348,7 @@ public:
 				if (iSearching)
 					gc.SetClippingRect(TRect(0, FieldRect().iBr.iY, iW, iH - iBottomH));
 				DrawApps(gc);
+				DrawRing(gc);
 				gc.SetClippingRect(TRect(0, iStatusH, iW, iH - iBottomH));
 				DrawField(gc);
 				}
@@ -4379,6 +4664,8 @@ public:
 				DrawNow();
 			PressEvents(EFalse);
 			}
+		if (iBehind || iSinkWg)
+			return;							// an application is on its way
 		if (iMenu->Visible())
 			{
 			if (iMenu->Pointer(aE))
@@ -4874,6 +5161,19 @@ private:
 	enum { EKeyWidths = 2 };				// two keys side by side, or three
 	CFbsBitmap iBtnBmp[EKeyWidths][2], iBtnMask[EKeyWidths];		// the lit keys of the edit bar, as they are and pressed
 	TPoint iFingerAt;
+	TBool iBehind = EFalse;				// an application moves over the home screen
+	CFbsBitmap* iFar = NULL;			// the page as it is, and two pictures of it from a distance, one after the other
+	CFbsBitmap* iNear[2] = { NULL, NULL };
+	TInt iNearAt = 0;
+	CEtFrames* iSinkTimer = NULL;
+	TInt iSinkWg = 0, iSink = 0;		// the card that is sucked away, 1024 .. 0
+	TUint iSinkSince = 0, iRingSince = 0;
+	TBool iRingOn = EFalse;
+	TRect iRing;
+	TPoint iRingAt;
+	enum { KRingSteps = 96 };
+	mutable TBool iRingMade = EFalse;
+	mutable TReal32 iRingX[KRingSteps + 1], iRingY[KRingSteps + 1], iRingFar[KRingSteps + 1];
 	CFbsBitmap iXBmp, iXMask;			// the red close squircle
 	CFbsBitmap iWxBmp, iWxMask;			// a widget's
 	CPeriodic* iClock = NULL;
@@ -4957,6 +5257,10 @@ public:
 	virtual void EdgeRowLaunch(TInt aIndex) = 0;
 	virtual void EdgeDoes(TInt aWhat) = 0;	// the user has chosen something else for this edge (TEtDeck)
 	virtual void EdgeClosed() = 0;			// the front application was asked to close: Home to the front, Open apps
+	virtual TBool EdgeTake(TInt aEdge, TInt aDoes) = 0;		// the application in front follows the finger from now on; EFalse: it cannot
+	virtual void EdgeTo(TInt aFar) = 0;
+	virtual void EdgeLetGo(TBool aLeave) = 0;				// it leaves and what the edge is for happens, or it goes back
+	virtual void EdgeStill() = 0;							// a new touch: a motion that still runs is at its end
 	};
 
 class CEtEdges : public CActive
@@ -5192,6 +5496,8 @@ private:
 			case TPointerEvent::EButton1Down:
 				if (aEdge < 0 || aEdge >= ECount)
 					return;
+				iAct.EdgeStill();
+				iTaken = EFalse;
 				iEdge = (aEdge == ETopBand) ? (TInt)ETop : aEdge;
 				iStart = p;
 				iAnchor = p;
@@ -5218,14 +5524,20 @@ private:
 					iLastIn = inNow;
 					iLastMs = ms;
 					}
-				if (iGesture && iEdge == ETop && !iDone && iCfgDoes[ETop] == TEtDeck::EAsN9)
+				if (iTaken && !iDone)
+					iAct.EdgeTo(inNow - iSlop);
+				else if (iGesture && iEdge == ETop && !iDone && iCfgDoes[ETop] == TEtDeck::EAsN9)
 					Darken(inNow);
 				}
 				if (!iGesture && !iDone)
 					{
 					const TInt in = Inward(p), ac = Across(p);
 					if (in > iSlop && in > ac)
+						{
 						iGesture = ETrue;
+						const TInt does = iCfgDoes[iEdge];
+						iTaken = (does == TEtDeck::EAsN9 || does == TEtDeck::EEvents || does == TEtDeck::EApps) && iAct.EdgeTake(iEdge, does);
+						}
 					else if (ac > 2 * iSlop)
 						Pass(ETrue);						// along the edge: a scroll or a drag for the application
 					}
@@ -5283,6 +5595,11 @@ private:
 			{
 			s->iDone = ETrue;
 			RDebug::Printf("PH: [etesianedges] bottom swipe + hold: the app row");
+			if (s->iTaken)
+				{
+				s->iTaken = EFalse;
+				s->iAct.EdgeLetGo(EFalse);			// the application rests on the row
+				}
 			s->ShowRow();
 			}
 		return 0;
@@ -5297,10 +5614,15 @@ private:
 		const TInt ms = ElapsedMs() < 1 ? 1 : ElapsedMs();
 		const TInt perSec = in * 1000 / ms;
 		const TInt pxPerMm = Mm(10);
-		HideShade();
+		const TBool taken = iTaken;
+		iTaken = EFalse;
+		if (!taken)
+			HideShade();
 		if (iV < -pxPerMm * 48)
 			{
 			RDebug::Printf("PH: [etesianedges] edge %d: moving back, cancelled", iEdge);
+			if (taken)
+				iAct.EdgeLetGo(EFalse);
 			return;
 			}
 		if (iCfgDoes[iEdge] == TEtDeck::EBack)
@@ -5315,6 +5637,11 @@ private:
 		const TBool fast = perSec > pxPerMm * 143 || iV > pxPerMm * 143;
 		const TBool commit = fast ? in * 100 > span * 8 : in * 100 > span * iCfgFar;
 		RDebug::Printf("PH: [etesianedges] edge %d inward %d of %d: %s", iEdge, in, span, commit ? "commit" : "spring back");
+		if (taken)
+			{
+			iAct.EdgeLetGo(commit);
+			return;
+			}
 		if (!commit)
 			return;
 		if (iCfgDoes[iEdge] != TEtDeck::EAsN9)
@@ -5359,13 +5686,13 @@ private:
 		iWs.Flush();
 		}
 	// the shade: black at aAlpha (0..255) over everything; aRow also draws the first row of the grid on top (the hold)
-	void DrawShade(TInt aAlpha, TBool aRow)
+	void DrawShade(TInt aAlpha, TBool aRow, const TPoint& aAt = TPoint())
 		{
 		CWindowGc* gc = NULL;
 		if (iDev->CreateContext(gc) != KErrNone || !gc)
 			return;
 		gc->Activate(iShade);
-		iShade.SetExtent(TPoint(0, 0), iScreen);
+		iShade.SetExtent(aAt, iScreen);
 		iShade.Invalidate();
 		iShade.BeginRedraw();
 		gc->SetDrawMode(CGraphicsContext::EDrawModeWriteAlpha);
@@ -5381,6 +5708,25 @@ private:
 		delete gc;
 		iWs.Flush();
 		}
+public:
+	// the shade lies on a closing application and goes down with it
+	void Follow(TInt aFar, TInt aShare)
+		{
+		const TInt a = 179 * aShare / 1024;
+		iShade.SetPosition(TPoint(0, aFar));
+		if (iShadeOn && a / 4 == iShadeAlpha / 4)
+			{
+			iWs.Flush();
+			return;
+			}
+		iShadeAlpha = a;
+		if (!iShadeOn)
+			iShade.SetVisible(ETrue);
+		iShadeOn = ETrue;
+		DrawShade(a, EFalse, TPoint(0, aFar));
+		}
+	void Unfollow() { if (!iRowShown) HideShade(); }
+private:
 	// a closing app darkens the further it is pulled down: 0.7 black at the bottom of the screen
 	void Darken(TInt aInward)
 		{
@@ -5483,6 +5829,7 @@ private:
 		}
 private:
 	MEtEdgeActions& iAct;
+	TBool iTaken = EFalse;					// the application in front is on the finger
 	TInt iHomeWg;
 	RWsSession iWs;
 	CWsScreenDevice* iDev = NULL;
@@ -6294,7 +6641,7 @@ private:
 	TTime iDownTime;
 	};
 
-class CEtHomeAppUi : public CAknAppUi, public MEtEdgeActions, public MEtLockSource, public MEtStatusActions, private MEtBanner, private MEtPower
+class CEtHomeAppUi : public CAknAppUi, public MEtEdgeActions, public MEtLockSource, public MEtStatusActions, private MEtBanner, private MEtPower, private MEtBehind
 	{
 public:
 	// the whole screen in the mode this program is in; Home does not take Avkon's rectangle, which belongs to the applications' screen mode
@@ -6340,7 +6687,158 @@ public:
 		RDebug::Printf("PH: [etesianhome] volume bar: %d", ve);
 		TRAPD(pe, iPower = CEtPower::NewL(*this, *this, KEtesianHomeUid));
 		RDebug::Printf("PH: [etesianhome] power menu: %d", pe);
+		TRAPD(me, iMove = CEtMove::NewL(*this, iEikonEnv->WsSession(), HomeGroup()); iWait = CEtFrames::NewL(CActive::EPriorityStandard));
+		RDebug::Printf("PH: [etesianhome] motion of applications: %d", me);
 		iView->SetStatusActions(this);
+		}
+	// ---- applications that come and go (etmove.h)
+	TInt HomeGroup() const { return iCoeEnv->RootWin().Identifier(); }
+	TSize ScreenNow() const
+		{
+		CWsScreenDevice* const sd = iCoeEnv->ScreenDevice();
+		TPixelsAndRotation now;
+		sd->GetScreenModeSizeAndRotation(sd->CurrentScreenMode(), now);
+		return now.iPixelSize.iWidth > 0 && now.iPixelSize.iHeight > 0 ? now.iPixelSize : sd->SizeInPixels();
+		}
+	// the application in front gets ready to leave; the home screen lies right behind it, whatever else is open
+	TBool Take(CEtMove::TWay aWay, TInt aAfter)
+		{
+		if (!iMove || !iView)
+			return EFalse;
+		RWsSession& ws = iEikonEnv->WsSession();
+		const TInt front = ws.GetFocusWindowGroup();
+		CApaWindowGroupName* n = NULL;
+		TRAPD(e, n = CApaWindowGroupName::NewL(ws, front));
+		const TBool no = e != KErrNone || n->IsSystem();
+		delete n;
+		if (no || !iMove->Grab(front, aWay, ScreenNow(), iView->Size()))
+			return EFalse;
+		StopWaiting();
+		iAfter = aAfter;
+		iCoeEnv->RootWin().SetOrdinalPosition(1);
+		return ETrue;
+		}
+	TBool EdgeTake(TInt aEdge, TInt aDoes)
+		{
+		static const CEtMove::TWay ways[] = { CEtMove::EToRight, CEtMove::EToLeft, CEtMove::EToTop, CEtMove::EToBottom };		// CEtEdges: left, right, bottom, top
+		if (aEdge < 0 || aEdge > CEtEdges::ETop || !Take(ways[aEdge], aEdge == CEtEdges::ETop && aDoes == TEtDeck::EAsN9 ? EThenClose : EThenHome))
+			return EFalse;
+		iView->CaptureForeground();			// for its card, while it is still whole
+		iView->SetPage(aDoes == TEtDeck::EEvents ? EPageEvents : aDoes == TEtDeck::EApps ? EPageApps : EPageOpen);
+		return ETrue;
+		}
+	void EdgeTo(TInt aFar) { if (iMove) iMove->To(aFar); }
+	void EdgeLetGo(TBool aLeave) { if (iMove) iMove->LetGo(aLeave); }
+	void EdgeStill() { if (iMove && !iAwaited) iMove->Finish(); }
+	void Behind(TInt aShare, const TRect& aSeen)
+		{
+		if (iView)
+			iView->Behind(aShare, aSeen);
+		if (iEdges && iAfter == EThenClose)
+			iEdges->Follow(aSeen.iBr.iY, aShare);
+		}
+	void BehindEnd()
+		{
+		if (iEdges)
+			iEdges->Unfollow();
+		if (iView)
+			iView->BehindEnd();
+		}
+	void Moved(TInt aWhat)
+		{
+		const TInt after = iAfter;
+		iAfter = EThenHome;
+		if (aWhat != CEtMove::EGone)
+			return;
+		if (after == EThenClose)
+			{
+			TApaTask t(iEikonEnv->WsSession());
+			t.SetWgId(iMove->Group());
+			t.EndTask();
+			EdgeClosed();
+			}
+		else
+			ToHome(EFalse);
+		}
+	TBool Moving() const { return iMove && iMove->On(); }
+	TBool BringIn(TInt aGroup)
+		{
+		RWsSession& ws = iEikonEnv->WsSession();
+		if (!iMove || !iView || ws.GetFocusWindowGroup() != HomeGroup() || !iMove->ComeIn(aGroup, ScreenNow(), iView->Size()))
+			return EFalse;
+		TApaTask t(ws);
+		t.SetWgId(aGroup);
+		t.BringToForeground();
+		iMove->Start();
+		return ETrue;
+		}
+	void Await(TUid aUid)
+		{
+		if (!iMove || !iWait || ScreenNow() != iView->Size())
+			return;
+		iMove->Finish();
+		iAwait = aUid;
+		iAwaited = iReady = 0;
+		iAwaitSince = User::NTickCount();
+		iView->Ring(ETrue);
+		iWait->Start(TCallBack(WaitTick, this));
+		}
+	void StopWaiting()
+		{
+		if (!iWait || !iWait->IsActive())
+			return;
+		iWait->Cancel();
+		iAwaited = 0;
+		iView->Ring(EFalse);
+		}
+	static TInt WaitTick(TAny* aThis)
+		{
+		static_cast<CEtHomeAppUi*>(aThis)->WaitStep();
+		return 0;
+		}
+	// the program makes its window group first, before it has any window: the group is put beside the display at once. When the program says it is ready it
+	// gets a moment for its first drawing, then it slides in
+	void WaitStep()
+		{
+		RWsSession& ws = iEikonEnv->WsSession();
+		const TInt ms = (TInt)(User::NTickCount() - iAwaitSince);
+		iView->RingStep();
+		if (!iAwaited)
+			{
+			TApaTaskList list(ws);
+			TApaTask task(list.FindApp(iAwait));
+			if (task.Exists())
+				{
+				if (!iMove->ComeIn(task.WgId(), ScreenNow(), iView->Size()))
+					{
+					RDebug::Printf("PH: [etesianhome] %08x comes without motion", iAwait.iUid);
+					StopWaiting();
+					return;
+					}
+				iAwaited = task.WgId();
+				iAppeared = ms;
+				}
+			else if (ms > 10000)
+				StopWaiting();
+			return;
+			}
+		CApaWindowGroupName* n = NULL;
+		TRAPD(e, n = CApaWindowGroupName::NewL(ws, iAwaited));
+		if (e != KErrNone)
+			{
+			StopWaiting();
+			iMove->Drop();				// it has ended
+			return;
+			}
+		if (n->IsAppReady())
+			iReady++;
+		delete n;
+		if (iReady > 3 || ms - iAppeared > 3000)
+			{
+			RDebug::Printf("PH: [etesianhome] %08x: window after %d ms, in after %d ms", iAwait.iUid, iAppeared, ms);
+			StopWaiting();
+			iMove->Start();
+			}
 		}
 	// ---- MEtEdgeActions: what the edge swipes do
 	void EdgeDoes(TInt aWhat)
@@ -6487,10 +6985,12 @@ public:
 					iView->MenuDown();
 				else if (iView->MenuUp())
 					{
-					TApaTask self(iEikonEnv->WsSession());
-					self.SetWgId(iCoeEnv->RootWin().Identifier());
-					self.BringToForeground();
 					RDebug::Printf("PH: [etesianhome] Menu key: Home to the front");
+					// the application leaves as with a swipe, by the side the last one took
+					if (!Moving() && iMove && iEikonEnv->WsSession().GetFocusWindowGroup() != HomeGroup() && Take(iMove->Last(), EThenHome))
+						iMove->LetGo(ETrue);
+					else
+						ToHome(EFalse);
 					}
 				}
 			return;
@@ -6506,6 +7006,10 @@ public:
 		}
 	~CEtHomeAppUi()
 		{
+		delete iWait;
+		iWait = NULL;
+		delete iMove;
+		iMove = NULL;
 		delete iBanner;
 		delete iVolumeBar;
 		delete iPower;
@@ -6533,6 +7037,12 @@ public:
 private:
 	CEtHomeContainer* iView = NULL;
 	TInt iMenuKey = -1;
+	enum { EThenHome, EThenClose };		// what happens when the application has left the display
+	CEtMove* iMove = NULL;
+	CEtFrames* iWait = NULL;			// runs while a program starts
+	TUid iAwait = { 0 };
+	TInt iAfter = EThenHome, iAwaited = 0, iReady = 0, iAppeared = 0;
+	TUint iAwaitSince = 0;
 	CEtEdges* iEdges = NULL;
 	CEtLock* iLock = NULL;
 	CEtBanner* iBanner = NULL;
