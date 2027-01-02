@@ -203,7 +203,10 @@ private:
 			return;
 			}
 		const TUint now = User::NTickCount();
-		iGap = Max(iGap, (TInt)(now - iSeen));
+		const TInt since = (TInt)(now - iSeen);
+		iGap = Max(iGap, since);
+		if (since > KMostAtOnce)
+			iBegun += since - KMostAtOnce;		// held up (a program that starts for the first time loads much): it goes on from where it was
 		iSeen = now;
 		const TInt ms = (TInt)(now - iBegun);
 		if (ms >= iMs)
@@ -238,6 +241,7 @@ private:
 	RWsSession& iWs;
 	TInt iHomeGroup;
 	CEtFrames* iFrames = NULL;
+	enum { KMostAtOnce = 50 };			// milliseconds
 	TInt iGroup = 0, iScale = KPheWgPlaceOne, iSpan = 0, iAt = 0, iShare = 0, iFrom = 0, iTo = 0, iMs = 1, iCount = 0, iDrawn = 0, iFirst = 0, iGap = 0;
 	TUint iBegun = 0, iSeen = 0;
 	TSize iScreen;
