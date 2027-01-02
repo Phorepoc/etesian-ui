@@ -6,12 +6,14 @@
 #ifndef ETSHEET_H
 #define ETSHEET_H
 
+#include "etframe.h"
 #include "etshapes.h"
 
 class MEtSheet
 	{
 public:
 	virtual void SheetPicked(TInt aSheet, TInt aRow) = 0;
+	virtual TBool SheetFrame() { return EFalse; }		// draw again, the sheet is on its way up. EFalse = it is shown in its place at once
 	};
 
 class CEtSheet : public CBase
@@ -20,9 +22,15 @@ public:
 	enum { KRows = 8, KNone = -1 };
 
 	CEtSheet(MEtSheet& aOwner, CEtShapes& aShapes) : iOwner(aOwner), iShapes(aShapes) {}
+	~CEtSheet() { delete iFrames; }
 
 	TBool Visible() const { return iVisible; }
-	void Hide() { iVisible = EFalse; iHeld = KNone; }
+	void Hide()
+		{
+		iVisible = EFalse;
+		iHeld = KNone;
+		Rest();
+		}
 
 	void Begin(TInt aSheet, const TDesC& aTitle, TInt aChosen = KNone)
 		{
@@ -44,6 +52,7 @@ public:
 		Move(aPage, aUnit, aTitle, aRow);
 		iFocus = iChosen;
 		iVisible = iCount > 0;
+		Rise();
 		}
 	void Move(const TRect& aPage, TInt aUnit, const CFont& aTitle, const CFont& aRow)
 		{
@@ -115,11 +124,61 @@ public:
 			}
 		}
 
+	// on its way up the panel is lower by iBelow and the page behind it is not as dark yet
 	void Draw(CBitmapContext& aGc) const
+		{
+		CEtSheet* const self = const_cast<CEtSheet*>(this);
+		const TRect place = iPanel;
+		self->iPanel.Move(0, place.Height() * iBelow / KFull);
+		DrawPanel(aGc);
+		self->iPanel = place;
+		}
+
+private:
+	enum { KFull = 1024, KRiseTime = 220 };
+
+	void Rise()
+		{
+		Rest();
+		if (!iVisible)
+			return;
+		if (!iFrames)
+			TRAP_IGNORE(iFrames = CEtFrames::NewL(CActive::EPriorityStandard));
+		if (!iFrames)
+			return;
+		iBelow = KFull;
+		iStart = User::NTickCount();
+		iFrames->Start(TCallBack(Tick, this));
+		}
+	void Rest()
+		{
+		iBelow = 0;
+		if (iFrames)
+			iFrames->Cancel();
+		}
+	static TInt Tick(TAny* aSelf)
+		{
+		static_cast<CEtSheet*>(aSelf)->Step();
+		return 0;
+		}
+	void Step()
+		{
+		const TReal f = (TReal)(User::NTickCount() - iStart) / (TReal)KRiseTime;
+		if (f >= 1.0)
+			Rest();
+		else
+			{
+			const TReal left = 1.0 - f;
+			iBelow = (TInt)(left * left * left * KFull);
+			}
+		if (!iOwner.SheetFrame())
+			Rest();
+		}
+	void DrawPanel(CBitmapContext& aGc) const
 		{
 		aGc.SetPenStyle(CGraphicsContext::ENullPen);
 		aGc.SetBrushStyle(CGraphicsContext::ESolidBrush);
-		aGc.SetBrushColor(TRgb(0, 0, 0, 0x99));
+		aGc.SetBrushColor(TRgb(0, 0, 0, 0x99 * (KFull - iBelow) / KFull));
 		aGc.DrawRect(iPage);
 		const TInt line = Max(1, Dp(1));
 		iShapes.Fill(aGc, iPanel, Dp(8), TRgb(0xF4, 0xF3, 0xF6));
@@ -165,7 +224,6 @@ public:
 			}
 		}
 
-private:
 	TInt Dp(TInt aN) const { return (aN * iUnit + 128) >> 8; }
 	TRect RowRect(TInt aI) const
 		{
@@ -203,6 +261,9 @@ private:
 
 	MEtSheet& iOwner;
 	CEtShapes& iShapes;
+	CEtFrames* iFrames = NULL;			// owned; there from the first sheet on
+	TUint iStart = 0;
+	TInt iBelow = 0;					// of KFull: how far the panel still has to go
 	const CFont* iTitleFont = NULL;		// not owned
 	const CFont* iRowFont = NULL;		// not owned
 	TBuf<48> iTitle;

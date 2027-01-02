@@ -206,6 +206,11 @@ protected:
 		if (Input())
 			Input()->SetFocus(EFalse);
 		}
+	TBool SheetFrame()
+		{
+		DrawNow();
+		return ETrue;
+		}
 	// closed without a choice: the field goes on where it was
 	void SheetGone()
 		{

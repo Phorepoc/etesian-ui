@@ -1679,6 +1679,11 @@ public:
 		iSheet->Row(_L("Last installed first"));
 		iSheet->Show(TRect(0, iStatusH, iW, iH), iUnit * 256 / 320, *iF[EFSum], *iF[EFTitle]);
 		}
+	TBool SheetFrame()
+		{
+		DrawNow();
+		return ETrue;
+		}
 	void SheetPicked(TInt aSheet, TInt aRow)
 		{
 		if (aSheet == ESheetOrder && aRow != iOrder)
