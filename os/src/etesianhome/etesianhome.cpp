@@ -7183,9 +7183,51 @@ public:
 		iAwaited = iReady = 0;
 		iAwaitSince = User::NTickCount();
 		iHeld = ETrue;
+		iOther = 0;
 		iCoeEnv->RootWin().SetOrdinalPosition(0, 1);
+		TBool there;
+		iBelow = Front(0, there);
 		iView->Ring(ETrue);
 		iWait->Start(TCallBack(WaitTick, this));
+		}
+	// the window group in front of all the others but Home, which is held above them; aGroup: is it still there?
+	TInt Front(TInt aGroup, TBool& aThere)
+		{
+		aThere = EFalse;
+		CArrayFixFlat<TInt>* const ids = new CArrayFixFlat<TInt>(16);
+		if (!ids)
+			return 0;
+		TInt front = 0;
+		if (iEikonEnv->WsSession().WindowGroupList(0, ids) == KErrNone)
+			for (TInt i = 0; i < ids->Count(); i++)
+				{
+				if (!front && (*ids)[i] != HomeGroup())
+					front = (*ids)[i];
+				if ((*ids)[i] == aGroup)
+					aThere = ETrue;
+				}
+		delete ids;
+		return front;
+		}
+	// a call, or another program, has come to the front while the one that was started is awaited
+	void StepBehind()
+		{
+		TBool there;
+		RWsSession& ws = iEikonEnv->WsSession();
+		const TInt front = Front(iBelow, there);
+		if (!front || front == iBelow || (iBelow && !there))
+			return;
+		CApaWindowGroupName* n = NULL;
+		TRAPD(e, n = CApaWindowGroupName::NewL(ws, front));
+		// (the group of the awaited program has no name yet when it is made)
+		const TBool other = e == KErrNone && !n->IsSystem() && n->AppUid() != KNullUid && n->AppUid() != iAwait;
+		delete n;
+		if (!other)
+			return;
+		iHeld = EFalse;
+		iOther = front;
+		iCoeEnv->RootWin().SetOrdinalPosition(1, 0);
+		RDebug::Printf("PH: [etesianhome] window group %d came to the front during a start", front);
 		}
 	// in front of the program that starts until its window group has been found and put aside: on a busy start that takes a second, and the program
 	// would stand there whole before it slides in
@@ -7245,7 +7287,9 @@ public:
 			else if (ms > KRingMost)
 				StopWaiting();
 			else if (ms > KHeldMost)
-				LetFront(0);					// (a call, for example, may want the display)
+				LetFront(0);
+			else if (iHeld)
+				StepBehind();
 			return;
 			}
 		CApaWindowGroupName* n = NULL;
@@ -7262,6 +7306,7 @@ public:
 		if (iReady > 3 || ms > KRingMost)
 			{
 			RDebug::Printf("PH: [etesianhome] %08x: window after %d ms, in after %d ms", iAwait.iUid, iAppeared, ms);
+			const TInt group = iAwaited;
 			if (ws.GetFocusWindowGroup() == HomeGroup())
 				{
 				TApaTask task(ws);			// a finger on the home screen meanwhile has put it in front again
@@ -7269,6 +7314,12 @@ public:
 				task.BringToForeground();
 				}
 			StopWaiting();
+			if (iOther && iOther != group && CEtHomeContainer::TShows::Ask(ws, iOther))
+				{
+				ws.SetWindowGroupOrdinalPosition(group, 1);		// behind the call, which goes on
+				iMove->Drop();
+				return;
+				}
 			iMove->Start();
 			}
 		}
@@ -7537,6 +7588,7 @@ private:
 	TUid iAwait = { 0 };
 	TInt iPrevious = 0;					// the application behind the one that is swiped away
 	TBool iHeld = EFalse;
+	TInt iBelow = 0, iOther = 0;		// what was in front when the program was started; what came to the front since
 	TInt iAfter = EThenHome, iAwaited = 0, iReady = 0, iAppeared = 0;
 	TUint iAwaitSince = 0;
 	CEtEdges* iEdges = NULL;
