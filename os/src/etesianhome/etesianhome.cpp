@@ -5367,7 +5367,7 @@ private:
 // ---- the lock screen layer (guide 20-phone, 23-phone-behaviour; audit item 5). The stock key guard (SysAp) stays the lock: the keys, the timing, the
 // device-lock code. While it is enabled this layer, a hidden always-in-front window group ABOVE the key guard (priority 20000), shows the Etesian lock
 // screen: the clock block, the newest notification cards (missed calls, unread messages: what Events reads) and "Swipe sideways to unlock". A swipe in
-// any direction past a quarter of the screen asks the key guard to open (RAknKeylock2). If this process dies the stock lock is simply what is left.
+// any direction past 35 % of the screen asks the key guard to open (RAknKeylock2). If this process dies the stock lock is simply what is left.
 class MEtLockSource
 	{
 public:
