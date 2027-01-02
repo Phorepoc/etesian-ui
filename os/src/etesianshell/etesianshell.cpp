@@ -18,7 +18,7 @@ const TUid KDevMenuRepo = { 0xE7015A01 };
 const TUint32 KKeyShellId = 10, KKeyShellTries = 11, KKeyShellNote = 12, KKeyOrientation = 13;
 // the additions (guide 01-principles 11) are off until someone wants them; edge gestures are the N9's own, on without a key. pheshellsel does not read these: Etesian Home
 // does, whenever it goes to the background
-const TUint32 KKeyEdgeGestures = 20, KKeyBackSwipe = 21, KKeySquircles = 22, KKeyDoubleTap = 23, KKeyWidgets = 24, KKeyStandby = 25, KKeyBadges = 27, KKeyRow = 28, KKeyGround = 30, KKeyBanner = 31, KKeyFar = 32;
+const TUint32 KKeyEdgeGestures = 20, KKeyBackSwipe = 21, KKeySquircles = 22, KKeyDoubleTap = 23, KKeyWidgets = 24, KKeyStandby = 25, KKeyBadges = 27, KKeyRow = 28, KKeyGround = 30, KKeyBanner = 31, KKeyFar = 32, KKeyLook = 33, KKeyColour = 34, KKeyNight = 35;
 // the theme hook (core's pheshelltheme.h, the same code pheshellsel's guard uses): Etesian's own theme is active while the Etesian shell is chosen;
 // the theme that was active before is kept (developer-menu repository keys 15 / 16) and put back when S^3 is chosen again or the guard falls back
 _LIT(KEtesianThemeName, "Etesian");
@@ -71,7 +71,7 @@ class CEtSettings : public CEtView
 public:
 	enum { KUid = 0xE7016B52 };
 	// the rows from the top, and the groups they stand in
-	enum TRow { ERShell, ERScreen, ERWidgets, ERGround, ERShape, ERBadges, ERApps, ERBanner, ERFeeds, EREdge, ERFar, ERBack, ERTap, ERHand, ERStandby, ERows };
+	enum TRow { ERShell, ERScreen, ERWidgets, ERGround, ERShape, ERBadges, ERApps, ERBanner, ERFeeds, EREdge, ERFar, ERBack, ERTap, ERHand, ERStandby, ERLook, ERColour, ERNight, ERows };
 	enum TGroup { EGShell, EGHome, EGApps, EGNews, EGHand, EGLock, EGroups };
 
 	void ConstructL(const TRect& aRect)
@@ -123,6 +123,9 @@ private:
 		iV[ERBack] = Of(*repo, KKeyBackSwipe, 0, 2, 0);
 		iV[ERTap] = Of(*repo, KKeyDoubleTap, 0, 1, 0);
 		iV[ERStandby] = Of(*repo, KKeyStandby, 0, 1, 0);
+		iV[ERLook] = Of(*repo, KKeyLook, 0, 3, 0);
+		iV[ERColour] = Of(*repo, KKeyColour, 0, 4, 0);
+		iV[ERNight] = Of(*repo, KKeyNight, 0, 2, 0);
 		delete repo;
 		}
 	static TUint32 KeyOf(TInt aRow)
@@ -141,6 +144,9 @@ private:
 		case ERBack: return KKeyBackSwipe;
 		case ERTap: return KKeyDoubleTap;
 		case ERHand: return TEtHand::KKey;
+		case ERLook: return KKeyLook;
+		case ERColour: return KKeyColour;
+		case ERNight: return KKeyNight;
 		default: return KKeyStandby;
 			}
 		}
@@ -280,6 +286,9 @@ private:
 		case ERBack: return _L("Back by swiping in");
 		case ERTap: return _L("Double tap to lock");
 		case ERHand: return _L("Size in single hand mode");
+		case ERLook: return _L("Standby screen shows");
+		case ERColour: return _L("Colour of the standby screen");
+		case ERNight: return _L("From 23:00 to 7:00");
 		default: return _L("Standby screen");
 			}
 		}
@@ -326,6 +335,18 @@ private:
 		case ERBack * 10: return _L("Off");
 		case ERBack * 10 + 1: return _L("From the left edge");
 		case ERBack * 10 + 2: return _L("From the right edge");
+		case ERLook * 10: return _L("Date");
+		case ERLook * 10 + 1: return _L("Date and weather");
+		case ERLook * 10 + 2: return _L("Date, battery, music");
+		case ERLook * 10 + 3: return _L("Everything");
+		case ERColour * 10: return _L("White");
+		case ERColour * 10 + 1: return _L("Blue");
+		case ERColour * 10 + 2: return _L("Green");
+		case ERColour * 10 + 3: return _L("Amber");
+		case ERColour * 10 + 4: return _L("Red");
+		case ERNight * 10: return _L("As during the day");
+		case ERNight * 10 + 1: return _L("Only a red clock");
+		case ERNight * 10 + 2: return _L("Dark");
 		default: return TPtrC();
 			}
 		}
@@ -583,8 +604,9 @@ private:
 			if (iV[ERStandby])
 				{
 				const TInt h = in.Height() / 2;
-				Text(aGc, EFHead, _L("12:45"), TRect(in.iTl.iX, in.iTl.iY + Sc(22), in.iBr.iX, in.iTl.iY + h + Sc(4)), KRgbWhite, CGraphicsContext::ECenter);
-				Text(aGc, EFLetter, _L("Friday 20 November"), TRect(in.iTl.iX, in.iTl.iY + h + Sc(4), in.iBr.iX, in.iTl.iY + h + Sc(24)), EtRgb(0xC8C8C8), CGraphicsContext::ECenter);
+				static const TUint32 colours[] = { 0xFFFFFF, 0x3D9BF0, 0x33C46B, 0xF2A33A, 0xE5484D };
+				Text(aGc, EFHead, _L("12:45"), TRect(in.iTl.iX, in.iTl.iY + Sc(22), in.iBr.iX, in.iTl.iY + h + Sc(4)), EtRgb(colours[iV[ERColour]]), CGraphicsContext::ECenter);
+				Text(aGc, EFLetter, _L("Friday 20 November"), TRect(in.iTl.iX, in.iTl.iY + h + Sc(4), in.iBr.iX, in.iTl.iY + h + Sc(24)), EtRgb(colours[iV[ERColour]]), CGraphicsContext::ECenter);
 				}
 			else
 				Text(aGc, EFLetter, _L("Off: the screen goes dark"), in, EtRgb(0x8C8C8C), CGraphicsContext::ECenter);

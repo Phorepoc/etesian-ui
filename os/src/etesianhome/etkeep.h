@@ -33,8 +33,8 @@ public:
 		}
 
 private:
-	// edge gestures, back swipe, squircles, double tap, Widgets, standby, single hand size, badges, row; 29 is the number; 30 the ground of applications, 31 the kind of banner, 32 the swipe distance
-	enum { KFirst = 20, KLast = 32, KNumber = 29, KCount = KLast - KFirst + 1, KSoon = 2000000 };
+	// edge gestures, back swipe, squircles, double tap, Widgets, standby, single hand size, badges, row; 29 is the number; 30 the ground of applications, 31 the kind of banner, 32 the swipe distance, 33 to 35 look, colour and night of the standby screen
+	enum { KFirst = 20, KLast = 35, KNumber = 29, KCount = KLast - KFirst + 1, KSoon = 2000000 };
 	struct TSettings
 		{
 		TInt iNumber;

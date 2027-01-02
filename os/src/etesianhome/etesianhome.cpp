@@ -3732,6 +3732,7 @@ public:
 		TRAP_IGNORE(LayFieldL());
 		}
 	CEtMusic* Music() const { return iMusic; }
+	CEtWeather* Weather() const { return iWeather; }
 	static TInt MusicChanged(TAny* aSelf)
 		{
 		CEtHomeContainer* const self = static_cast<CEtHomeContainer*>(aSelf);
@@ -5378,6 +5379,7 @@ public:
 	virtual void LockCardIcon(CBitmapContext& aGc, TInt aI, const TRect& aR) = 0;
 	virtual void LockNext(TDes& aText) = 0;			// the next alarm or appointment, or nothing
 	virtual CEtMusic* LockMusic() = 0;
+	virtual CEtWeather* LockWeather() = 0;
 	};
 
 // the lock screen's wallpaper: the user's own picture (C:\data\etesian\wallpaper.jpg or .png) if there is one, else the package's default
@@ -5674,19 +5676,24 @@ private:
 		}
 	// ---- the standby screen (etstandby.h): what a locked phone on its charger shows instead of going dark, where the settings say so (CenRep E7015A01
 	// key 25, off by default). A touch, a key or anything else that wakes the phone brings the lock screen back, and so does taking it off the charger
-	static TBool StandbySetting()
+	TBool StandbySetting()
 		{
 		TInt v = 0;
 		CRepository* r = NULL;
 		TRAPD(e, r = CRepository::NewL(TUid::Uid(0xE7015A01)));
-		if (e == KErrNone && r && r->Get(25, v) != KErrNone)
-			v = 0;
+		if (e == KErrNone && r)
+			{
+			if (r->Get(25, v) != KErrNone)
+				v = 0;
+			iStyle.Read(*r);
+			}
 		delete r;
 		return v != 0;
 		}
 	void Standby()
 		{
 		iStandby = ETrue;
+		iDarkNow = EFalse;
 		iStandbyTicks = iAsked = 0;
 		iIdle = 0;
 		iMusicBox = TRect();
@@ -5722,6 +5729,26 @@ private:
 			return;
 			}
 		iIdle = idle;
+		// the night hours without a light: the request for it is given back, the system switches the display off after its usual time
+		TTime now;
+		now.HomeTime();
+		const TBool dark = iStyle.iNight == EEtNightDark && TEtStandbyStyle::IsNight(now.DateTime().Hour() * 60 + now.DateTime().Minute());
+		if (!dark != !iDarkNow)
+			{
+			iDarkNow = dark;
+			iDrawn = EFalse;
+			iAsked = 0;
+			if (dark)
+				iLight.Off();
+			else
+				iLight.On();
+			RDebug::Printf("PH: [etesianlock] standby: %s", dark ? "dark for the night" : "the night is over");
+			}
+		if (dark)
+			{
+			Redraw();
+			return;
+			}
 		if (TEtStandbyLight::Lit())
 			{
 			iAsked = 0;
@@ -5748,21 +5775,90 @@ private:
 		}
 	void DrawStandby(CWindowGc& aGc, TTime aNow, TInt aMinute)
 		{
+		if (iDarkNow)
+			return;
 		TBuf<16> time;
-		TBuf<40> date;
 		TRAP_IGNORE(aNow.FormatL(time, _L("%J%:1%T")));
-		TRAP_IGNORE(aNow.FormatL(date, _L("%F%*E %*D %*N")));
 		TEtStandbyBlock b;
 		b.iUnit = Min(iScreen.iWidth, iScreen.iHeight);
 		b.iClock = iF[4];
 		b.iLine = iF[5];
-		b.iPercent = TEtStandbyLight::Percent();
-		b.iCharge = TEtStandbyLight::Charge();
-		for (TInt i = 0; i < KEtStandbyCounts; i++)
-			b.iCount[i] = iSrc.LockCount(CEtEvent::EMissed + i);
 		b.iTime.Set(time);
-		b.iDate.Set(date);
+		if (iStyle.iNight == EEtNightRed && TEtStandbyStyle::IsNight(aMinute))
+			{
+			b.iColour = TEtStandbyStyle::Colour(4);		// the clock alone
+			b.iBattery = EFalse;
+			}
+		else
+			{
+			b.iColour = TEtStandbyStyle::Colour(iStyle.iColour);
+			b.iPercent = TEtStandbyLight::Percent();
+			b.iCharge = TEtStandbyLight::Charge();
+			for (TInt i = 0; i < KEtStandbyCounts; i++)
+				b.iCount[i] = iSrc.LockCount(CEtEvent::EMissed + i);
+			StandbyRows(b, aNow);
+			}
 		b.Draw(aGc, iShapes, iScreen, aMinute);
+		}
+	void StandbyRows(TEtStandbyBlock& aB, TTime aNow)
+		{
+		const TInt look = iStyle.iLook;
+		TBuf<TEtStandbyBlock::KRowLength> s;
+		if (look == EEtStandbyBoard || look == EEtStandbyAll)
+			{ TRAP_IGNORE(aNow.FormatL(s, _L("%F%E %*D %N %Y"))); }
+		else
+			{ TRAP_IGNORE(aNow.FormatL(s, _L("%F%*E %*D %*N"))); }
+		aB.Add(s);
+		if (look == EEtStandbySky || look == EEtStandbyAll)
+			{
+			aB.iSky = iSrc.LockWeather();
+			aB.AddSky();
+			}
+		if (look != EEtStandbyBoard && look != EEtStandbyAll)
+			return;
+		if (look == EEtStandbyBoard)
+			{
+			aB.iAlign = TEtStandbyBlock::ERight;
+			if (aB.iPercent >= 0)
+				{
+				s.Format(_L("Battery: %d%%"), aB.iPercent);
+				aB.Add(s);
+				aB.AddBar();
+				}
+			}
+		const CEtMusic* const music = iSrc.LockMusic();
+		if (music && music->Playing())
+			{
+			s.Copy(music->Artist().Left(s.MaxLength() / 2));
+			if (s.Length())
+				s.Append(_L(" \x2013 "));
+			s.Append(music->Title().Left(s.MaxLength() - s.Length()));
+			aB.Add(s);
+			}
+		else
+			aB.Add(_L("No media"));
+		if (look != EEtStandbyAll)
+			return;
+		if (aB.iPercent >= 0)
+			{
+			s.Format(_L("%d%% "), aB.iPercent);
+			s.Append(aB.iCharge == 4 ? _L("Full") : aB.iCharge == 1 ? _L("Charging") : _L("On the charger"));
+			aB.Add(s);
+			}
+		iSrc.LockNext(s);
+		aB.Add(s);
+		const TInt minutes = TInt(User::NTickCount() / 60000u);
+		if (minutes >= 24 * 60)
+			s.Format(_L("Up %d d %d h"), minutes / 1440, minutes / 60 % 24);
+		else
+			s.Format(_L("Up %d h %d min"), minutes / 60, minutes % 60);
+		aB.Add(s);
+		TVolumeInfo v;
+		if (CEikonEnv::Static()->FsSession().Volume(v, EDriveC) == KErrNone && v.iSize > 0)
+			{
+			s.Format(_L("Storage %d / %d MB"), TInt((v.iSize - v.iFree) >> 20), TInt(v.iSize >> 20));
+			aB.Add(s);
+			}
 		}
 	void Show()
 		{
@@ -6050,7 +6146,8 @@ private:
 	enum { KFaces = 6 };
 	CFont* iF[KFaces] = { NULL, NULL, NULL, NULL, NULL, NULL };
 	TEtStandbyLight iLight;
-	TBool iStandby = EFalse, iWantStandby = EFalse, iWoke = EFalse;
+	TBool iStandby = EFalse, iWantStandby = EFalse, iWoke = EFalse, iDarkNow = EFalse;
+	TEtStandbyStyle iStyle;
 	TInt iStandbyTicks = 0, iAsked = 0, iIdle = 0;
 	TSize iScreen;
 	TPoint iDown;
@@ -6189,6 +6286,7 @@ public:
 	void LockCardIcon(CBitmapContext& aGc, TInt aI, const TRect& aR) { if (iView) iView->LockCardIcon(aGc, aI, aR); }
 	void LockNext(TDes& aText) { aText.Zero(); if (iView) iView->LockNext(aText); }
 	CEtMusic* LockMusic() { return iView ? iView->Music() : NULL; }
+	CEtWeather* LockWeather() { return iView ? iView->Weather() : NULL; }
 	void MusicChanged() { if (iLock && iLock->Shown()) iLock->Renew(); }
 	// The other half of the idle application's contract: is the home screen in front (KPSUidAiInformation / KActiveIdleState)? The
 	// stock idle application publishes it (aistate.cpp). The Phone application looks up contacts only after it has seen the home

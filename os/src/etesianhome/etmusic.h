@@ -79,6 +79,9 @@ public:
 			RDebug::Printf("PH: [etesianhome] music: the player is closed");
 			}
 		}
+	TBool Playing() const { return There() && iState == EPbStatePlaying; }
+	TPtrC Title() const { return iTitle; }
+	TPtrC Artist() const { return iArtist; }
 	TBool There() const { return iPlayer && iTitle.Length() && (iState == EPbStatePlaying || iState == EPbStatePaused || iState == EPbStateStopped || iState == EPbStateSeekingForward || iState == EPbStateSeekingBackward); }
 
 	// aUnit: 1 dp in 1/256 pixel; aTile: the size of the sign at the left
