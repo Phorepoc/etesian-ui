@@ -144,6 +144,7 @@ public:
 		delete iLogView;
 		delete iLogs;
 		iItems.ResetAndDestroy();
+		iFound.ResetAndDestroy();
 		iRows.Close();
 		iGone.Close();
 		}
@@ -166,7 +167,10 @@ public:
 			{
 			TRAPD(l, AskCallsL());
 			if (l != KErrNone)
+				{
 				RDebug::Printf("PH: [etesianhome] missed calls: %d", l);
+				DropCalls();
+				}
 			}
 		Build();
 		RDebug::Printf("PH: [etesianhome] events: %d calls, %d messages, %d mails (%d), %d of the calendar (%d), %d stories", Of(CEtEvent::EMissed), Of(CEtEvent::EMessage), Of(CEtEvent::EMail), m,
@@ -635,9 +639,12 @@ private:
 		const TInt asked = repo->Get(6, iNew);			// KLogsNewMissedCalls
 		delete repo;
 		RDebug::Printf("PH: [etesianhome] missed calls: %d new (%d)", iNew, asked);
-		DropCalls();
+		iFound.ResetAndDestroy();
 		if (iNew <= 0)
+			{
+			DropCalls();
 			return;
+			}
 		if (!iLogs)
 			{
 			iLogs = CLogClient::NewL(iFs());
@@ -656,6 +663,8 @@ private:
 		CleanupStack::PopAndDestroy(f);
 		if (some)
 			SetActive();
+		else
+			DropCalls();
 		}
 	static RFs& iFs() { return CCoeEnv::Static()->FsSession(); }
 	void DropCalls()
@@ -671,25 +680,48 @@ private:
 		{
 		if (iStatus.Int() != KErrNone)
 			RDebug::Printf("PH: [etesianhome] missed calls: the log answers %d", iStatus.Int());
-		if (iStatus.Int() == KErrNone && Of(CEtEvent::EMissed) < Min(iNew, (TInt)KMost))
+		if (iStatus.Int() == KErrNone && iFound.Count() < Min(iNew, (TInt)KMost))
 			{
 			const CLogEvent& e = iLogView->Event();
 			TTime t = Local(e.Time());
 			CEtEvent* const c = AddL(CEtEvent::EMissed, e.Id(), Or(e.RemoteParty(), Or(e.Number(), _L("Private number"))), _L("Missed call"), t);
 			if (c)
+				{
 				c->iNumber = e.Number().Left(c->iNumber.MaxLength());
+				// the calls shown so far stay until all of them have been read again
+				iItems.Remove(iItems.Find(c));
+				if (iFound.Append(c) != KErrNone)
+					delete c;
+				}
 			if (iLogView->NextL(iStatus))
 				{
 				SetActive();
 				return;
 				}
 			}
+		DropCalls();
+		for (TInt i = 0; i < iFound.Count(); i++)
+			if (Gone(*iFound[i]) || iItems.Insert(iFound[i], i) != KErrNone)		// the calls come first
+				{
+				delete iFound[i];
+				iFound.Remove(i--);
+				}
+		iFound.Reset();
 		Build();
 		iOwner.EventsChanged();
+		}
+	TBool Gone(const CEtEvent& aE) const
+		{
+		for (TInt i = 0; i < iGone.Count(); i++)
+			if (iGone[i].iKind == aE.iKind && iGone[i].iId == aE.iId && (iGone[i].iUtc == 0 || iGone[i].iUtc == aE.iUtc.Int64()))
+				return ETrue;
+		return EFalse;
 		}
 	TInt RunError(TInt aError)
 		{
 		RDebug::Printf("PH: [etesianhome] missed calls: %d", aError);
+		iFound.ResetAndDestroy();
+		DropCalls();
 		Build();
 		iOwner.EventsChanged();
 		return KErrNone;
@@ -1069,6 +1101,7 @@ private:
 	MEtEventsOwner& iOwner;
 	CEtShapes& iShapes;
 	CEtStoryWatch& iNews;
+	RPointerArray<CEtEvent> iFound;		// the missed calls that are being read again
 	RPointerArray<CEtEvent> iItems;
 	RArray<TRow> iRows;
 	RArray<TGone> iGone;
