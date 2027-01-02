@@ -2114,6 +2114,11 @@ public:
 	// an application has come or gone: what was put off
 	void Rested()
 		{
+		if (iSearching && !iShown)					// it opened something: as in the launcher the search is over then
+			{
+			CloseSearch();
+			DrawNow();
+			}
 		if (!iPgLate)
 			return;
 		iPgLate = EFalse;
