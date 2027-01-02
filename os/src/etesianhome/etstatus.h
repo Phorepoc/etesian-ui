@@ -57,6 +57,35 @@ public:
 		delete iTorch;
 		}
 
+	// ---- the widget with the switches: the first four of the strip, without the menu
+	enum { KInWidget = 4 };
+	void Ready(TInt aUnit)
+		{
+		if (!iVisible)
+			iUnit = aUnit;
+		Read();
+		TRAP_IGNORE(GlyphsL());
+		}
+	TInt Switches() const
+		{
+		TInt n = 0;
+		while (n < KInWidget && Nth(n) != ENothing)
+			n++;
+		return n;
+		}
+	void DrawSwitch(CBitmapContext& aGc, TInt aI, const TRect& aR, const CFont& aFont) const
+		{
+		const TInt item = Nth(aI), high = Dp(42) + aFont.HeightInPixels();
+		if (item != ENothing)
+			Switch(aGc, item, TRect(TPoint(aR.iTl.iX, aR.iTl.iY + (aR.Height() - high) / 2), TSize(aR.Width(), high)), aFont);
+		}
+	void TapSwitch(TInt aI)
+		{
+		const TInt item = Nth(aI);
+		if (item != ENothing)
+			Tap(item);
+		}
+
 	TBool Visible() const { return iVisible; }
 	void Hide() { iVisible = EFalse; iHeld = ENothing; }
 
@@ -149,7 +178,7 @@ public:
 				Row(aGc, r);
 		for (TInt s = EData; s <= ELocation; s++)
 			if (!iBox[s].IsEmpty())
-				Switch(aGc, s);
+				Switch(aGc, s, iBox[s], *iFace[ELabel]);
 		if (!iBox[EMusic].IsEmpty())
 			iMusic.Draw(aGc, iBox[EMusic], iUnit, Dp(40), *iFace[EName], *iFace[EState]);
 		if (!iBox[EBrightness].IsEmpty())
@@ -614,7 +643,15 @@ private:
 		Text(aGc, *iFace[EState], state, TRect(x, y + hn + gap, r.iBr.iX, y + hn + gap + hs), TRgb(0xA0, 0xA0, 0xA0), CGraphicsContext::ELeft);
 		}
 	// one of the strip: the tile and a word under it, blue while it is on
-	void Switch(CBitmapContext& aGc, TInt aItem) const
+	TInt Nth(TInt aI) const
+		{
+		static const TUint8 KOrder[] = { EFlight, EData, ETorch, ERotate, ELocation, EHand };
+		for (TUint i = 0; i < sizeof(KOrder); i++)
+			if (iThere[KOrder[i] - EInternet] && aI-- == 0)
+				return KOrder[i];
+		return ENothing;
+		}
+	void Switch(CBitmapContext& aGc, TInt aItem, const TRect& r, const CFont& aFont) const
 		{
 		TPtrC word;
 		TBool on = EFalse;
@@ -645,10 +682,9 @@ private:
 			word.Set(_L("Single hand"));
 			break;
 			}
-		const TRect r = iBox[aItem];
 		const TInt tile = Dp(40);
 		Tile(aGc, TRect(TPoint(r.iTl.iX + (r.Width() - tile) / 2, r.iTl.iY), TSize(tile, tile)), aItem, on);
-		Text(aGc, *iFace[ELabel], word, TRect(r.iTl.iX, r.iTl.iY + tile + Dp(2), r.iBr.iX, r.iBr.iY), on ? TRgb(0xFF, 0xFF, 0xFF) : TRgb(0xA0, 0xA0, 0xA0), CGraphicsContext::ECenter);
+		Text(aGc, aFont, word, TRect(r.iTl.iX, r.iTl.iY + tile + Dp(2), r.iBr.iX, r.iBr.iY), on ? TRgb(0xFF, 0xFF, 0xFF) : TRgb(0xA0, 0xA0, 0xA0), CGraphicsContext::ECenter);
 		}
 	void Tile(CBitmapContext& aGc, const TRect& t, TInt aItem, TBool aOn) const
 		{

@@ -7,6 +7,7 @@
 #define ETWIDGETS_H
 
 #include "etshapes.h"
+#include "etlit.h"
 #include "etevents.h"
 #include "etweather.h"
 #include "etmusic.h"
@@ -18,22 +19,28 @@ public:
 	virtual TPtrC WidgetAppName(TInt aI) const = 0;
 	virtual void WidgetAppIcon(CBitmapContext& aGc, TInt aI, const TRect& aR) const = 0;
 	virtual void WidgetCross(CBitmapContext& aGc, const TRect& aR) const = 0;
-	virtual void WidgetOpen(TInt aKind, TInt aPart) = 0;			// aPart: which of the applications
+	virtual void WidgetOpen(TInt aKind, TInt aPart) = 0;			// aPart: which of the applications, switches or stories
+	virtual TInt WidgetSwitches() const = 0;
+	virtual void WidgetSwitch(CBitmapContext& aGc, TInt aI, const TRect& aR, const CFont& aFont) const = 0;
+	virtual CFont* WidgetFont(TInt aPx, TBool aBold) = 0;			// NULL: there is none
+	virtual void WidgetFontEnd(CFont* aFont) = 0;
 	};
 
 class CEtWidgets : public CBase
 	{
 public:
-	enum TKind { EClock, EHands, EWeather, ECalendar, EMusic, EMostUsed, EKinds };
+	enum TKind { EClock, EHands, EWeather, ECalendar, EMusic, EMostUsed, ESwitches, EFlip, ELcd, EWords, EFeeds, EKinds };
 	enum TFace { EBig, EDay, ETitle, EText, EMeta, EFaces };
 	enum { KNone = -1, KSizes = 3 };
 
 	CEtWidgets(MEtWidgetsOwner& aOwner, CEtShapes& aShapes, CEtEvents& aEvents, CEtWeather& aWeather, CEtMusic& aMusic)
 		: iOwner(aOwner), iShapes(aShapes), iEvents(aEvents), iWeather(aWeather), iMusic(aMusic) { Load(); }
+	~CEtWidgets() { EndFonts(); }
 
 	static TPtrC Name(TInt aKind)
 		{
-		static const TText* const KNames[EKinds] = { _S("Clock"), _S("Clock with hands"), _S("Weather"), _S("Calendar"), _S("Music"), _S("Most used") };
+		static const TText* const KNames[EKinds] = { _S("Clock"), _S("Clock with hands"), _S("Weather"), _S("Calendar"), _S("Music"), _S("Most used"),
+			_S("Switches"), _S("Flip clock"), _S("LCD clock"), _S("Clock in words"), _S("Feeds") };
 		return TPtrC(KNames[aKind]);
 		}
 	// the sizes of a kind in cells, from the smallest; 0 wide = no more
@@ -42,7 +49,9 @@ public:
 		static const TInt8 KCells[EKinds][KSizes][2] =
 			{
 			{ { 2, 1 }, { 4, 2 }, { 0, 0 } }, { { 2, 2 }, { 4, 4 }, { 0, 0 } }, { { 2, 1 }, { 4, 1 }, { 0, 0 } },
-			{ { 4, 2 }, { 4, 3 }, { 4, 4 } }, { { 4, 1 }, { 0, 0 }, { 0, 0 } }, { { 4, 1 }, { 4, 2 }, { 0, 0 } }
+			{ { 4, 2 }, { 4, 3 }, { 4, 4 } }, { { 4, 1 }, { 0, 0 }, { 0, 0 } }, { { 4, 1 }, { 4, 2 }, { 0, 0 } },
+			{ { 4, 1 }, { 0, 0 }, { 0, 0 } }, { { 4, 2 }, { 0, 0 }, { 0, 0 } }, { { 4, 2 }, { 0, 0 }, { 0, 0 } },
+			{ { 4, 2 }, { 0, 0 }, { 0, 0 } }, { { 4, 2 }, { 4, 3 }, { 4, 4 } }
 			};
 		return aI < 0 || aI >= KSizes ? TSize(0, 0) : TSize(KCells[aKind][aI][0], KCells[aKind][aI][1]);
 		}
@@ -59,6 +68,7 @@ public:
 		for (TInt i = 0; i < EFaces; i++)
 			iFace[i] = aFaces[i];
 		Pack();
+		Prepare();
 		}
 	TInt Bottom() const { return iTop + iRows * iCell; }
 	TInt Count() const { return iCount; }
@@ -105,7 +115,7 @@ public:
 		if (iCount >= EKinds || Has(aKind))
 			return;
 		iW[iCount].iKind = aKind;
-		iW[iCount++].iSize = Size(aKind, Size(aKind, 1).iWidth && aKind != ECalendar && aKind != EMostUsed && aKind != EHands ? 1 : 0);
+		iW[iCount++].iSize = Size(aKind, Size(aKind, 1).iWidth && aKind != ECalendar && aKind != EMostUsed && aKind != EHands && aKind != EFeeds ? 1 : 0);
 		Changed();
 		}
 	void Remove(TInt aI)
@@ -165,6 +175,21 @@ public:
 			if (part >= iOwner.WidgetApps(n.iWidth * n.iHeight))
 				return;
 			}
+		if (iW[i].iKind == ESwitches)
+			{
+			const TInt n = iOwner.WidgetSwitches();
+			part = (aP.iX - r.iTl.iX) * Max(1, n) / r.Width();
+			if (part >= n)
+				return;
+			}
+		if (iW[i].iKind == EFeeds)
+			{
+			// the story under the finger; the head and the empty place open the program
+			const TRect in(Inside(r));
+			part = aP.iY < StoryTop(in) ? KNone : (aP.iY - StoryTop(in)) / StoryHeight();
+			if (part >= 0 && (!iEvents.Feed(part) || StoryTop(in) + (part + 1) * StoryHeight() > in.iBr.iY))
+				part = KNone;
+			}
 		iOwner.WidgetOpen(iW[i].iKind, part);
 		}
 
@@ -180,6 +205,7 @@ private:
 	void Changed()
 		{
 		Pack();
+		Prepare();
 		Save();
 		}
 	void Pack()
@@ -209,6 +235,79 @@ private:
 					}
 			}
 		}
+
+	// ---- what the clocks with a body of their own need: the lit plates in their size and large digits
+	struct TPlate { CFbsBitmap iBmp, iMask; TSize iSize; };
+	void Plate(TInt aI, const TSize& aSize, TInt aRadius, TUint32 aTop, TUint32 aMid, TUint32 aBottom, TUint32 aRim)
+		{
+		TPlate& p = iPlate[aI];
+		if (p.iSize == aSize)
+			return;
+		p.iSize = TSize();
+		TRAPD(r, MakeLitL(p.iBmp, p.iMask, aSize.iWidth, aSize.iHeight, aRadius, 0, aTop, aMid, aBottom, aRim, aRim));
+		if (r == KErrNone)
+			p.iSize = aSize;
+		}
+	void DrawPlate(CBitmapContext& aGc, TInt aI, const TPoint& aAt) const
+		{
+		const TPlate& p = iPlate[aI];
+		if (!p.iSize.iWidth)
+			return;
+		aGc.SetBrushStyle(CGraphicsContext::ENullBrush);
+		aGc.BitBltMasked(aAt, &p.iBmp, TRect(p.iSize), &p.iMask, ETrue);
+		}
+	void Font(TInt aI, TInt aPx, TBool aBold)
+		{
+		if (iOwnPx[aI] == aPx)
+			return;
+		if (iOwn[aI])
+			iOwner.WidgetFontEnd(iOwn[aI]);
+		iOwn[aI] = iOwner.WidgetFont(aPx, aBold);
+		iOwnPx[aI] = aPx;
+		}
+	void EndFonts()
+		{
+		for (TInt i = 0; i < EOwn; i++)
+			if (iOwn[i])
+				iOwner.WidgetFontEnd(iOwn[i]);
+		}
+	const CFont* Own(TInt aI) const { return iOwn[aI] ? iOwn[aI] : iFace[EDay]; }
+	void Prepare()
+		{
+		for (TInt i = 0; i < iCount; i++)
+			{
+			const TSize s(Rect(i).Size());
+			switch (iW[i].iKind)
+				{
+			case EFlip:
+				Plate(EPFlip, FlipTile(s), Dp(16), 0x484A4F, 0x111214, 0x000000, 0x000000);
+				Font(EOFlip, Min(s.iHeight * 50 / 100, s.iWidth * 242 / 1000), ETrue);
+				break;
+			case ELcd:
+				Plate(EPFrame, s, Dp(14), 0x5A5B60, 0x2A2B2E, 0x0E0E10, 0x000000);
+				Plate(EPGlass, TSize(s.iWidth - 2 * Dp(8), s.iHeight - 2 * Dp(8)), Dp(8), 0x2A2B2E, KNoMid, 0x050506, 0x46474B);
+				Font(EOLcd, Min(Min(s.iHeight * 334 / 1000, s.iWidth * 161 / 1000), Dp(56)), EFalse);
+				Plate(EPDigit, LcdTile(), Dp(6), 0x1E1F22, 0x111214, 0x1A1B1D, 0x050506);
+				break;
+			case EWords:
+				Font(EOHour, Min(Min(s.iHeight * 43 / 100, s.iWidth / 5), Dp(72)), EFalse);
+				Font(EOMinute, Min(Min(s.iHeight * 24 / 100, s.iWidth * 115 / 1000), Dp(40)), EFalse);
+				Font(EODate, Min(Min(s.iHeight * 155 / 1000, s.iWidth * 75 / 1000), Dp(26)), EFalse);
+				break;
+			default:
+				break;
+				}
+			}
+		}
+	TSize FlipTile(const TSize& aAll) const { return TSize((aAll.iWidth - 2 * Dp(2) - Dp(6)) / 2, aAll.iHeight - Dp(2) - Dp(5)); }
+	TSize LcdTile() const
+		{
+		const CFont* const f = Own(EOLcd);
+		return TSize(2 * f->TextWidthInPixels(_L("0")) + 2 * Dp(8), f->HeightInPixels() + Dp(6));
+		}
+	TRect Inside(const TRect& aR) const { return TRect(aR.iTl.iX + Dp(14), aR.iTl.iY + Dp(8), aR.iBr.iX - Dp(14), aR.iBr.iY - Dp(8)); }
+	TInt StoryTop(const TRect& aIn) const { return aIn.iTl.iY + iFace[EMeta]->HeightInPixels() + Dp(9); }
+	TInt StoryHeight() const { return iFace[EText]->HeightInPixels() + iFace[EMeta]->HeightInPixels() + Dp(5); }
 
 	static void File(TFileName& aName)
 		{
@@ -306,7 +405,7 @@ private:
 		if (r.iBr.iY <= aFrom || r.iTl.iY - iCross >= aTo)
 			return;
 		const TInt kind = iW[aI].iKind;
-		if (kind != EClock && kind != EHands)
+		if (kind != EClock && kind != EHands && kind != EFlip && kind != ELcd && kind != EWords)
 			iShapes.Fill(aGc, r, Dp(12), Colour(0x1C1C1C));
 		switch (kind)
 			{
@@ -315,6 +414,11 @@ private:
 		case EWeather: DrawWeather(aGc, r); break;
 		case ECalendar: DrawCalendar(aGc, r); break;
 		case EMusic: iMusic.Draw(aGc, Inner(r), iUnit, Dp(44), *iFace[ETitle], *iFace[EText]); break;
+		case ESwitches: DrawSwitches(aGc, r); break;
+		case EFlip: DrawFlip(aGc, r); break;
+		case ELcd: DrawLcd(aGc, r); break;
+		case EWords: DrawWords(aGc, r); break;
+		case EFeeds: DrawFeeds(aGc, r); break;
 		default: DrawApps(aGc, r, Slots(aI)); break;
 			}
 		if (aEdit)
@@ -421,6 +525,168 @@ private:
 			y += Dp(5);
 			}
 		}
+	void DrawSwitches(CBitmapContext& aGc, const TRect& aR) const
+		{
+		const TInt n = iOwner.WidgetSwitches();
+		for (TInt i = 0; i < n; i++)
+			iOwner.WidgetSwitch(aGc, i, TRect(aR.iTl.iX + aR.Width() * i / n, aR.iTl.iY, aR.iTl.iX + aR.Width() * (i + 1) / n, aR.iBr.iY), *iFace[EMeta]);
+		}
+	// the hours as the phone is set, 12 or 24; the minutes always in two digits
+	static void Digits(TBuf<8>& aHours, TBuf<8>& aMinutes)
+		{
+		TTime now;
+		now.HomeTime();
+		const TDateTime t(now.DateTime());
+		TInt h = t.Hour();
+		if (TLocale().TimeFormat() == ETime12)
+			h = h % 12 ? h % 12 : 12;
+		aHours.Format(_L("%02d"), h);
+		aMinutes.Format(_L("%02d"), t.Minute());
+		}
+	void Middle(CBitmapContext& aGc, const CFont* aFont, const TDesC& aText, const TRect& aR, TUint32 aColour) const
+		{
+		// digits have no descent: what is seen stands in the middle
+		aGc.UseFont(aFont);
+		aGc.SetBrushStyle(CGraphicsContext::ENullBrush);
+		aGc.SetPenStyle(CGraphicsContext::ESolidPen);
+		aGc.SetPenColor(Colour(aColour));
+		EtDrawText(aGc, *aFont, aText, aR, (aR.Height() + aFont->AscentInPixels() * 9 / 10) / 2, CGraphicsContext::ECenter);
+		aGc.DiscardFont();
+		aGc.SetPenStyle(CGraphicsContext::ENullPen);
+		}
+	void DrawFlip(CBitmapContext& aGc, const TRect& aR) const
+		{
+		TBuf<8> part[2];
+		Digits(part[0], part[1]);
+		const TSize tile(FlipTile(aR.Size()));
+		for (TInt i = 0; i < 2; i++)
+			{
+			const TRect t(TPoint(aR.iTl.iX + Dp(2) + i * (tile.iWidth + Dp(6)), aR.iTl.iY + Dp(2)), tile);
+			DrawPlate(aGc, EPFlip, t.iTl);
+			Middle(aGc, Own(EOFlip), part[i], t, 0xFFFFFF);
+			// the hinge and its pins
+			const TInt mid = (t.iTl.iY + t.iBr.iY) / 2;
+			aGc.SetBrushStyle(CGraphicsContext::ESolidBrush);
+			aGc.SetBrushColor(Colour(0x000000));
+			aGc.DrawRect(TRect(t.iTl.iX, mid, t.iBr.iX, mid + Max(1, Dp(1))));
+			aGc.SetBrushColor(Colour(0xC8C9CE));
+			aGc.DrawRect(TRect(TPoint(t.iTl.iX, mid - Dp(6)), TSize(Dp(4), Dp(12))));
+			aGc.DrawRect(TRect(TPoint(t.iBr.iX - Dp(4), mid - Dp(6)), TSize(Dp(4), Dp(12))));
+			if (i)
+				{
+				TTime now;
+				now.HomeTime();
+				TBuf<48> date;
+				TRAP_IGNORE(now.FormatL(date, _L("%F%*E %*N %*D")));
+				const TInt h = iFace[EMeta]->HeightInPixels(), low = t.iBr.iY - Min(Dp(10), t.Height() * 6 / 100);
+				Text(aGc, iFace[EMeta], date, TRect(t.iTl.iX + Dp(6), low - h, t.iBr.iX - Dp(6), low), 0x9A9BA0, CGraphicsContext::ECenter);
+				}
+			}
+		}
+	void DrawLcd(CBitmapContext& aGc, const TRect& aR) const
+		{
+		TBuf<8> part[2];
+		Digits(part[0], part[1]);
+		TTime now;
+		now.HomeTime();
+		TBuf<48> date;
+		TRAP_IGNORE(now.FormatL(date, _L("%D%M%Y%/0%1%/1%2%/2%3")));
+		DrawPlate(aGc, EPFrame, aR.iTl);
+		DrawPlate(aGc, EPGlass, aR.iTl + TPoint(Dp(8), Dp(8)));
+		const CFont* const f = Own(EOLcd);
+		const TSize tile(LcdTile());
+		const TInt colon = f->TextWidthInPixels(_L(":")) + 2 * Dp(3), small = iFace[EMeta]->TextWidthInPixels(date) + 2 * Dp(5);
+		const TBool dated = aR.Width() > Dp(300) && 2 * tile.iWidth + colon + Dp(10) + small <= aR.Width() - 2 * Dp(18);
+		const TInt all = 2 * tile.iWidth + colon + (dated ? Dp(10) + small : 0);
+		TInt x = aR.iTl.iX + (aR.Width() - all) / 2;
+		const TInt y = aR.iTl.iY + (aR.Height() - tile.iHeight) / 2;
+		const TUint32 green = 0x23B14D;
+		DrawPlate(aGc, EPDigit, TPoint(x, y));
+		Middle(aGc, f, part[0], TRect(TPoint(x, y), tile), green);
+		x += tile.iWidth;
+		Middle(aGc, f, _L(":"), TRect(TPoint(x, y), TSize(colon, tile.iHeight)), green);
+		x += colon;
+		DrawPlate(aGc, EPDigit, TPoint(x, y));
+		Middle(aGc, f, part[1], TRect(TPoint(x, y), tile), green);
+		if (dated)
+			{
+			const TInt h = iFace[EMeta]->HeightInPixels() + 2 * Dp(2);
+			const TRect d(TPoint(x + tile.iWidth + Dp(10), y + tile.iHeight - h), TSize(small, h));
+			iShapes.Fill(aGc, d, Dp(3), Colour(0x0B140D));
+			Text(aGc, iFace[EMeta], date, d, green, CGraphicsContext::ECenter);
+			}
+		}
+	static void Words(TInt aN, TDes& aOut)
+		{
+		static const TText* const KOnes[20] = { _S("Zero"), _S("One"), _S("Two"), _S("Three"), _S("Four"), _S("Five"), _S("Six"), _S("Seven"), _S("Eight"), _S("Nine"), _S("Ten"),
+			_S("Eleven"), _S("Twelve"), _S("Thirteen"), _S("Fourteen"), _S("Fifteen"), _S("Sixteen"), _S("Seventeen"), _S("Eighteen"), _S("Nineteen") };
+		static const TText* const KTens[6] = { _S(""), _S(""), _S("Twenty"), _S("Thirty"), _S("Forty"), _S("Fifty") };
+		aOut.Copy(TPtrC(aN < 20 ? KOnes[aN] : KTens[aN / 10]));
+		if (aN >= 20 && aN % 10)
+			{
+			TBuf<12> one(TPtrC(KOnes[aN % 10]));
+			one.LowerCase();
+			aOut.Append('-');
+			aOut.Append(one);
+			}
+		}
+	void DrawWords(CBitmapContext& aGc, const TRect& aR) const
+		{
+		TTime now;
+		now.HomeTime();
+		const TDateTime t(now.DateTime());
+		TBuf<24> hour, minute(_L("O'clock"));
+		Words(t.Hour() % 12 ? t.Hour() % 12 : 12, hour);
+		if (t.Minute())
+			Words(t.Minute(), minute);
+		TBuf<48> date;
+		TRAP_IGNORE(now.FormatL(date, _L("%F%E %*D %N")));
+		const CFont* const h = Own(EOHour);
+		const CFont* const m = Own(EOMinute);
+		const CFont* const d = Own(EODate);
+		const TInt gap = Min(Dp(10), aR.Height() * 6 / 100);
+		const TRect in(aR.iTl.iX + Dp(16), aR.iTl.iY, aR.iBr.iX, aR.iBr.iY);
+		TInt y = in.iTl.iY + Max(0, (in.Height() - h->HeightInPixels() - m->HeightInPixels() - gap - d->HeightInPixels()) / 2);
+		Text(aGc, h, hour, Row(in, y, h), 0xFFFFFF);
+		Text(aGc, m, minute, Row(in, y, m), 0xE0287A);
+		y += gap;
+		Text(aGc, d, date, Row(in, y, d), 0xFFFFFF);
+		}
+	// the unread stories of Etesian Feeds, the newest first
+	void DrawFeeds(CBitmapContext& aGc, const TRect& aR) const
+		{
+		const TRect in(Inside(aR));
+		TInt y = in.iTl.iY;
+		Text(aGc, iFace[EMeta], _L("Feeds"), Row(in, y, iFace[EMeta]), 0x8C8C8C);
+		y += Dp(4);
+		aGc.SetBrushStyle(CGraphicsContext::ESolidBrush);
+		aGc.SetBrushColor(Colour(0x393839));
+		aGc.DrawRect(TRect(in.iTl.iX, y, in.iBr.iX, y + Max(1, Dp(1))));
+		y = StoryTop(in);
+		if (!iEvents.Feed(0))
+			{
+			Text(aGc, iFace[EText], _L("No posts yet"), TRect(in.iTl.iX, y, in.iBr.iX, in.iBr.iY), 0x8C8C8C, CGraphicsContext::ECenter);
+			return;
+			}
+		TTime now;
+		now.HomeTime();
+		for (TInt i = 0; y + StoryHeight() <= in.iBr.iY; i++)
+			{
+			const CEtEvent* const e = iEvents.Feed(i);
+			if (!e)
+				break;
+			TInt at = y;
+			Text(aGc, iFace[EText], e->iText, Row(in, at, iFace[EText]), 0xFFFFFF);
+			TBuf<32> when;
+			const TBool today = e->iTime.DayNoInYear() == now.DayNoInYear() && e->iTime.DateTime().Year() == now.DateTime().Year();
+			TRAP_IGNORE(e->iTime.FormatL(when, today ? _L("%J%:1%T%+B") : _L("%F%*D %*N")));
+			TBuf<128> meta(e->iTitle.Left(90));
+			meta.Append(_L(" \x00B7 "));
+			meta.Append(when);
+			Text(aGc, iFace[EMeta], meta, Row(in, at, iFace[EMeta]), 0x8C8C8C);
+			y += StoryHeight();
+			}
+		}
 	void DrawApps(CBitmapContext& aGc, const TRect& aR, const TSize& aN) const
 		{
 		const TInt there = iOwner.WidgetApps(aN.iWidth * aN.iHeight), w = aR.Width() / aN.iWidth, h = aR.Height() / aN.iHeight;
@@ -442,6 +708,11 @@ private:
 	TWidget iW[EKinds];
 	TInt iCount = 0, iRows = 0, iCols = KWide / 2, iCell = 1, iLeft = 0, iTop = 0, iUnit = 256, iCross = 0;
 	const CFont* iFace[EFaces];
+	enum { EPFlip, EPFrame, EPGlass, EPDigit, EPlates };
+	enum { EOFlip, EOLcd, EOHour, EOMinute, EODate, EOwn };
+	TPlate iPlate[EPlates];
+	CFont* iOwn[EOwn] = {};
+	TInt iOwnPx[EOwn] = {};
 	};
 
 #endif

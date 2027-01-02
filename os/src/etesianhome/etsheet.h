@@ -20,7 +20,7 @@ public:
 class CEtSheet : public CBase
 	{
 public:
-	enum { KRows = 8, KNone = -1 };
+	enum { KRows = 12, KNone = -1 };
 
 	CEtSheet(MEtSheet& aOwner, CEtShapes& aShapes) : iOwner(aOwner), iShapes(aShapes) {}
 	~CEtSheet() { delete iFrames; }

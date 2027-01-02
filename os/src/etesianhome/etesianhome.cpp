@@ -3437,6 +3437,8 @@ public:
 			iMusic->Check(iCoeEnv->WsSession());
 		if (iWidgets->Has(CEtWidgets::EMostUsed))
 			FindMost();
+		if (iWidgets->Has(CEtWidgets::ESwitches))
+			iMenu->Ready(iUnit * 256 / 320);
 		}
 	void DrawWidgets(CBitmapContext& gc) const
 		{
@@ -3591,10 +3593,24 @@ public:
 		DrawIcon(aGc, *a, aR, 100);
 		}
 	void WidgetCross(CBitmapContext& aGc, const TRect& aR) const { DrawCross(aGc, aR, iWxBmp, iWxMask, Sc(2)); }
+	TInt WidgetSwitches() const { return iMenu->Switches(); }
+	void WidgetSwitch(CBitmapContext& aGc, TInt aI, const TRect& aR, const CFont& aFont) const { iMenu->DrawSwitch(aGc, aI, aR, aFont); }
+	CFont* WidgetFont(TInt aPx, TBool aBold) { return MakeFont(KFiraRegular, aPx, aBold); }
+	void WidgetFontEnd(CFont* aFont) { iCoeEnv->ScreenDevice()->ReleaseFont(aFont); }
 	void WidgetOpen(TInt aKind, TInt aPart)
 		{
 		switch (aKind)
 			{
+			case CEtWidgets::ESwitches: iMenu->TapSwitch(aPart); break;
+			case CEtWidgets::EFeeds:
+				if (aPart >= 0 && iEv->Feed(aPart))
+					EventsOpen(CEtEvent::EFeed, iEv->Feed(aPart)->iId);
+				else
+					LaunchUid(KEtesianFeedsUid);
+				break;
+			case CEtWidgets::EFlip:
+			case CEtWidgets::ELcd:
+			case CEtWidgets::EWords:
 			case CEtWidgets::EClock:
 			case CEtWidgets::EHands: LaunchUid(KEtesianClockUid); break;
 			case CEtWidgets::ECalendar: LaunchUid(KEtesianCalendarUid); break;

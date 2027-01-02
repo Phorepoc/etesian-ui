@@ -192,6 +192,13 @@ public:
 				return iItems[i];
 		return NULL;
 		}
+	const CEtEvent* Feed(TInt aI) const			// the stories, the newest first
+		{
+		for (TInt i = 0; i < iItems.Count(); i++)
+			if (iItems[i]->iKind == CEtEvent::EFeed && aI-- == 0)
+				return iItems[i];
+		return NULL;
+		}
 	TInt Count(TInt aKind) const { return Of(aKind); }
 	enum { KFull = 30 };		// so many of a kind are read at most
 	TInt Texts() const
