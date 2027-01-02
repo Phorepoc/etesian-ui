@@ -7133,6 +7133,12 @@ public:
 		if (iReady > 3 || ms - iAppeared > 3000)
 			{
 			RDebug::Printf("PH: [etesianhome] %08x: window after %d ms, in after %d ms", iAwait.iUid, iAppeared, ms);
+			if (ws.GetFocusWindowGroup() == HomeGroup())
+				{
+				TApaTask task(ws);			// a finger on the home screen meanwhile has put it in front again
+				task.SetWgId(iAwaited);
+				task.BringToForeground();
+				}
 			StopWaiting();
 			iMove->Start();
 			}
