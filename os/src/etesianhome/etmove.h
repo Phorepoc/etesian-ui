@@ -19,6 +19,7 @@ class MEtBehind
 public:
 	virtual void Behind(TInt aShare, const TRect& aSeen) = 0;		// draw the home screen in this part of the display; aShare 0 (far away) .. 1024 (here)
 	virtual void Placed(TInt aShare, const TRect& aSeen) = 0;		// the window of the application has moved there
+	virtual void Placed(TInt aShare, const TRect& aSeen) = 0;		// the window of the application has moved there
 	virtual void BehindEnd() = 0;									// the motion is over
 	virtual void Moved(TInt aWhat) = 0;								// TEtMove::TEnd
 	};
@@ -172,6 +173,7 @@ private:
 			iHome.Behind(iShare, seen);
 		Place(far);
 		iHome.Placed(iShare, seen);
+		iHome.Placed(iShare, seen);
 		}
 	void Run(TInt aTo, TInt aMs, TEnd aEnd)
 		{
@@ -195,6 +197,7 @@ private:
 			// the first picture makes the page behind, that takes longer than a frame: the way begins after it
 			iDrawn = 0;
 			const TUint was = User::NTickCount();
+			iHome.Behind(iShare, TRect());			// nothing to see of it yet, but its picture is ready
 			iHome.Behind(iShare, TRect());			// nothing to see of it yet, but its picture is ready
 			Set(iFrom);
 			iWs.Finish();

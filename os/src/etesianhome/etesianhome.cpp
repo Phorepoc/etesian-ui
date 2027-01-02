@@ -2764,6 +2764,8 @@ public:
 			const RWsSession::TWindowGroupChainInfo& info = chain[i];
 			if (info.iParentId > 0 || info.iId == aOwnWg)
 				continue;		// embedded groups belong to their root; Home itself is not a card
+			if (iClosingWg == -1 || info.iId == iClosingWg || info.iId == iLeavingWg)
+				continue;		// it is being closed: its card goes now, not when the program has ended
 			CApaWindowGroupName* gn = NULL;
 			TRAPD(ge, gn = CApaWindowGroupName::NewL(aWs, info.iId));
 			if (ge != KErrNone || !gn)
@@ -2862,7 +2864,14 @@ public:
 			self->SyncLive();
 			}
 		if (--self->iWatchLeft <= 0)
+			{
 			self->iWatch->Cancel();
+			if (self->iLeavingWg)
+				{
+				self->iLeavingWg = 0;
+				self->CardsAgain();
+				}
+			}
 		return 0;
 		}
 	void Sound(CEtSounds::TSound aSound) { iSounds->Play(aSound); }
@@ -2879,7 +2888,16 @@ public:
 		// a polite close first; what is still there 1.5 s later is killed
 		iCloseTimer->Cancel();
 		iCloseTimer->Start(1500000, 1500000, TCallBack(CloseTick, this));
+		CardsAgain();
 		}
+	void CardsAgain()
+		{
+		RefreshOpen();
+		DrawNow();
+		SyncLive();
+		}
+	// an application that was swiped away downwards: its card comes again when it is still there after the last look (it may ask something)
+	void Leaving(TInt aWg) { iLeavingWg = aWg; }
 	void CloseAll()
 		{
 		for (TInt i = 0; i < iCards.Count(); i++)
@@ -2893,6 +2911,7 @@ public:
 		iClosingWg = -1;
 		iCloseTimer->Cancel();
 		iCloseTimer->Start(1500000, 1500000, TCallBack(CloseTick, this));
+		CardsAgain();
 		}
 	static TInt CloseTick(TAny* aThis)
 		{
@@ -2921,6 +2940,15 @@ public:
 		SyncLive();
 		}
 	// the application that was in front before this one
+	// the application that was in front before this one; 0: there is none
+	TInt PreviousGroup(TInt aFront)
+		{
+		RefreshOpen();
+		for (TInt i = 0; i < iCards.Count(); i++)
+			if (iCards[i]->iWgId != aFront)
+				return iCards[i]->iWgId;
+		return 0;
+		}
 	void PreviousApp()
 		{
 		CaptureForeground();
@@ -5217,7 +5245,7 @@ private:
 	CFont* iF[EFCount];
 	TBool iOwnFonts = EFalse;
 	TInt iLastState = -2, iCols = 4, iLabelH = 0, iUnit = 0, iW = 0, iH = 0, iStatusH = 0, iTile = 0, iCellW = 0, iCellH = 0, iBottomH = 0, iEditBandH = 0, iMargin = 0;
-	TInt iCardCols = 2, iCardW = 0, iCardH = 0, iGap = 0, iClosingWg = 0, iPrevW = 0, iPrevH = 0, iXSize = 0, iBtnW = 0, iBtnH = 0, iEvSize = 0;
+	TInt iCardCols = 2, iCardW = 0, iCardH = 0, iGap = 0, iClosingWg = 0, iLeavingWg = 0, iPrevW = 0, iPrevH = 0, iXSize = 0, iBtnW = 0, iBtnH = 0, iEvSize = 0;
 	TInt iPage = EPageApps;
 	TInt iScroll = 0, iSel = -1, iDownScroll = 0, iDownHit = -1;
 	TPoint iDownPos;
@@ -5537,7 +5565,7 @@ private:
 						{
 						iGesture = ETrue;
 						const TInt does = iCfgDoes[iEdge];
-						iTaken = (does == TEtDeck::EAsN9 || does == TEtDeck::EEvents || does == TEtDeck::EApps) && iAct.EdgeTake(iEdge, does);
+						iTaken = (does == TEtDeck::EAsN9 || does == TEtDeck::EEvents || does == TEtDeck::EApps || does == TEtDeck::EPrevious) && iAct.EdgeTake(iEdge, does);
 						}
 					else if (ac > 2 * iSlop)
 						Pass(ETrue);						// along the edge: a scroll or a drag for the application
@@ -6830,7 +6858,10 @@ public:
 			return EFalse;
 		StopWaiting();
 		iAfter = aAfter;
-		iCoeEnv->RootWin().SetOrdinalPosition(1);
+		if (aAfter == EThenPrevious)
+			ws.SetWindowGroupOrdinalPosition(iPrevious, 1);
+		else
+			iCoeEnv->RootWin().SetOrdinalPosition(1);
 		return ETrue;
 		}
 	// an Etesian application whose first page is left (ettell.h)
@@ -6860,6 +6891,14 @@ public:
 	TBool EdgeTake(TInt aEdge, TInt aDoes)
 		{
 		static const CEtMove::TWay ways[] = { CEtMove::EToRight, CEtMove::EToLeft, CEtMove::EToTop, CEtMove::EToBottom };		// CEtEdges: left, right, bottom, top
+		if (aEdge >= 0 && aEdge <= CEtEdges::ETop && aDoes == TEtDeck::EPrevious)
+			{
+			iPrevious = iView ? iView->PreviousGroup(iEikonEnv->WsSession().GetFocusWindowGroup()) : 0;
+			if (!iPrevious || !Take(ways[aEdge], EThenPrevious))
+				return EFalse;
+			iView->CaptureForeground();
+			return ETrue;
+			}
 		if (aEdge < 0 || aEdge > CEtEdges::ETop || !Take(ways[aEdge], aEdge == CEtEdges::ETop && aDoes == TEtDeck::EAsN9 ? EThenClose : EThenHome))
 			return EFalse;
 		iView->CaptureForeground();			// for its card, while it is still whole
@@ -6871,8 +6910,11 @@ public:
 	void EdgeStill() { if (iMove && !iAwaited) iMove->Finish(); }
 	void Behind(TInt aShare, const TRect& aSeen)
 		{
-		if (iView)
+		if (iView && iAfter != EThenPrevious)
 			iView->Behind(aShare, aSeen);
+		}
+	void Placed(TInt aShare, const TRect& aSeen)
+		{
 		if (iEdges && iAfter == EThenClose)
 			iEdges->Follow(aSeen.iBr.iY, aShare);
 		}
@@ -6894,7 +6936,15 @@ public:
 			TApaTask t(iEikonEnv->WsSession());
 			t.SetWgId(iMove->Group());
 			t.EndTask();
+			if (iView)
+				iView->Leaving(iMove->Group());
 			EdgeClosed();
+			}
+		else if (after == EThenPrevious)
+			{
+			TApaTask t(iEikonEnv->WsSession());
+			t.SetWgId(iPrevious);
+			t.BringToForeground();
 			}
 		else if (after == EThenEnd)
 			{
@@ -7098,6 +7148,7 @@ public:
 			CArrayFixFlat<TInt>* const ids = new CArrayFixFlat<TInt>(8);
 			const TInt r = ids ? ws.WindowGroupList(0, ids) : KErrNoMemory;
 			iLockHome = r == KErrNone && ids->Count() && (*ids)[0] == HomeGroup() ? 1 : -1;
+			RDebug::Printf("PH: [etesianlock] behind the layer: %d (front %d, home %d)", iLockHome, r == KErrNone && ids->Count() ? (*ids)[0] : r, HomeGroup());
 			delete ids;
 			}
 		if (iLockHome > 0)
@@ -7206,10 +7257,11 @@ public:
 private:
 	CEtHomeContainer* iView = NULL;
 	TInt iMenuKey = -1;
-	enum { EThenHome, EThenClose, EThenEnd };		// what happens when the application has left the display
+	enum { EThenHome, EThenClose, EThenEnd, EThenPrevious };		// what happens when the application has left the display
 	CEtMove* iMove = NULL;
 	CEtFrames* iWait = NULL;			// runs while a program starts
 	TUid iAwait = { 0 };
+	TInt iPrevious = 0;					// the application behind the one that is swiped away
 	TInt iAfter = EThenHome, iAwaited = 0, iReady = 0, iAppeared = 0;
 	TUint iAwaitSince = 0;
 	CEtEdges* iEdges = NULL;
