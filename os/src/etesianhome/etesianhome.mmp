@@ -31,7 +31,7 @@ MW_LAYER_SYSTEMINCLUDE
 
 LIBRARY			euser.lib touchfeedback.lib apparc.lib apgrfx.lib cone.lib eikcore.lib eikcoctl.lib avkon.lib
 LIBRARY			efsrv.lib bafl.lib fbscli.lib gdi.lib ws32.lib bitgdi.lib aknskins.lib aknicon.lib centralrepository.lib msgs.lib etel3rdparty.lib phoneclient.lib aknnotify.lib hal.lib imageconversion.lib
-LIBRARY			etext.lib form.lib uiklaf.lib fepbase.lib akncapserverclient.lib mpxplaybackutility.lib mpxcommon.lib charconv.lib smcm.lib gsmu.lib sendas2.lib
+LIBRARY			etext.lib form.lib uiklaf.lib fepbase.lib akncapserverclient.lib mpxplaybackutility.lib mpxcommon.lib charconv.lib smcm.lib gsmu.lib sendas2.lib mediaclientaudio.lib
 LIBRARY			hwrmlightclient.lib cntmodel.lib cmmanager.lib profileengine.lib btengsettings.lib connmon.lib logcli.lib logwrap.lib calinterimapi.lib alarmclient.lib alarmshared.lib estor.lib
 
 EPOCSTACKSIZE	0x8000

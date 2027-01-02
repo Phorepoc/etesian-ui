@@ -10,6 +10,7 @@
 #include <e32property.h>
 #include <apgwgnam.h>
 #include "etbanner.h"
+#include "etsounds.h"
 
 class CEtVolume : public CActive
 	{
@@ -27,6 +28,7 @@ public:
 		Cancel();
 		delete iTouch;
 		delete iTimer;
+		delete iSounds;
 		iKeys.Close();
 		iWin.Close();
 		iGroup.Close();
@@ -86,6 +88,8 @@ private:
 		iWin.SetPointerGrab(ETrue);
 		iWin.PointerFilter(EPointerFilterDrag, 0);
 		iTimer = CPeriodic::NewL(CActive::EPriorityStandard);
+		iSounds = new (ELeave) CEtSounds;
+		RProperty::Get(LevelCategory(), ELevel, iLevel);
 		Geometry();
 		iWin.Activate();
 		iWin.SetVisible(EFalse);
@@ -134,7 +138,11 @@ private:
 		iSettling = EFalse;
 		TInt level = 0;
 		if (RProperty::Get(LevelCategory(), ELevel, level) == KErrNone)
+			{
+			if (level >= ETop && iLevel >= ETop)
+				iSounds->Play(CEtSounds::EVolumeMax);		// the key could not raise it
 			iLevel = Max(0, Min((TInt)ETop, level));
+			}
 		Geometry();
 		if (!iUp)
 			{
@@ -229,6 +237,7 @@ private:
 	CFont* iFont = NULL;
 	TSize iScreen;
 	TInt iMode = -1, iH = 0, iLevel = 0;
+	CEtSounds* iSounds = NULL;
 	TBool iUp = EFalse, iDown = EFalse, iSettling = EFalse;
 	};
 

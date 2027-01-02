@@ -78,6 +78,7 @@
 #include "etsheet.h"
 #include "etbanner.h"
 #include "etkeep.h"
+#include "etsounds.h"
 #include "etstandby.h"
 #include "ethand.h"
 #include "../etesiancontacts/etface.h"
@@ -334,6 +335,7 @@ public:
 		delete iIconTimer;
 		delete iMenuTimer;
 		delete iCloseTimer;
+		delete iSounds;
 		delete iHoldTimer;
 		delete iGlideTimer;
 		delete iRoll;
@@ -402,6 +404,7 @@ public:
 		ReadBattery();
 		iMenuTimer = CPeriodic::NewL(CActive::EPriorityHigh);
 		iCloseTimer = CPeriodic::NewL(CActive::EPriorityLow);
+		iSounds = new (ELeave) CEtSounds;
 		iHoldTimer = CPeriodic::NewL(CActive::EPriorityStandard);
 		iGlideTimer = CEtFrames::NewL(CActive::EPriorityStandard);
 		iRoll = new (ELeave) CEtRoll;
@@ -2845,6 +2848,7 @@ public:
 			self->iWatch->Cancel();
 		return 0;
 		}
+	void Sound(CEtSounds::TSound aSound) { iSounds->Play(aSound); }
 	void CloseCard(TInt aIndex)
 		{
 		if (aIndex < 0 || aIndex >= iCards.Count())
@@ -2854,6 +2858,7 @@ public:
 		RDebug::Printf("PH: [etesianhome] close %08x", iCards[aIndex]->iUid.iUid);
 		iClosingWg = iCards[aIndex]->iWgId;
 		t.EndTask();
+		Sound(CEtSounds::EClose);
 		// a polite close first; what is still there 1.5 s later is killed
 		iCloseTimer->Cancel();
 		iCloseTimer->Start(1500000, 1500000, TCallBack(CloseTick, this));
@@ -2867,6 +2872,7 @@ public:
 			t.EndTask();
 			}
 		RDebug::Printf("PH: [etesianhome] close all (%d)", iCards.Count());
+		Sound(CEtSounds::ECloseAll);
 		iClosingWg = -1;
 		iCloseTimer->Cancel();
 		iCloseTimer->Start(1500000, 1500000, TCallBack(CloseTick, this));
@@ -4247,6 +4253,7 @@ public:
 			{
 			self->StartEdit();
 			EtFeelLong();
+			self->Sound(CEtSounds::EEdit);
 			self->iHeld = ETrue;		// the finger lifting is not a tap
 			self->DrawNow();
 			}
@@ -4258,6 +4265,7 @@ public:
 			self->iDragPos = self->iDownPos;
 			self->iHeld = ETrue;
 			RDebug::Printf("PH: [etesianhome] apps edit mode");
+			self->Sound(CEtSounds::EEdit);
 			self->DrawNow();
 			}
 		else if (self->iPage == EPageEvents && !self->iEditEv && !self->iDragging && !self->iSwiping)
@@ -4270,6 +4278,8 @@ public:
 		else if (self->iPage == EPageWidgets && self->iDragWi < 0 && !self->iDragging && !self->iSwiping)
 			{
 			self->iEditWi = ETrue;			// the widget under the finger can be dragged at once
+			EtFeelLong();
+			self->Sound(CEtSounds::EEdit);
 			self->iDragWi = self->iDownHit;
 			self->iDragPos = self->iDownPos;
 			self->iHeld = ETrue;
@@ -4780,6 +4790,7 @@ private:
 	TInt iWatchLeft = 0;
 	CPeriodic* iMenuTimer = NULL;
 	CPeriodic* iCloseTimer = NULL;
+	CEtSounds* iSounds = NULL;
 	CPeriodic* iHoldTimer = NULL;
 	CEtFrames* iGlideTimer = NULL;
 	CEtRoll* iRoll = NULL;
@@ -6246,6 +6257,7 @@ public:
 		RDebug::Printf("PH: [etesianhome] edge swipe: closed, Open apps");
 		if (iView)
 			{
+			iView->Sound(CEtSounds::EClose);
 			iView->ShowOpenApps();
 			iView->WatchOpenApps();
 			}

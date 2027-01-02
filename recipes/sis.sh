@@ -36,6 +36,9 @@ done
 FILES+=(--file "$REPO/os/data/etesianboot/bootanim.dat=!:/resource/etesian/ui/bootanim/bootanim.dat")
 python3 "$REPO/tools/startup.py" "$PHOREPOC_BUILD/appicons/startup.wav"
 FILES+=(--file "$PHOREPOC_BUILD/appicons/startup.wav=!:/resource/etesian/ui/startup.wav")
+# the sounds of the home screen
+python3 "$REPO/tools/uisounds.py" "$PHOREPOC_BUILD/appicons/sounds"
+for s in popup close close_multiple volume_max; do FILES+=(--file "$PHOREPOC_BUILD/appicons/sounds/$s.wav=!:/resource/etesian/ui/sounds/$s.wav"); done
 for t in apps hides assoc; do
   FILES+=(--file "$REPO/shell/etesian.$t=!:/resource/phe/shells/etesian.$t")
 done
