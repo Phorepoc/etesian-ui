@@ -523,7 +523,7 @@ private:
 		Ground(KNoName, ETrue);
 		TRAP_IGNORE(MakeLitL(iKeyBmp, iKeyMask, iTb, iTb, 0, ETrue, iInk.keyTop, iInk.keyMid, iInk.keyEnd, iInk.keyRimTop, iInk.keyRimEnd));
 		TRAP_IGNORE(MakeLitL(iBackBmp, iBackMask, Sc(34), Sc(33), 0, ETrue, iInk.keyTop, iInk.keyMid, iInk.keyEnd, iInk.keyRimTop, iInk.keyRimEnd));
-		TRAP_IGNORE(MakeLitL(iGoBmp, iGoMask, Sc(112), iTb, 0, 2, 0x5AA0FF, KNoMid, 0x2B6CD6, 0x9CC6FF, 0x1D4FA6));
+		TRAP_IGNORE(MakeLitL(iGoBmp, iGoMask, Sc(112), iTb, 0, 2, EtMix(0xFFFFFF, iInk.fill, 26), iInk.fill, EtMix(0, iInk.fill, 31), EtMix(0xFFFFFF, iInk.fill, 102), EtMix(0, iInk.fill, 77)));
 		TRAP_IGNORE(MakeLitL(iSwBmp[0], iSwMask, Sc(42), Sc(26), 0, 2, 0x2D2E2D, KNoMid, 0x2D2E2D, 0x181818, 0x181818));
 		TRAP_IGNORE(MakeLitL(iSwBmp[1], iSwMask, Sc(42), Sc(26), 0, 2, EtMix(0xFFFFFF, iInk.fill, 46), iInk.fill, EtMix(0, iInk.fill, 13), EtMix(0, iInk.fill, 26), EtMix(0, iInk.fill, 26)));
 		iRoll->Free();
