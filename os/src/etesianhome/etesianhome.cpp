@@ -5863,6 +5863,8 @@ public:
 	virtual void LockCardIcon(CBitmapContext& aGc, TInt aI, const TRect& aR) = 0;
 	virtual void LockNext(TDes& aText) = 0;			// the next alarm or appointment, or nothing
 	virtual CEtMusic* LockMusic() = 0;
+	virtual void LockBehind(TInt aShare, const TRect& aSeen) = 0;		// what the layer leaves free; aShare 0 (dark) .. 1024 (the layer is gone)
+	virtual void LockBehindEnd() = 0;
 	virtual CEtWeather* LockWeather() = 0;
 	};
 
@@ -5967,6 +5969,7 @@ public:
 		delete iWallFit;
 		delete iWall;
 		delete iPoll;
+		delete iFrames;
 		iKl.Close();
 		iWin.Close();
 		iGroup.Close();
@@ -6016,6 +6019,7 @@ private:
 		iWin.Activate();
 		iWin.SetVisible(EFalse);
 		User::LeaveIfError(iKl.Connect());
+		iFrames = CEtFrames::NewL(CActive::EPriorityHigh);
 		iPoll = CPeriodic::NewL(CActive::EPriorityLow);
 		iPoll->Start(700000, 700000, TCallBack(PollTick, this));
 		iWall = new (ELeave) CEtWallpaper(TCallBack(WallpaperReady, this));
@@ -6379,6 +6383,7 @@ private:
 		iShown = EFalse;
 		Awake("the lock screen goes");
 		iWin.SetVisible(EFalse);
+		InPlace();
 		iGroup.EnableReceiptOfFocus(EFalse);
 		iWs.Flush();
 		RDebug::Printf("PH: [etesianlock] hidden");
@@ -6558,14 +6563,24 @@ private:
 			const TPointerEvent& pe = *e.Pointer();
 			if (pe.iType == TPointerEvent::EButton1Down)
 				{
+				if (iFollows)					// a touch while the layer slides: it is where it wants to go
+					Arrive();
 				iDown = pe.iParentPosition;
 				iDownTime.UniversalTime();
+				iLastAt = iDown;
+				iLastTime = User::NTickCount();
+				iSpeed = 0;
 				iWoke = iStandby;				// the touch that wakes the phone presses nothing
 				Awake("a touch");
 				}
+			else if (pe.iType == TPointerEvent::EDrag)
+				Dragged(pe.iParentPosition);
+			else if (pe.iType == TPointerEvent::EButton1Up && iFollows)
+				LetGo();
 			else if (pe.iType == TPointerEvent::EButton1Up)
 				{
-				// guide 23-phone-behaviour: a drag in any direction unlocks past 35 % of the screen on that axis, or on a flick faster than 1000 dp/s
+				// a swipe so quick that no drag was reported. Guide 23-phone-behaviour: a drag in any direction unlocks past 35 % of the screen on that axis, or on
+				// a flick faster than 1000 dp/s
 				const TInt dx = pe.iParentPosition.iX - iDown.iX, dy = pe.iParentPosition.iY - iDown.iY;
 				const TInt ax = dx < 0 ? -dx : dx, ay = dy < 0 ? -dy : dy;
 				TTime nowT;
@@ -6587,6 +6602,100 @@ private:
 				}
 			}
 		Listen();
+		}
+
+	// ---- the layer follows the finger along one axis; let go, it slides off past 35 % of the display or on a flick (160 ms, else 220 ms), or springs back (260 ms) ----
+	TInt Along(const TPoint& aP) const { return iAcross ? aP.iX - iDown.iX : aP.iY - iDown.iY; }
+	TInt Span() const { return iAcross ? iScreen.iWidth : iScreen.iHeight; }
+	void Dragged(const TPoint& aP)
+		{
+		if (!iShown || iWoke || iStandby || iFrames->IsActive())
+			return;
+		if (!iFollows)
+			{
+			const TInt ax = Abs(aP.iX - iDown.iX), ay = Abs(aP.iY - iDown.iY);
+			if (Max(ax, ay) < Sc(6))
+				return;
+			iAcross = ax >= ay;
+			iFollows = ETrue;
+			}
+		const TUint now = User::NTickCount();
+		const TInt ms = (TInt)(now - iLastTime);
+		if (ms >= 30)
+			{
+			iSpeed = (Along(aP) - Along(iLastAt)) * 1000 / ms;
+			iLastAt = aP;
+			iLastTime = now;
+			}
+		Put(Along(aP));
+		}
+	void Put(TInt aFar)
+		{
+		const TInt span = Span();
+		iFar = Max(-span, Min(span, aFar));
+		TRect seen(TPoint(0, 0), iScreen);
+		if (iAcross)
+			(iFar > 0 ? seen.iBr.iX : seen.iTl.iX) = iFar > 0 ? iFar : span + iFar;
+		else
+			(iFar > 0 ? seen.iBr.iY : seen.iTl.iY) = iFar > 0 ? iFar : span + iFar;
+		if (iFar && !HasCode())
+			iSrc.LockBehind(Abs(iFar) * 1024 / Max(1, span), seen);
+		iWin.SetPosition(iAcross ? TPoint(iFar, 0) : TPoint(0, iFar));
+		iWs.Flush();
+		}
+	void LetGo()
+		{
+		if (iFrames->IsActive())
+			return;
+		const TInt way = iFar < 0 ? -1 : 1;
+		const TInt speed = (TInt)(User::NTickCount() - iLastTime) > 100 ? 0 : iSpeed * way;			// the finger stood still before it was lifted
+		const TBool flick = speed > Sc(1000);
+		iOff = iFar && speed > -Sc(1000) && (flick || Abs(iFar) * 100 > Span() * 35);
+		iFrom = iFar;
+		iTo = iOff ? way * Span() : 0;
+		iMs = iOff ? (flick ? 160 : 220) : 260;
+		if (iOff && !HasCode())
+			iKl.DisableKeyLock();				// what lies under the layer is there when it has slid off
+		iBegun = User::NTickCount();
+		iCount = 0;
+		iFrames->Start(TCallBack(SlideTick, this));
+		}
+	static TInt SlideTick(TAny* aSelf)
+		{
+		CEtLock* const self = static_cast<CEtLock*>(aSelf);
+		const TInt ms = (TInt)(User::NTickCount() - self->iBegun);
+		if (ms >= self->iMs)
+			{
+			self->Arrive();
+			return 0;
+			}
+		self->iCount++;
+		const TInt left = 1024 - ms * 1024 / self->iMs;				// Decelerate(1.5)
+		const TInt cube = (TInt)((TInt64)left * left * left >> 20);
+		self->Put(self->iTo + (TInt)((TInt64)(self->iFrom - self->iTo) * cube >> 10));
+		return 0;
+		}
+	void Arrive()
+		{
+		const TBool off = iFrames->IsActive() && iOff;
+		iFrames->Cancel();
+		RDebug::Printf("PH: [etesianlock] the layer %s: %d frames in %d ms", off ? "slid off" : "is back", iCount, (TInt)(User::NTickCount() - iBegun));
+		if (off)
+			Unlock();							// hides the layer, which puts it back in its place
+		else
+			InPlace();
+		}
+	void InPlace()
+		{
+		if (iFrames)
+			iFrames->Cancel();
+		if (!iFollows)
+			return;
+		iFollows = EFalse;
+		iFar = 0;
+		iWin.SetPosition(TPoint(0, 0));
+		iWs.Flush();
+		iSrc.LockBehindEnd();
 		}
 public:
 	void Unlock()
@@ -6636,6 +6745,11 @@ private:
 	TSize iScreen;
 	TPoint iDown;
 	TRect iMusicBox;				// the music's card, empty when nothing plays
+	CEtFrames* iFrames = NULL;
+	TBool iFollows = EFalse, iAcross = EFalse, iOff = EFalse;	// the layer is under the finger or on its way; along x; it goes
+	TInt iFar = 0, iFrom = 0, iTo = 0, iMs = 1, iCount = 0, iSpeed = 0;
+	TUint iBegun = 0, iLastTime = 0;
+	TPoint iLastAt;
 	TBool iShown = EFalse, iDrawn = EFalse, iDispOff = EFalse, iAside = EFalse, iAsking = EFalse;
 	TInt iLastMin = -1, iTick = 0;
 	TTime iDownTime;
@@ -6760,6 +6874,7 @@ public:
 		else
 			ToHome(EFalse);
 		}
+	TInt iLockHome = 0;					// what lies under the lock screen: 1 home, -1 an application, 0 not looked yet
 	TBool Moving() const { return iMove && iMove->On(); }
 	TBool BringIn(TInt aGroup)
 		{
@@ -6940,6 +7055,28 @@ public:
 	void LockCardIcon(CBitmapContext& aGc, TInt aI, const TRect& aR) { if (iView) iView->LockCardIcon(aGc, aI, aR); }
 	void LockNext(TDes& aText) { aText.Zero(); if (iView) iView->LockNext(aText); }
 	CEtMusic* LockMusic() { return iView ? iView->Music() : NULL; }
+	// under the lock screen: the home screen comes out of the dark when it is the one in front, an application is just there
+	void LockBehind(TInt aShare, const TRect& aSeen)
+		{
+		if (!iView || Moving())
+			return;
+		if (!iLockHome)
+			{
+			RWsSession& ws = iEikonEnv->WsSession();
+			CArrayFixFlat<TInt>* const ids = new CArrayFixFlat<TInt>(8);
+			const TInt r = ids ? ws.WindowGroupList(0, ids) : KErrNoMemory;
+			iLockHome = r == KErrNone && ids->Count() && (*ids)[0] == HomeGroup() ? 1 : -1;
+			delete ids;
+			}
+		if (iLockHome > 0)
+			iView->Behind(aShare, aSeen);
+		}
+	void LockBehindEnd()
+		{
+		if (iLockHome > 0 && iView)
+			iView->BehindEnd();
+		iLockHome = 0;
+		}
 	CEtWeather* LockWeather() { return iView ? iView->Weather() : NULL; }
 	void MusicChanged() { if (iLock && iLock->Shown()) iLock->Renew(); }
 	// The other half of the idle application's contract: is the home screen in front (KPSUidAiInformation / KActiveIdleState)? The
