@@ -5813,12 +5813,15 @@ public:
 	// is drawn: each step draws the shade)
 	void Over(const TRect& aSeen, TInt aShare)
 		{
-		const TPoint at(aSeen.iTl.iX > 0 ? aSeen.iTl.iX : aSeen.iBr.iX - iScreen.iWidth, aSeen.iTl.iY > 0 ? aSeen.iTl.iY : aSeen.iBr.iY - iScreen.iHeight);
+		Dark(TPoint(aSeen.iTl.iX > 0 ? aSeen.iTl.iX : aSeen.iBr.iX - iScreen.iWidth, aSeen.iTl.iY > 0 ? aSeen.iTl.iY : aSeen.iBr.iY - iScreen.iHeight), aShare);
+		}
+	void Dark(const TPoint& aAt, TInt aShare)
+		{
 		iShadeAlpha = 191 * (1024 - aShare) / 1024;
 		if (!iShadeOn)
 			iShade.SetVisible(ETrue);
 		iShadeOn = ETrue;
-		DrawShade(iShadeAlpha, EFalse, at);
+		DrawShade(iShadeAlpha, EFalse, aAt);
 		}
 	void Unfollow() { if (!iRowShown) HideShade(); }
 	TBool Tracking() const { return iTracking; }
@@ -7277,11 +7280,15 @@ public:
 			}
 		if (iLockHome > 0)
 			iView->Behind(aShare, aSeen);
+		else if (iEdges)
+			iEdges->Dark(TPoint(0, 0), aShare);			// an application lies under the layer: it comes out of the dark like the home screen
 		}
 	void LockBehindEnd()
 		{
 		if (iLockHome > 0 && iView)
 			iView->BehindEnd();
+		else if (iLockHome < 0 && iEdges)
+			iEdges->Unfollow();
 		iLockHome = 0;
 		while (iLockAside > 0)
 			PheWgPlace::Reset(iEikonEnv->WsSession(), iLockGroups[--iLockAside]);
