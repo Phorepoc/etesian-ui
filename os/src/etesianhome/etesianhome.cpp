@@ -5613,6 +5613,23 @@ private:
 		const TInt d = (iEdge == ELeft || iEdge == ERight) ? aP.iY - iStart.iY : aP.iX - iStart.iX;
 		return d < 0 ? -d : d;
 		}
+	// far enough from the edge, and more inward than along it: the swipe begins
+	TBool Begin(const TPoint& aP)
+		{
+		const TInt in = Inward(aP);
+		if (in <= iSlop || in <= Across(aP))
+			return EFalse;
+		iGesture = ETrue;
+		iTimer->Cancel();
+		const TInt does = iCfgDoes[iEdge];
+		TTime clock;
+		clock.UniversalTime();
+		const TInt ms = (TInt)((TUint32)(clock.Int64() / 1000) - iDownAt);
+		if (ms > 400)
+			RDebug::Printf("PH: [etesianhome] a swipe is seen %d ms after the touch", ms);
+		iTaken = (does == TEtDeck::EAsN9 || does == TEtDeck::EEvents || does == TEtDeck::EApps || does == TEtDeck::EPrevious) && iAct.EdgeTake(iEdge, does);
+		return ETrue;
+		}
 	void Pointer(TInt aEdge, const TPointerEvent& aPe)
 		{
 		const TPoint p = aPe.iParentPosition;
@@ -5666,24 +5683,8 @@ private:
 				else if (iGesture && iEdge == ETop && !iDone && iCfgDoes[ETop] == TEtDeck::EAsN9)
 					Darken(inNow);
 				}
-				if (!iGesture && !iDone)
-					{
-					const TInt in = Inward(p), ac = Across(p);
-					if (in > iSlop && in > ac)
-						{
-						iGesture = ETrue;
-						iTimer->Cancel();
-						const TInt does = iCfgDoes[iEdge];
-						TTime clock;
-						clock.UniversalTime();
-						const TInt ms = (TInt)((TUint32)(clock.Int64() / 1000) - iDownAt);
-						if (ms > 400)
-							RDebug::Printf("PH: [etesianhome] a swipe is seen %d ms after the touch", ms);
-						iTaken = (does == TEtDeck::EAsN9 || does == TEtDeck::EEvents || does == TEtDeck::EApps || does == TEtDeck::EPrevious) && iAct.EdgeTake(iEdge, does);
-						}
-					else if (ac > 2 * iSlop)
-						Pass(ETrue);						// along the edge: a scroll or a drag for the application
-					}
+				if (!iGesture && !iDone && !Begin(p) && Across(p) > 2 * iSlop)
+					Pass(ETrue);						// along the edge: a scroll or a drag for the application
 				if (iGesture && iEdge == EBottom && !iDone)
 					{
 					// hold still for 500 ms (within the slop) anywhere on the swipe up: the peek; moving starts the wait again
@@ -5708,6 +5709,8 @@ private:
 				if (!iTracking)
 					return;
 				iTimer->Cancel();
+				if (!iGesture && !iDone && !iRowShown)
+					Begin(p);						// so quick that no movement was reported before
 				if (iRowShown)
 					{
 					// let go on an icon: it opens; anywhere else the app rests on the row until a tap
