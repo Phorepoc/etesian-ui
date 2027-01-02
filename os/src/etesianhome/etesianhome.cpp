@@ -3465,6 +3465,7 @@ public:
 			if (DoneRect().Contains(aP))
 				{
 				iEditWi = EFalse;
+				iWidgets->Pick(CEtWidgets::KNone);
 				iScroll = Min(iScroll, MaxScroll());
 				}
 			else if (CloseAllRect().Contains(aP) && iWidgets->Count() < CEtWidgets::EKinds)
@@ -3474,7 +3475,9 @@ public:
 				iWidgets->Remove(hit);
 				iScroll = Min(iScroll, MaxScroll());
 				}
-			else if ((hit = iWidgets->At(p)) >= 0)
+			else if ((hit = iWidgets->At(p)) >= 0 && hit != iWidgets->Picked())
+				iWidgets->Pick(hit);			// the handles; a second touch shows the sizes as a list
+			else if (hit >= 0)
 				{
 				iWidgetAsked = hit;
 				iSheet->Begin(ESheetSize, CEtWidgets::Name(iWidgets->Kind(hit)), iWidgets->SizeOf(hit));
@@ -4297,6 +4300,7 @@ public:
 			EtFeelLong();
 			self->Sound(CEtSounds::EEdit);
 			self->iDragWi = self->iDownHit;
+			self->iWidgets->Pick(self->iDownHit);
 			self->iDragPos = self->iDownPos;
 			self->iHeld = ETrue;
 			self->DrawNow();
@@ -4396,6 +4400,13 @@ public:
 				iDragging = EFalse;
 				iSwiping = EFalse;
 				iHeld = EFalse;
+				iSizeWi = iPage == EPageWidgets && iEditWi ? iWidgets->HandleAt(aE.iPosition + TPoint(0, iScroll)) : -1;
+				if (iSizeWi >= 0)
+					{
+					iSizeFrom = iWidgets->Cells(iWidgets->Picked());
+					iDownHit = -1;
+					break;
+					}
 				iDownHit = iPage == EPageEvents ? -1 : (iPage == EPageWidgets ? iWidgets->At(aE.iPosition + TPoint(0, iScroll)) : HitTest(aE.iPosition));
 				if ((iPage == EPageOpen && !iEdit) || (iPage == EPageApps && !iEditApps && !iSearching) || (iPage == EPageEvents && !iEditEv && !iEv->IsEmpty()) || (iPage == EPageWidgets && !iEditWi))
 					{
@@ -4410,6 +4421,17 @@ public:
 				break;
 			case TPointerEvent::EDrag:
 				{
+				if (iSizeWi >= 0)
+					{
+					const TInt s = iWidgets->SizeBy(iSizeWi, iSizeFrom, aE.iPosition - iDownPos);
+					if (s >= 0 && s != iWidgets->SizeOf(iWidgets->Picked()))
+						{
+						iWidgets->SetSize(iWidgets->Picked(), s);
+						iScroll = Min(iScroll, MaxScroll());
+						DrawNow();
+						}
+					break;
+					}
 				if ((iEditApps && iDragApp >= 0) || (iEditWi && iDragWi >= 0))
 					{
 					iDragPos = aE.iPosition;
@@ -4454,6 +4476,12 @@ public:
 				if (!iTouched)
 					break;
 				iTouched = EFalse;
+				if (iSizeWi >= 0)
+					{
+					RDebug::Printf("PH: [etesianhome] widget %d has the size %d", iWidgets->Kind(iWidgets->Picked()), iWidgets->SizeOf(iWidgets->Picked()));
+					iSizeWi = -1;
+					break;
+					}
 				if (iEditApps && iDragApp >= 0)
 					{
 					const TInt tgt = HitTest(aE.iPosition);
@@ -4773,6 +4801,8 @@ private:
 	CFbsBitmap* iMostMask[EMost] = {};
 	TInt iMostCount = 0, iDragWi = -1, iWidgetAsked = 0, iKindAsked[CEtWidgets::EKinds];
 	TBool iEditWi = EFalse;
+	TInt iSizeWi = -1;			// the handle of a widget that the finger holds
+	TSize iSizeFrom;
 	CEtShapes* iShapes = NULL;		// smooth rounded boxes, rings and lines
 	CFbsBitmap iEvTile, iEvMask;		// the 44 dp one of the Events rows
 	CFbsBitmap iBtnBmp, iBtnMask;		// the lit Done / Close all button

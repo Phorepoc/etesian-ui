@@ -110,6 +110,35 @@ public:
 		return KNone;
 		}
 
+	// ---- in edit mode the widget touched last has handles: top left, bottom left, bottom right (the cross has the fourth corner)
+	void Pick(TInt aI) { iPicked = aI; }
+	TInt Picked() const { return iPicked; }
+	TInt HandleAt(const TPoint& aP) const
+		{
+		for (TInt h = 0; Handled(iPicked) && h < KHandles; h++)
+			if (HandleRect(Rect(iPicked), h, Dp(44)).Contains(aP))
+				return h;
+		return KNone;
+		}
+	// which of its sizes is the nearest when the handle has come this far; aFrom: the size in cells when it was taken
+	TInt SizeBy(TInt aHandle, const TSize& aFrom, const TPoint& aBy) const
+		{
+		const TInt w = aFrom.iWidth * iCell + (aHandle == EBottomRight ? aBy.iX : -aBy.iX), h = aFrom.iHeight * iCell + (aHandle == ETopLeft ? -aBy.iY : aBy.iY);
+		TInt best = KNone, least = KMaxTInt;
+		for (TInt s = 0; s < KSizes && Size(iW[iPicked].iKind, s).iWidth; s++)
+			{
+			const TSize n(Size(iW[iPicked].iKind, s));
+			const TInt away = Abs(n.iWidth * iCell - w) + Abs(n.iHeight * iCell - h);
+			if (away < least)
+				{
+				least = away;
+				best = s;
+				}
+			}
+		return best;
+		}
+	TSize Cells(TInt aI) const { return iW[aI].iSize; }
+
 	void Add(TInt aKind)
 		{
 		if (iCount >= EKinds || Has(aKind))
@@ -123,6 +152,7 @@ public:
 		for (TInt i = aI; i + 1 < iCount; i++)
 			iW[i] = iW[i + 1];
 		iCount--;
+		iPicked = KNone;
 		Changed();
 		}
 	void SetSize(TInt aI, TInt aSize)
@@ -140,6 +170,7 @@ public:
 		for (TInt i = aFrom; i > aTo; i--)
 			iW[i] = iW[i - 1];
 		iW[aTo] = w;
+		iPicked = aTo;
 		Changed();
 		}
 
@@ -194,13 +225,21 @@ public:
 		}
 
 private:
-	enum { KWide = 8, KMaxRows = 32 };
+	enum { KWide = 8, KMaxRows = 32, KHandles = 3 };
+	enum { ETopLeft, EBottomLeft, EBottomRight };
 	struct TWidget { TInt iKind; TSize iSize; TPoint iAt; };
 
 	TInt Dp(TInt aDp) const { return (aDp * iUnit + 128) >> 8; }
 	TSize Slots(TInt aI) const { return TSize(Min(iW[aI].iSize.iWidth, iCols), iW[aI].iSize.iHeight); }
 	TRect Inner(const TRect& aR) const { return TRect(aR.iTl.iX + Dp(10), aR.iTl.iY, aR.iBr.iX - Dp(6), aR.iBr.iY); }
 	TRect CrossOf(const TRect& aR) const { return TRect(TPoint(aR.iBr.iX - iCross * 3 / 4, aR.iTl.iY - iCross / 4), TSize(iCross, iCross)); }
+
+	TBool Handled(TInt aI) const { return aI >= 0 && aI < iCount && Size(iW[aI].iKind, 1).iWidth; }
+	static TRect HandleRect(const TRect& aR, TInt aHandle, TInt aSide)
+		{
+		const TPoint c(aHandle == EBottomRight ? aR.iBr.iX : aR.iTl.iX, aHandle == ETopLeft ? aR.iTl.iY : aR.iBr.iY);
+		return TRect(c - TPoint(aSide / 2, aSide / 2), TSize(aSide, aSide));
+		}
 
 	void Changed()
 		{
@@ -425,6 +464,11 @@ private:
 			{
 			iShapes.Outline(aGc, r, Dp(14), Max(1, Dp(2)), Colour(0x4591FF));
 			iOwner.WidgetCross(aGc, CrossOf(r));
+			for (TInt h = 0; aI == iPicked && Handled(aI) && h < KHandles; h++)
+				{
+				iShapes.Squircle(aGc, HandleRect(r, h, Dp(22)), 0, Colour(0xFFFFFF));
+				iShapes.Squircle(aGc, HandleRect(r, h, Dp(22) - 2 * Max(1, Dp(2))), 0, Colour(0x4591FF));
+				}
 			}
 		}
 	void DrawClock(CBitmapContext& aGc, const TRect& aR) const
@@ -713,6 +757,7 @@ private:
 	TPlate iPlate[EPlates];
 	CFont* iOwn[EOwn] = {};
 	TInt iOwnPx[EOwn] = {};
+	TInt iPicked = KNone;
 	};
 
 #endif
